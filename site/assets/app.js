@@ -14,13 +14,13 @@
   const VENUES = { pumpswap: 'PumpSwap', 'meteora-damm-v2': 'Meteora DAMM v2', meteora: 'Meteora', raydium: 'Raydium', 'raydium-clmm': 'Raydium CLMM', orca: 'Orca' };
   const CG = '<a href="https://www.coingecko.com/en/api" rel="noopener">Powered by CoinGecko API</a>';
   const H_MIN = { h1: 60, h6: 360, h24: 1440, d3: 4320, d7: 10080 };
-  const H_AT = { h1: '1 hour in', h6: '6 hours in', h24: '1 day in', d3: '3 days in', d7: '7 days in' };
+  const H_AT = { h1: '1 hour', h6: '6 hours', h24: '1 day', d3: '3 days', d7: '7 days' };
   const H_AFTER = { h1: 'an hour in', h6: 'six hours in', h24: 'a day in', d3: 'three days in', d7: 'a week in' };
 
   // ---- the opening sequence. It only starts once the page is really being drawn, and it is switched off again
   // afterwards, so a page loaded in a background tab or a slow one never sits there half drawn.
   const home = $('#home');
-  if (home && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (home && document.body.dataset.single !== '1' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     requestAnimationFrame(() => {
       home.classList.add('go'); $('#frame')?.classList.add('play');
       setTimeout(() => home.classList.add('done'), 6500);
@@ -53,7 +53,7 @@
     try {
       const index = await loadIndex();
       if (Object.hasOwn(index, v)) { note.hidden = true; goLaunch(index[v]); return; }
-      note.textContent = 'We don\'t have a page for that address. We keep pages for launches from the last two days, and for older ones that weren\'t screened out.';
+      note.textContent = 'No page for that address. We keep the last two days, plus older launches that weren\'t screened out.';
     } catch { note.textContent = 'The list of launches couldn\'t be loaded. Try again in a moment.'; }
     note.hidden = false;
   });
@@ -62,7 +62,7 @@
   const filters = $('#filters');
   if (filters) {
     const rows = [...document.querySelectorAll('#rows .lrow')], empty = $('#empty'), note = $('#boardnote');
-    const EMPTY = { through: 'Nothing from the last 24 hours has got through both looks.', wait: 'Nothing is waiting on its 30-minute look.', gone: 'Nothing lost its money by the 30-minute look without failing a check.', unjudged: 'Nothing is in this group.', flagged: 'Nothing was screened out in the last 24 hours.' };
+    const EMPTY = { through: 'Nothing got through in the last 24 hours.', wait: 'Nothing is too new right now.', gone: 'Nothing here.', unjudged: 'Nothing here.', flagged: 'Nothing was screened out in the last 24 hours.' };
     const show = (f) => {
       let shown = 0;
       for (const r of rows) { const on = r.dataset.s === f; r.hidden = !on; if (on) shown++; }
@@ -129,9 +129,9 @@
     if (!o) return null;
     const c = o.class;
     if (c === 'emptied') return { cls: 'dead', head: o.cause === 'pulled' ? 'The liquidity was pulled.' : o.cause === 'sold-out' ? 'The pool was sold down to nothing.' : 'The pool was emptied.' };
-    if (c === 'pulled') return { cls: 'dead', head: 'Half or more of the liquidity was taken out.' };
-    if (c === 'dumped') return { cls: 'dead', head: 'The price fell by four fifths or more.' };
-    if (c === 'delisted') return { cls: '', head: 'CoinGecko\'s answer didn\'t include the pool.' };
+    if (c === 'pulled') return { cls: 'dead', head: 'Half the liquidity was pulled.' };
+    if (c === 'dumped') return { cls: 'dead', head: 'The price fell 80% or more.' };
+    if (c === 'delisted') return { cls: '', head: 'CoinGecko dropped the pool.' };
     if (c === 'quiet') return { cls: '', head: 'It had gone quiet.' };
     if (c === 'standing') return { cls: 'alive', head: 'It was still standing.' };
     if (c === 'missed') return { cls: 'pending', head: 'We missed this look.' };
@@ -143,9 +143,9 @@
   function after(last) {
     const at = H_AFTER[last.horizon];
     if (last.class === 'emptied') return last.cause === 'pulled' ? 'the liquidity was pulled' : 'the pool was emptied';
-    if (last.class === 'pulled') return 'half or more of the liquidity was taken out';
-    if (last.class === 'dumped') return 'the price fell by four fifths or more';
-    if (last.class === 'delisted') return `CoinGecko's answer no longer had the pool ${at}`;
+    if (last.class === 'pulled') return 'half the liquidity was pulled';
+    if (last.class === 'dumped') return 'the price fell 80% or more';
+    if (last.class === 'delisted') return `CoinGecko had dropped the pool ${at}`;
     if (last.class === 'standing') return `it was still standing ${at}`;
     if (last.class === 'quiet') return 'it has gone quiet';
     return `we couldn't grade it ${at}`;
@@ -193,7 +193,7 @@
         <path d="${line}" class="ln price"></path>
         <text class="vlabel" x="${Math.min(W - 60, Math.max(40, x(peak.m))).toFixed(1)}" y="${Math.max(11, y(peak.c) - 6).toFixed(1)}" text-anchor="middle">Peak, ${times(peak.c)}</text>
         ${[0, 15, 30, 45, 60].map((m) => `<text class="xlabel" x="${x(m).toFixed(1)}" y="${H - 6}" text-anchor="${m === 0 ? 'start' : m === 60 ? 'end' : 'middle'}">${m === 0 ? 'launch' : `${m} min`}</text>`).join('')}
-      </svg><p class="strip-note">The line holds level between trades. The thin upright lines are the times we looked. Price data: ${CG}.</p></div>`;
+      </svg><p class="strip-note">Upright lines: when we looked. Price data: ${CG}.</p></div>`;
   }
 
   function tapeChart(tape, whole) {
@@ -210,7 +210,7 @@
         ${bars}
         <line class="grid-l" x1="${padL}" x2="${W - padR}" y1="${mid}" y2="${mid}"></line>
         ${[0, 20, 40, 60].map((sec) => `<text class="xlabel" x="${(padL + (sec / 60) * (W - padL - padR)).toFixed(1)}" y="${H - 2}" text-anchor="${sec === 0 ? 'start' : sec === 60 ? 'end' : 'middle'}">${sec === 0 ? 'pool opens' : `${sec} s`}</text>`).join('')}
-      </svg><p class="strip-note">${usd(sum(buy))} was bought and ${usd(sum(sell))} sold in that minute. Filled bars above the line are buys, and outlined bars below it are sells. ${whole === false ? 'This minute was too busy to read in full, so some trades are missing. ' : ''}This is the list as it stood when we first looked. Trade data: ${CG}.</p></div>`;
+      </svg><p class="strip-note">${usd(sum(buy))} bought, ${usd(sum(sell))} sold. Buys above the line, sells below. ${whole === false ? 'Too busy to read in full: some trades are missing. ' : ''}Trade data: ${CG}.</p></div>`;
   }
 
   const ebBar = (label, v, limit = 0.3) => (v === null || v === undefined ? '' : `<div class="ebrow"><span>${label}</span><span class="eb"><span class="track"><span class="fill" style="width:${Math.min(100, (v / (limit * 2)) * 100).toFixed(1)}%"></span><span class="limit"></span></span><span class="pc">${pct(v)}</span></span></div>`);
@@ -223,41 +223,41 @@
     document.title = `${d.name} | Launch Replay`;
 
     const pill = d.status === 'flagged' ? `<span class="pill flag">Screened out at minute ${minute(d.flagged_min)}</span>` : d.status === 'passed' ? '<span class="pill solid">Passed the checks</span>' : '<span class="pill fence">Couldn\'t read everything</span>';
-    const born = d.born?.route === 'curve' ? `It came off a bonding curve${d.born.minutes_on_curve !== null ? ` after ${d.born.minutes_on_curve >= 90 ? `${Math.round(d.born.minutes_on_curve / 60)} hours` : `${Math.round(d.born.minutes_on_curve)} minutes`} on it` : ''}.` : d.born?.route === 'direct' ? 'A wallet made this pool and put the money in itself.' : '';
-    const lede = [d.why ? `${esc(tidy(d.why))}.` : '', first.money !== null ? `The pool had <b>${usd(first.money)}</b> of real money in it when we first looked, ${mins(first.min)} in.` : '', born].filter(Boolean).join(' ');
+    const born = d.born?.route === 'curve' ? `Off a bonding curve${d.born.minutes_on_curve !== null && d.born.minutes_on_curve >= 1 ? ` after ${d.born.minutes_on_curve >= 90 ? `${Math.round(d.born.minutes_on_curve / 60)} hours` : `${Math.round(d.born.minutes_on_curve)} minutes`}` : ''}.` : d.born?.route === 'direct' ? 'A wallet made the pool.' : '';
+    const lede = [d.why ? `${esc(tidy(d.why))}.` : '', first.money !== null ? `<b>${usd(first.money)}</b> in the pool at our first look, ${mins(first.min)} in.` : '', born].filter(Boolean).join(' ');
 
     // money in the pool at each time we looked
     const money = [];
     for (const l of d.looks) if (l.money !== null && l.min !== null) money.push({ v: l.money, say: usd(l.money), at: `${minute(l.min)} min` });
-    for (const o of graded) if (o.money !== null) money.push({ v: o.money, say: `${usd(o.money)}${DEAD.includes(o.class) ? ' (' + ending(o).head.replace(/\.$/, '').toLowerCase() + ')' : ''}`, short: usd(o.money), at: H_AT[o.horizon].replace(' in', ''), bad: DEAD.includes(o.class) });
+    for (const o of graded) if (o.money !== null) money.push({ v: o.money, say: `${usd(o.money)}${DEAD.includes(o.class) ? ' (' + ending(o).head.replace(/\.$/, '').toLowerCase() + ')' : ''}`, short: usd(o.money), at: H_AT[o.horizon], bad: DEAD.includes(o.class) });
     // What the early buyers hold is a finding only when that check came back as a pass or a fail.
     const limit = d.limit_early ?? 0.3;
     const heldRead = (l) => l && ['pass', 'fail'].includes(l.checks?.early_buyers?.state);
     const candles = (d.candles ?? []).find((c) => c.series === 'm1');
 
     const proof = [];
-    proof.push(`<li><p class="when">Minute ${minute(first.min)}</p><p class="head">We looked at it for the first time.</p><p class="body">${first.early_buyers !== null ? `${first.early_buyers} wallets had bought in the first minute${first.bought !== null ? `, ${pct(first.bought)} of the supply between them` : ''}.` : 'The first minute\'s trades couldn\'t be read.'}</p></li>`);
+    proof.push(`<li><p class="when">Minute ${minute(first.min)}</p><p class="head">First look.</p><p class="body">${first.early_buyers !== null ? `${first.early_buyers} wallets bought in the first minute${first.bought !== null && first.bought <= 1 ? `: ${pct(first.bought)} of the supply` : ''}.` : 'We couldn\'t read the first minute\'s trades.'}</p></li>`);
     for (const l of d.looks) {
       if (l.status === 'flagged') { proof.push(`<li class="flagged"><p class="when">Minute ${minute(l.min)}</p><p class="head">We flagged it.</p><p class="body">${esc(tidy(l.why ?? 'It failed a check'))}.</p></li>`); break; }
     }
-    if (t30 && t30 !== first) proof.push(`<li><p class="when">Minute ${minute(t30.min)}</p><p class="head">We looked again.</p><p class="body">${t30.money !== null && first.money ? `The pool held ${usd(t30.money)}${t30.money < first.money * 0.5 ? ', less than half of what it had' : ''}.` : ''}${t30.held !== null && heldRead(t30) ? ` The early buyers held ${pct(t30.held)} of the supply.` : ''}</p></li>`);
+    if (t30 && t30 !== first) proof.push(`<li><p class="when">Minute ${minute(t30.min)}</p><p class="head">Second look.</p><p class="body">${t30.money !== null && first.money ? `${usd(t30.money)} in the pool${t30.money < first.money * 0.5 ? ', under half of what it had' : ''}.` : ''}${t30.held !== null && heldRead(t30) ? ` The early buyers held ${pct(t30.held)} of the supply.` : ''}</p></li>`);
     for (const o of d.outcomes) {
       const e = ending(o);
-      const pull = o.pulls && o.pulls.first_remove_min !== null ? ` The first removal came at minute ${minute(o.pulls.first_remove_min)}${o.pulls.by_maker === true ? ', by the wallet that made the pool' : ''}.` : '';
-      const left = o.money_ratio === null || o.class === 'missed' ? '' : o.money_ratio < 0.0005 ? 'None of the money we first saw was left in the pool.' : `${pct(Math.min(o.money_ratio, 9.99))} of the money we first saw was still in the pool.`;
-      proof.push(`<li class="${e.cls}"><p class="when">${H_AT[o.horizon].replace(/^1 /, 'One ').replace(/^6 /, 'Six ').replace(/^3 /, 'Three ').replace(/^7 /, 'Seven ')}</p><p class="head">${e.head}</p><p class="body">${left}${pull}</p></li>`);
+      const pull = o.pulls && o.pulls.first_remove_min !== null ? ` First removal at minute ${minute(o.pulls.first_remove_min)}${o.pulls.by_maker === true ? ', by the pool\'s maker' : ''}.` : '';
+      const left = o.money_ratio === null || o.class === 'missed' ? '' : o.money_ratio < 0.0005 ? 'No money left.' : `${pct(Math.min(o.money_ratio, 9.99))} of the money left.`;
+      proof.push(`<li class="${e.cls}"><p class="when">At ${H_AT[o.horizon]}</p><p class="head">${e.head}</p><p class="body">${left}${pull}</p></li>`);
     }
     const due = ['h1', 'h6', 'h24', 'd3', 'd7'].find((h) => !d.outcomes.some((o) => o.horizon === h));
     const stillGoing = !last || !DEAD.includes(last.class);
-    if (due && stillGoing) proof.push(`<li class="pending"><p class="when">${H_AT[due]}</p><p class="head">Not graded yet.</p><p class="body">We read the pool again then and add the result here.</p></li>`);
+    if (due && stillGoing) proof.push(`<li class="pending"><p class="when">At ${H_AT[due]}</p><p class="head">Not graded yet.</p></li>`);
 
     const checks = CHECKS.map(([key, passText, failText]) => {
       const c = latest.checks[key];
       if (!c) return '';
       if (c.state === 'fail') return `<li class="bad"><span class="mkc">!</span><span>${esc(tidy(failText(c)))}</span></li>`;
       if (c.state === 'pass') return `<li><span class="mkc">✓</span><span>${esc(typeof passText === 'function' ? passText(c) : passText)}${c.note ? `<small>${esc(c.note)}</small>` : ''}</span></li>`;
-      if (c.state === 'unread') return `<li class="unk"><span class="mkc">?</span><span>${esc(UNREAD[key])}: couldn't be read<small>${esc(c.note ?? 'A read failed or came back partial, so this is not a pass.')}</small></span></li>`;
-      return `<li class="na"><span class="mkc">–</span><span>${esc(UNREAD[key])}: doesn't apply here${c.note ? `<small>${esc(c.note)}</small>` : ''}</span></li>`;
+      if (c.state === 'unread') return `<li class="unk"><span class="mkc">?</span><span>${esc(UNREAD[key])}: not read<small>${esc(c.note ?? 'A read failed, so this is not a pass.')}</small></span></li>`;
+      return `<li class="na"><span class="mkc">–</span><span>${esc(UNREAD[key])}: doesn't apply${c.note ? `<small>${esc(c.note)}</small>` : ''}</span></li>`;
     }).join('');
 
     root.innerHTML = `<a class="back" href="index.html">← Back to launches</a>
@@ -269,15 +269,15 @@
           ${candles ? priceChart(candles.rows, d.created_at, d.looks) : ''}
           ${money.length ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-pool)">Money in the pool <span class="hint">each time we looked</span></span><span class="val">${money[money.length - 1].short ?? money[money.length - 1].say}</span></div>
             ${looksChart(money, { color: 'var(--s-pool)', label: 'Money in the pool each time we looked' })}
-            <p class="strip-note">Only the SOL, USDC or USDT side is counted. We didn't see the pool between looks, so the line between the points is dotted, and the gaps aren't to scale. Figures after the first look use the SOL price from that first look. Pool data: ${CG}.</p></div>` : ''}
-          ${first.bought !== null || first.held !== null ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">Early buyers <span class="hint">share of the supply, limit ${pct(limit)}</span></span><span class="val">${first.early_buyers ?? ''}${first.early_buyers !== null ? ' wallets' : ''}</span></div>
-            ${ebBar('Bought in the first minute', first.bought, limit)}${heldRead(first) ? ebBar(`Held at minute ${minute(first.min)}`, first.held, limit) : ''}${t30 && t30 !== first && heldRead(t30) ? ebBar(`Held at minute ${minute(t30.min)}`, t30.held, limit) : ''}
-            <p class="strip-note">${heldRead(first) ? 'What they hold is read straight from Solana, wallet by wallet.' : 'We couldn\'t fully read what they still hold, so no figure is shown for it.'} The mark on each bar is our ${pct(limit)} limit.</p></div>` : ''}
+            <p class="strip-note">SOL or stablecoin side only, at the first look's SOL price. Dotted where we didn't look. Pool data: ${CG}.</p></div>` : ''}
+          ${(first.bought !== null && first.bought <= 1) || heldRead(first) ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">Early buyers <span class="hint">share of the supply, limit ${pct(limit)}</span></span><span class="val">${first.early_buyers ?? ''}${first.early_buyers !== null ? ' wallets' : ''}</span></div>
+            ${first.bought !== null && first.bought <= 1 ? ebBar('Bought in the first minute', first.bought, limit) : ''}${heldRead(first) ? ebBar(`Held at minute ${minute(first.min)}`, first.held, limit) : ''}${t30 && t30 !== first && heldRead(t30) ? ebBar(`Held at minute ${minute(t30.min)}`, t30.held, limit) : ''}
+            <p class="strip-note">${heldRead(first) ? 'Holdings read from Solana.' : 'We couldn\'t read what they still hold.'} The mark is our ${pct(limit)} limit.</p></div>` : ''}
           ${tapeChart(d.tape ?? [], d.tape_whole)}
         </section>
         <div class="side">
-          <section class="card"><h3>Our call, and what happened</h3><ol class="proof">${proof.join('')}</ol></section>
-          <section class="card"><h3>What we checked${latest !== first ? `, at minute ${minute(latest.min)}` : ''}</h3><ul class="checklist">${checks}</ul></section>
+          <section class="card"><h3>What we said, what happened</h3><ol class="proof">${proof.join('')}</ol></section>
+          <section class="card"><h3>The checks${latest !== first ? `, at minute ${minute(latest.min)}` : ''}</h3><ul class="checklist">${checks}</ul></section>
         </div>
       </div>
       <section class="about">
@@ -286,7 +286,7 @@
           <div><dt>Pool address</dt><dd><span class="addr">${esc(d.pool)}</span></dd></div>
           <div><dt>Checked with</dt><dd>Checks version ${esc(d.version)}<small>${d.looks.length} look${d.looks.length === 1 ? '' : 's'}, ${graded.length} grade${graded.length === 1 ? '' : 's'} so far</small></dd></div>
         </dl>
-        <p class="claim">This page says what we read and when. It isn't advice, and a launch that passes our checks can still go to zero. Market data: ${CG}. Balances and token accounts are read from Solana. The call and the grades are ours.</p>
+        <p class="claim">Not advice: a launch that passes can still go to zero. Market data: ${CG}. Balances from Solana. The call and grades are ours.</p>
       </section>`;
   }
 })();

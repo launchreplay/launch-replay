@@ -86,26 +86,29 @@ test('the site builds from a store, counts what is there, and never prints a hol
 
     const index = readFileSync(join(out, 'index.html'), 'utf8');
     // the sentence over the board is the count of what is in the store
-    assert.match(index, /we saw <b>9<\/b> new pools with about \$5k or more in them\. <b>8<\/b> had enough real money in them to check\. We screened out <b>2<\/b> of those\. <b>2<\/b> more failed nothing but had lost over half their money by our 30-minute look\. <b>1<\/b> is still waiting on its 30-minute look\. <b>1<\/b> we couldn't judge at that look\. <b>2<\/b> got through both looks\./);
-    assert.match(index, /Of these, 1 passed every check at both looks and 1 had a check we couldn't read/);
+    assert.match(index, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours\./);
+    // the bar under it puts every checked launch in exactly one group
+    for (const part of ['Screened out <b>2</b>', 'Lost its money <b>2</b>', 'Second look missed <b>1</b>', 'Too new <b>1</b>', 'Got through <b>2</b>']) assert.ok(index.includes(part), part);
+    assert.match(index, /We saw 9 new pools with about \$5k or more in them and checked 8\. Not checked: 1 too small\./);
+    assert.match(index, / 1 passed every check\. 1 had a check we couldn't read\./);
     // two looks by different versions of the checks are still compared: a hair under half is gone, and reads "49%", never "50%"
     assert.match(index, /class="lrow" href="launch\.html\?p=PoolMixed[A]+" data-s="gone" hidden>/);
-    assert.ok(index.split('PoolMixed')[1].split('</a>')[0].includes('Only 49% of the money was left in the pool.'));
+    assert.ok(index.split('PoolMixed')[1].split('</a>')[0].includes('49% left at our second look. No check failed.'));
     // exactly half is through, and the unread check at its second look shows on its row
     assert.match(index, /class="lrow" href="launch\.html\?p=PoolHalf[A]+" data-s="through">/);
-    assert.ok(index.split('PoolHalf')[1].split('</a>')[0].includes('Couldn\'t read everything'));
+    assert.ok(index.split('PoolHalf')[1].split('</a>')[0].includes('Not fully read'));
     // flagged only at the second look: screened out, with the minute of that look
     assert.match(index, /class="lrow" href="launch\.html\?p=PoolLateFlag[A]+" data-s="flagged" hidden>/);
     assert.ok(index.split('PoolLateFlag')[1].split('</a>')[0].includes('Screened out at minute 31'));
     // a second look that never came is said as missed, and the launch is not listed as through or as waiting
     assert.match(index, /class="lrow" href="launch\.html\?p=PoolMissed[A]+" data-s="unjudged" hidden>/);
-    assert.ok(index.split('PoolMissed')[1].split('</a>')[0].includes('We missed its 30-minute look.'));
+    assert.ok(index.split('PoolMissed')[1].split('</a>')[0].includes('We missed its second look.'));
     // only the launch that got through both looks is shown to begin with; each of the others sits behind its own chip
     assert.match(index, /class="lrow" href="launch\.html\?p=PoolPassed[A]+" data-s="through">/);
     assert.match(index, /class="lrow" href="launch\.html\?p=PoolDrained[A]+" data-s="gone" hidden>/);
     assert.match(index, /class="lrow" href="launch\.html\?p=PoolUnknown[A]+" data-s="wait" hidden>/);
-    assert.match(index, /Only 33% of the money was left in the pool\. No check had failed\./);
-    assert.match(index, /Its 30-minute look hasn't come yet\./);
+    assert.match(index, />33% left at our second look\. No check failed\./);
+    assert.match(index, /Second look still to come\./);
     // with candles on record the opening frame draws the price: a peak of three times the first trade, a tenth at the end
     assert.match(index, /its price, first hour/);
     // 1x is the first trade (the first minute's opening price of 1), so the peak is 3x even though that minute closed at 2
@@ -126,13 +129,13 @@ test('the site builds from a store, counts what is there, and never prints a hol
     // the flagged launch is on the page but hidden behind "Screened out"; the other two are shown
     assert.match(index, /class="lrow" href="launch\.html\?p=PoolFlagged[A]+" data-s="flagged" hidden/);
     // a launch that could not be fully read is never shown as a pass
-    assert.ok(!index.split('PoolUnknown')[1].split('</a>')[0].includes('Passed the checks'));
+    assert.ok(!index.split('PoolUnknown')[1].split('</a>')[0].includes('pill solid'));
 
     // the report card counts the two graded launches and leaves the third as waiting
     const card = readFileSync(join(out, 'report-card.html'), 'utf8');
     assert.match(card, /0 of 1 still standing/); // screened out
     assert.match(card, /1 of 1 still standing/); // passed
-    assert.match(card, /1 of 2 still standing\. Not in that count: 6 waiting for a grade/); // all of them
+    assert.match(card, /1 of 2 still standing · 6 too new/); // all of them
 
     // one file per launch, and the hostile name is plain data in it
     const one = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));
