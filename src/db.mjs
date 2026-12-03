@@ -53,6 +53,9 @@ CREATE TABLE IF NOT EXISTS outcomes (
   class TEXT NOT NULL, cause TEXT, money_ratio REAL, price_ratio REAL, detail TEXT NOT NULL,
   PRIMARY KEY(pool, horizon, version)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS candles (
+  pool TEXT NOT NULL, series TEXT NOT NULL, at TEXT NOT NULL, rows TEXT NOT NULL, note TEXT, PRIMARY KEY(pool, series)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS ticks (
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, pages INTEGER, seen INTEGER, fresh INTEGER,
   admitted INTEGER, snapshots INTEGER, errors INTEGER, capped INTEGER, note TEXT
@@ -136,6 +139,13 @@ export function openDb(file) {
         AND NOT EXISTS (SELECT 1 FROM outcomes o WHERE o.pool = p.pool AND o.horizon = ?2 AND o.version = ?3)
       ORDER BY p.created_at LIMIT ?4`),
     outcomesFor: db.prepare('SELECT horizon, class, cause, money_ratio, price_ratio, detail FROM outcomes WHERE pool = ? AND version = ? ORDER BY at'),
+    candlePut: db.prepare('INSERT OR IGNORE INTO candles(pool, series, at, rows, note) VALUES(?, ?, ?, ?, ?)'),
+    candlesGet: db.prepare('SELECT series, at, rows, note FROM candles WHERE pool = ?'),
+    candlesDue: db.prepare(`SELECT p.pool, p.created_at FROM pools p
+      WHERE p.admitted = 1 AND julianday(p.created_at) <= julianday(?2) AND julianday(p.created_at) >= julianday(?3)
+        AND EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.stage = 't0')
+        AND NOT EXISTS (SELECT 1 FROM candles c WHERE c.pool = p.pool AND c.series = ?1)
+      ORDER BY p.created_at LIMIT ?4`),
     coverPools: db.prepare("SELECT admitted, COALESCE(reason, '') AS reason, COUNT(*) AS n FROM pools GROUP BY 1, 2 ORDER BY 3 DESC"),
     coverNoLook: db.prepare(`SELECT COUNT(*) AS n FROM pools p WHERE p.admitted = 1 AND p.first_seen_at < ?
       AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.stage = 't0')`),
@@ -246,6 +256,10 @@ export function openDb(file) {
       x.money_ratio ?? null, x.price_ratio ?? null, JSON.stringify(x.detail ?? {})).changes === 1,
     outcomesDue: (horizon, version, cutoffIso, limit) => q.outcomesDue.all(cutoffIso, horizon, version, Math.max(0, Math.floor(limit))),
     outcomesFor: (pool, version) => q.outcomesFor.all(pool, version).map((r) => ({ ...r, detail: JSON.parse(r.detail) })),
+    // Price candles kept for showing a launch. Written once per pool and series.
+    candlePut: (x) => q.candlePut.run(x.pool, x.series, x.at, JSON.stringify(x.rows ?? []), x.note ?? null).changes === 1,
+    candlesFor: (pool) => q.candlesGet.all(pool).map((r) => ({ ...r, rows: JSON.parse(r.rows) })),
+    candlesDue: (series, cutoffIso, oldestIso, limit) => q.candlesDue.all(series, cutoffIso, oldestIso, Math.max(0, Math.floor(limit))),
     // Everything the report card does not grade, so it can say so: pools kept out and why, and looks that never happened.
     coverage: (olderThanIso) => ({ pools: q.coverPools.all(), admitted_without_first_look: q.coverNoLook.get(olderThanIso).n, first_looks: q.coverLooks.all(), passes: q.passes.get() }),
     looksFor: (pool) => q.looksFor.all(pool).map((r) => ({ stage: r.stage, at: r.at, facts: JSON.parse(r.facts) })),

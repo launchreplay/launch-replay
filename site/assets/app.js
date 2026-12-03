@@ -136,24 +136,28 @@
     </svg>`;
   }
 
-  // Minute candles for the first hour, when the logger has stored them: the closing price of each minute.
+  // The first hour's price, when the logger has stored it. Each row is a minute that had a trade: [unix seconds, open, close].
+  // 1x is the opening price of the first of those minutes. Between trades the price did not move, so the line steps.
   function priceChart(rows, created, looks) {
     const t0 = Date.parse(created) / 1000;
-    const pts = rows.map((r) => ({ m: (r[0] - t0) / 60, c: Number(r[4]) })).filter((p) => Number.isFinite(p.m) && Number.isFinite(p.c) && p.m >= -1 && p.m <= 61).sort((a, b) => a.m - b.m);
+    const pts = rows.map((r) => ({ m: (r[0] - t0) / 60, o: Number(r[1]), c: Number(r[2]) })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61).sort((a, b) => a.m - b.m);
     if (pts.length < 3) return '';
     const W = CW, H = 170, padL = 14, padR = 14, top = 14, bottom = 24;
-    const first = pts[0].c, max = Math.max(...pts.map((p) => p.c)), x = (m) => padL + (Math.max(0, m) / 60) * (W - padL - padR), y = (c) => H - bottom - (c / max) * (H - top - bottom);
-    const line = pts.map((p, i) => `${i ? 'L' : 'M'}${x(p.m).toFixed(1)} ${y(p.c).toFixed(1)}`).join(' ');
+    const base = pts[0].o, max = Math.max(base, ...pts.map((p) => p.c)), x = (m) => padL + (Math.min(60, Math.max(0, m)) / 60) * (W - padL - padR), y = (c) => H - bottom - (c / max) * (H - top - bottom);
+    let line = `M${x(pts[0].m).toFixed(1)} ${y(base).toFixed(1)} L${x(pts[0].m).toFixed(1)} ${y(pts[0].c).toFixed(1)}`;
+    for (let i = 1; i < pts.length; i++) line += ` L${x(pts[i].m).toFixed(1)} ${y(pts[i - 1].c).toFixed(1)} L${x(pts[i].m).toFixed(1)} ${y(pts[i].c).toFixed(1)}`;
     const peak = pts.reduce((a, b) => (b.c > a.c ? b : a)), end = pts[pts.length - 1];
+    const times = (v) => { const k = v / base; return k < 0.01 ? 'under 0.01x' : `${k.toFixed(k >= 10 ? 0 : k >= 1 ? 1 : 2)}x`; };
+    const baseSay = pts[0].m <= 1.5 ? '1x is its first trade' : `1x is its price at minute ${Math.round(pts[0].m)}, the first we have`;
     const marks = looks.filter((l) => l.min !== null && l.min <= 60).map((l) => `<line class="head-l" x1="${x(l.min).toFixed(1)}" x2="${x(l.min).toFixed(1)}" y1="${top}" y2="${H - bottom}"></line>`).join('');
-    return `<div><div class="strip-head"><span class="lab" style="--k: var(--s-price)">Price in its first hour <span class="hint">1x is the first trade we have</span></span><span class="val">${(end.c / first).toFixed(2)}x</span></div>
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Price over the first hour. It peaked at ${(peak.c / first).toFixed(1)} times its first price at minute ${Math.round(peak.m)} and ended the hour at ${(end.c / first).toFixed(2)} times.">
+    return `<div><div class="strip-head"><span class="lab" style="--k: var(--s-price)">Price in its first hour <span class="hint">${baseSay}</span></span><span class="val">${times(end.c)}</span></div>
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Price over the first hour. It peaked at ${times(peak.c)} at minute ${Math.round(peak.m)} and was at ${times(end.c)} at minute ${Math.round(end.m)}. ${baseSay}.">
         <line class="grid-l" x1="${padL}" x2="${W - padR}" y1="${H - bottom}" y2="${H - bottom}"></line>${marks}
         <path d="${line} L${x(end.m).toFixed(1)} ${H - bottom} L${x(pts[0].m).toFixed(1)} ${H - bottom} Z" style="fill: var(--s-price); opacity: 0.12"></path>
         <path d="${line}" class="ln price"></path>
-        <text class="vlabel" x="${Math.min(W - 60, Math.max(40, x(peak.m))).toFixed(1)}" y="${Math.max(11, y(peak.c) - 6).toFixed(1)}" text-anchor="middle">Peak, ${(peak.c / first).toFixed(1)}x</text>
+        <text class="vlabel" x="${Math.min(W - 60, Math.max(40, x(peak.m))).toFixed(1)}" y="${Math.max(11, y(peak.c) - 6).toFixed(1)}" text-anchor="middle">Peak, ${times(peak.c)}</text>
         ${[0, 15, 30, 45, 60].map((m) => `<text class="xlabel" x="${x(m).toFixed(1)}" y="${H - 6}" text-anchor="${m === 0 ? 'start' : m === 60 ? 'end' : 'middle'}">${m === 0 ? 'launch' : `${m} min`}</text>`).join('')}
-      </svg><p class="strip-note">The thin upright lines are the times we looked. Price data: ${CG}.</p></div>`;
+      </svg><p class="strip-note">The line holds level between trades. The thin upright lines are the times we looked. Price data: ${CG}.</p></div>`;
   }
 
   function tapeChart(tape, whole) {

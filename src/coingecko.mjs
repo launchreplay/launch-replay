@@ -75,6 +75,8 @@ export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fet
     // A wallet's trading history across every token it has touched on these networks.
     walletPnl: (address, networks, perPage = 10) => get('wallet_pnl', `/onchain/wallets/${address}/pnl`, { networks, per_page: perPage }),
     liquidityEvents: (network, pool, params = {}) => get('liquidity_events', `${net(network)}/pools/${pool}/liquidity_events`, params),
+    // Price candles for one pool. timeframe is 'minute', 'hour' or 'day'; the answer is newest first.
+    ohlcv: (network, pool, timeframe, params = {}) => get('ohlcv', `${net(network)}/pools/${pool}/ohlcv/${timeframe}`, params),
 
     // All trades in [fromSec, toSec], newest or oldest first as the API returns them, up to maxPages pages.
     async tradesRange(network, pool, fromSec, toSec, { perPage = 300, maxPages = 3, endpoint = 'trades_range' } = {}) {

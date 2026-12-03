@@ -13,6 +13,7 @@ import { createCoinGecko, BudgetError } from './coingecko.mjs';
 import { createSolana } from './solana.mjs';
 import { createLogger } from './logger.mjs';
 import { createGrader } from './outcomes.mjs';
+import { createCandles } from './candles.mjs';
 import { buildCard, cardText } from './card.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -27,7 +28,8 @@ const net = () => {
   const cg = createCoinGecko({ apiKey: process.env.COINGECKO_API_KEY, db, budget: CONFIG.budget, onWarn: (m) => log('WARNING', m) });
   const sol = createSolana({ rpcUrl: process.env.SOLANA_RPC_URL ?? 'https://api.mainnet-beta.solana.com', db, minIntervalMs: CONFIG.budget.rpcMinIntervalMs });
   const grader = createGrader({ cg, db, cfg: CONFIG, log });
-  return { cg, sol, grader, logger: createLogger({ cg, sol, db, cfg: CONFIG, version: VERSION, log, grader }) };
+  const candler = createCandles({ cg, db, cfg: CONFIG, log });
+  return { cg, sol, grader, logger: createLogger({ cg, sol, db, cfg: CONFIG, version: VERSION, log, grader, candler }) };
 };
 
 try {

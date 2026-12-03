@@ -57,6 +57,8 @@ The report card sets each check against those outcomes. Of the launches a check 
 node src/cli.mjs card --horizon h1
 ```
 
+Once a launch's first hour is over, its price for that hour is read once, minute by minute, and kept. That is for showing the launch on its page. No check and no grade uses it.
+
 Every number on it is a count of launches, a share of such a count with a 95% interval, or the minutes to a first removal across those launches. Launches with no outcome yet are shown as waiting. Each version of the checks is graded on its own.
 
 ## The wider fingerprint
@@ -122,7 +124,7 @@ Every CoinGecko call is counted before it is sent. The client refuses to call pa
 
 ## Data
 
-Market data is powered by [CoinGecko API](https://www.coingecko.com/en/api): new pools, pool balances, token info, a token's pools, trades, liquidity events, top holders and wallet histories. Token accounts and wallet balances are read from Solana. The flags and results are ours and do not come from CoinGecko.
+Market data is powered by [CoinGecko API](https://www.coingecko.com/en/api): new pools, pool balances, token info, a token's pools, trades, price candles, liquidity events, top holders and wallet histories. Token accounts and wallet balances are read from Solana. The flags and results are ours and do not come from CoinGecko.
 
 What the logger stores is not part of this repository. Run locally, it sits in `data/`. Our own collector keeps it on its server, with a private backup.
 

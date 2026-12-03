@@ -48,7 +48,9 @@ for (const o of q('SELECT * FROM outcomes WHERE version = ?', OV)) {
 }
 for (const list of outcomesBy.values()) list.sort((a, b) => HORIZONS.indexOf(a.horizon) - HORIZONS.indexOf(b.horizon));
 const hasCandles = q("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'candles'").length > 0;
-const candlesFor = (pool) => (hasCandles ? q('SELECT series, rows FROM candles WHERE pool = ?', pool).map((r) => ({ series: r.series, rows: json(r.rows, []) })) : []);
+// From each stored candle the site takes the minute, its opening price and its closing price. Nothing else is published.
+const candlesFor = (pool) => (hasCandles ? q('SELECT series, rows FROM candles WHERE pool = ?', pool)
+  .map((r) => ({ series: r.series, rows: json(r.rows, []).filter((x) => Array.isArray(x) && x.length >= 5).map((x) => [x[0], x[1], x[4]]) })).filter((c) => c.rows.length) : []);
 
 const minutesIn = (p, at) => { const a = Date.parse(at), c = Date.parse(p.created_at); return Number.isFinite(a) && Number.isFinite(c) ? (a - c) / 60_000 : null; };
 // The look we speak from: the newest one made by the newest version of the checks that looked at this pool.

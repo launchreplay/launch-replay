@@ -92,6 +92,11 @@ export const CONFIG = {
   // Meteora DAMM v2: positions kept per look, and how many of the biggest have their holder looked up.
   dammV2: { positionsKept: 20, holdersFor: 3 },
   quoteDecimals: { SOL: 9, USDC: 6, USDT: 6 },
+  // The first hour's price, minute by minute, for a launch's page: one CoinGecko call per launch once the hour is over.
+  // Launches older than maxAgeHours are not gone back for. A pass stops after a few failed calls and tries again later.
+  // A pass stops at the first failed read and after maxRunMs. A pool whose read fails on giveUpAfter passes is recorded
+  // as failed. The listed statuses are CoinGecko's answer about one pool and are recorded at once.
+  candles: { series: 'm1', afterMin: 62, maxAgeHours: 48, perTick: 40, limit: 90, maxRunMs: 20_000, giveUpAfter: 3, refusals: [400, 404, 422] },
 
   // Who paid for a wallet's first transaction. Two Solana reads per wallet, kept for good: a wallet's first transaction never changes.
   funding: {

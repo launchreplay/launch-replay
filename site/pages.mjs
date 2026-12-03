@@ -92,48 +92,80 @@ export const launchRow = (r, limit, hidden = false) => `<a class="lrow" href="la
   <span class="chev" aria-hidden="true">›</span>
 </a>`;
 
-// Money in the pool at each time we looked, drawn as a line across a small frame.
+// The opening frame shows one real launch. With the first hour's candles it draws the price; without them it draws
+// the money in the pool at the times we looked, dashed, because we did not see the pool in between.
 function heroFrame(h) {
   if (!h) return '';
-  const pts = [];
-  for (const l of h.looks) if (l.money !== null && l.min !== null) pts.push({ min: l.min, usd: l.money });
-  for (const o of h.outcomes) if (o.money !== null && o.class !== 'missed') pts.push({ min: { h1: 60, h6: 360, h24: 1440, d3: 4320, d7: 10080 }[o.horizon], usd: o.money, end: o });
-  const upTo = pts.filter((p) => p.min <= 61);
-  if (upTo.length < 2) return '';
-  const W = 520, H = 170, top = Math.max(...upTo.map((p) => p.usd)) * 1.15, x = (m) => 14 + (m / 60) * (W - 28), y = (u) => H - 12 - (u / top) * (H - 40);
-  const first = upTo[0], last = upTo[upTo.length - 1];
-  const lost = last.usd < first.usd ? 1 - last.usd / first.usd : null;
+  const HMIN = { h1: 60, h6: 360, h24: 1440, d3: 4320, d7: 10080 };
+  const looks = [];
+  for (const l of h.looks) if (l.money !== null && l.min !== null) looks.push({ min: l.min, usd: l.money });
+  for (const o of h.outcomes) if (o.money !== null && o.class !== 'missed') looks.push({ min: HMIN[o.horizon], usd: o.money, end: o });
+  const upTo = looks.filter((p) => p.min <= 61);
+  const first = upTo[0] ?? null, last = upTo[upTo.length - 1] ?? null;
+  const lost = first && last && last !== first && last.usd < first.usd ? 1 - last.usd / first.usd : null;
   const pull = h.outcomes.find((o) => o.pulls?.first_remove_min !== null && o.pulls?.first_remove_min !== undefined)?.pulls ?? null;
-  // We did not see the pool between two looks, so the line between them is dashed. Nothing is drawn where we did not look.
-  const line = upTo.map((p, i) => `${i ? 'L' : 'M'}${x(p.min).toFixed(1)} ${y(p.usd).toFixed(1)}`).join(' ');
-  const area = `${line} L${x(last.min).toFixed(1)} ${H} L${x(first.min).toFixed(1)} ${H} Z`;
   const pullAt = pull && pull.first_remove_min > 0 && pull.first_remove_min < 60 ? pull.first_remove_min : null;
-  // Later readings are a share of the money we first saw. In dollars they would carry the SOL price of the first look.
-  const lastSay = last.end ? `${pct(last.usd / first.usd)} of it left at minute ${Math.round(last.min)}` : `${usd(last.usd)} at minute ${Math.round(last.min)}`;
+  const flagMin = Math.max(1, Math.round(h.flagged_min));
   const said = `We flagged it ${mins(h.flagged_min)} in: ${esc(tidy(h.why ?? '').replace(/^./, (c) => c.toLowerCase()))}.`
     + (pull ? ` The liquidity started coming out at minute ${Math.max(1, Math.round(pull.first_remove_min))}.` : '')
     + (lost !== null ? ` ${last.end?.horizon === 'h1' ? 'An hour after launch' : `At minute ${Math.round(last.min)}`}, ${pct(lost)} of the money in the pool was gone.` : '');
-  return `<div class="frame" id="frame">
+  const W = 520, H = 170, x = (m) => 14 + (Math.min(60, Math.max(0, m)) / 60) * (W - 28);
+  const frame = (sub, plot, note) => `<div class="frame" id="frame">
         <div class="f-head">
           <span class="av">${esc(h.name.charAt(0).toUpperCase())}</span>
-          <span class="who"><b>${esc(h.name)}</b><small>money in its pool, first hour</small></span>
-          <span class="pill flag at" style="--at: 0.3s">Flagged at minute ${Math.max(1, Math.round(h.flagged_min))}</span>
+          <span class="who"><b>${esc(h.name)}</b><small>${sub}</small></span>
+          <span class="pill flag at" style="--at: 0.3s">Flagged at minute ${flagMin}</span>
         </div>
-        <div class="f-plot">
-          <svg class="f-draw" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Money in the pool of ${esc(h.name)} at the times we looked during its first hour: ${usd(first.usd)} at minute ${Math.round(first.min)}, then ${esc(lastSay)}">
-            <defs><linearGradient id="f-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color: var(--s-pool); stop-opacity: 0.3"></stop><stop offset="1" style="stop-color: var(--s-pool); stop-opacity: 0.02"></stop></linearGradient></defs>
-            <path d="${area}" fill="url(#f-grad)"></path><path d="${line}" class="f-line pool" stroke-dasharray="5 6"></path>${pullAt !== null ? `<line x1="${x(pullAt).toFixed(1)}" x2="${x(pullAt).toFixed(1)}" y1="${H - 22}" y2="${H}" style="stroke: var(--stop); stroke-width: 2" vector-effect="non-scaling-stroke"></line>` : ''}
-          </svg>
-          ${upTo.map((p, i) => `<span class="f-mark${i === 0 ? '' : ' plain'}" style="left:${(x(p.min) / W * 100).toFixed(1)}%; top:${(y(p.usd) / H * 100).toFixed(1)}%; --at:${(0.3 + (p.min / 60) * 3.1).toFixed(2)}s"></span>`).join('')}
-          <span class="f-note" style="left:${Math.min(80, Math.max(20, x(first.min) / W * 100 + 8)).toFixed(1)}%; top:${Math.max(16, y(first.usd) / H * 100 - 5).toFixed(1)}%; --at: 0.5s">${usd(first.usd)} at minute ${Math.round(first.min)}</span>
-          <span class="f-note stop" style="left:${Math.min(84, x(last.min) / W * 100 - 6).toFixed(1)}%; top:${Math.max(18, y(last.usd) / H * 100 - 6).toFixed(1)}%; --at: 3.4s">${esc(lastSay)}</span>
-        </div>
-        <p class="f-say">${said}${pullAt !== null ? ' The red tick marks that minute. We didn\'t see the pool between our looks, so the line is dashed.' : ' We didn\'t see the pool between our looks, so the line is dashed.'}</p>
+        <div class="f-plot">${plot}</div>
+        <p class="f-say">${said} ${note}</p>
         <div class="f-foot">
           <a class="btn quiet" href="launch.html?p=${esc(h.pool)}">Open this launch</a>
           <span class="credit">Pool data: ${CG}</span>
         </div>
       </div>`;
+  const at = (m) => (0.3 + (Math.min(60, Math.max(0, m)) / 60) * 3.1).toFixed(2);
+  const pullTick = pullAt !== null ? `<line x1="${x(pullAt).toFixed(1)}" x2="${x(pullAt).toFixed(1)}" y1="${H - 22}" y2="${H}" style="stroke: var(--stop); stroke-width: 2" vector-effect="non-scaling-stroke"></line>` : '';
+
+  // With candles: the closing price of each minute that had a trade, against the opening price of the first of them.
+  // Between two trades the price did not move, so the line holds level and then steps.
+  const createdSec = Date.parse(h.created_at) / 1000;
+  const cs = ((h.candles ?? []).find((c) => c.series === 'm1')?.rows ?? []).map((r) => ({ m: (r[0] - createdSec) / 60, o: r[1], c: r[2] })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61);
+  if (cs.length >= 3) {
+    const base = cs[0].o, top = Math.max(base, ...cs.map((p) => p.c)) * 1.12, y = (c) => H - 12 - (c / top) * (H - 40);
+    let line = `M${x(cs[0].m).toFixed(1)} ${y(base).toFixed(1)} L${x(cs[0].m).toFixed(1)} ${y(cs[0].c).toFixed(1)}`;
+    for (let i = 1; i < cs.length; i++) line += ` L${x(cs[i].m).toFixed(1)} ${y(cs[i - 1].c).toFixed(1)} L${x(cs[i].m).toFixed(1)} ${y(cs[i].c).toFixed(1)}`;
+    const peak = cs.reduce((a, b) => (b.c > a.c ? b : a)), end = cs[cs.length - 1];
+    // The flag sits at the minute we flagged it, at the last price traded by then.
+    const before = cs.filter((p) => p.m <= h.flagged_min);
+    const flagY = y(before.length ? before[before.length - 1].c : base);
+    const times = (v) => { const k = v / base; return k < 0.01 ? 'under 0.01x' : `${k.toFixed(k >= 10 ? 0 : k >= 1 ? 1 : 2)}x`; };
+    const baseSay = cs[0].m <= 1.5 ? '1x is its first trade.' : `1x is its price at minute ${Math.round(cs[0].m)}, the first we have.`;
+    const plot = `
+          <svg class="f-draw" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Price of ${esc(h.name)} over its first hour: a peak of ${times(peak.c)} at minute ${Math.round(peak.m)}, and ${times(end.c)} at minute ${Math.round(end.m)}. ${baseSay}">
+            <defs><linearGradient id="f-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color: var(--s-price); stop-opacity: 0.3"></stop><stop offset="1" style="stop-color: var(--s-price); stop-opacity: 0.02"></stop></linearGradient></defs>
+            <path d="${line} L${x(end.m).toFixed(1)} ${H} L${x(cs[0].m).toFixed(1)} ${H} Z" fill="url(#f-grad)"></path><path d="${line}" class="f-line"></path>${pullTick}
+          </svg>
+          <span class="f-mark" style="left:${(x(h.flagged_min) / W * 100).toFixed(1)}%; top:${(flagY / H * 100).toFixed(1)}%; --at:${at(h.flagged_min)}s"></span>
+          <span class="f-note" style="left:${Math.min(82, Math.max(18, x(peak.m) / W * 100)).toFixed(1)}%; top:${Math.max(16, y(peak.c) / H * 100 - 4).toFixed(1)}%; --at:${at(peak.m)}s">Peak, ${times(peak.c)}</span>
+          <span class="f-note stop" style="left:${Math.min(86, Math.max(14, x(end.m) / W * 100 - 4)).toFixed(1)}%; top:${Math.max(18, y(end.c) / H * 100 - 6).toFixed(1)}%; --at: 3.4s">${times(end.c)} at minute ${Math.round(end.m)}</span>`;
+    return frame('its price, first hour', plot, `The red dot is where we flagged it.${pullAt !== null ? ' The red tick is the minute the liquidity started coming out.' : ''} ${baseSay}`);
+  }
+
+  // Without candles: the money in the pool at our looks.
+  if (upTo.length < 2) return '';
+  const top = Math.max(...upTo.map((p) => p.usd)) * 1.15, y = (u) => H - 12 - (u / top) * (H - 40);
+  const line = upTo.map((p, i) => `${i ? 'L' : 'M'}${x(p.min).toFixed(1)} ${y(p.usd).toFixed(1)}`).join(' ');
+  // Later readings are a share of the money we first saw. In dollars they would carry the SOL price of the first look.
+  const lastSay = last.end ? `${pct(last.usd / first.usd)} of it left at minute ${Math.round(last.min)}` : `${usd(last.usd)} at minute ${Math.round(last.min)}`;
+  const plot = `
+          <svg class="f-draw" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Money in the pool of ${esc(h.name)} at the times we looked during its first hour: ${usd(first.usd)} at minute ${Math.round(first.min)}, then ${esc(lastSay)}">
+            <defs><linearGradient id="f-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color: var(--s-pool); stop-opacity: 0.3"></stop><stop offset="1" style="stop-color: var(--s-pool); stop-opacity: 0.02"></stop></linearGradient></defs>
+            <path d="${line} L${x(last.min).toFixed(1)} ${H} L${x(first.min).toFixed(1)} ${H} Z" fill="url(#f-grad)"></path><path d="${line}" class="f-line pool" stroke-dasharray="5 6"></path>${pullTick}
+          </svg>
+          ${upTo.map((p, i) => `<span class="f-mark${i === 0 ? '' : ' plain'}" style="left:${(x(p.min) / W * 100).toFixed(1)}%; top:${(y(p.usd) / H * 100).toFixed(1)}%; --at:${at(p.min)}s"></span>`).join('')}
+          <span class="f-note" style="left:${Math.min(80, Math.max(20, x(first.min) / W * 100 + 8)).toFixed(1)}%; top:${Math.max(16, y(first.usd) / H * 100 - 5).toFixed(1)}%; --at: 0.5s">${usd(first.usd)} at minute ${Math.round(first.min)}</span>
+          <span class="f-note stop" style="left:${Math.min(84, x(last.min) / W * 100 - 6).toFixed(1)}%; top:${Math.max(18, y(last.usd) / H * 100 - 6).toFixed(1)}%; --at: 3.4s">${esc(lastSay)}</span>`;
+  return frame('money in its pool, first hour', plot, `${pullAt !== null ? 'The red tick marks that minute. ' : ''}We didn't see the pool between our looks, so the line is dashed.`);
 }
 
 function tailFigure(tail, floor, unsized = 0) {

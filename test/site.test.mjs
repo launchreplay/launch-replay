@@ -13,6 +13,7 @@ import { cfg, packet, crowd, SOL } from './helpers.mjs';
 
 const BUILD = fileURLToPath(new URL('../site/build.mjs', import.meta.url));
 const HOSTILE = '<img src=x onerror=alert(1)>';
+const c0site = Math.floor(Date.parse('2026-12-03T10:00:00Z') / 1000);
 
 function store(dir, fill) {
   const path = join(dir, 'store.db');
@@ -52,6 +53,9 @@ test('the site builds from a store, counts what is there, and never prints a hol
       // a launch whose first minute could not be read, with nothing graded yet
       statuses.push(launch(db, { pool: 'PoolUnknownAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintUnknownAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'BLIND', createdAt: '2026-12-03T11:50:00Z',
         change: (p) => { p.trades.first = { from: 0, to: 60, pages: 0, truncated: true, error: 500, rows: [] }; p.pool_data = { ...p.pool_data, quote_token_balance: null }; return p; } }));
+      // the flagged launch has its first hour's candles on record: up, then down to a tenth
+      const c0 = Math.floor(Date.parse('2026-12-03T10:00:00Z') / 1000);
+      db.candlePut({ pool: 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', series: 'm1', at: '2026-12-03T11:03:00.000Z', rows: [[c0, 1, 2, 1, 2, 100], [c0 + 300, 2, 3, 2, 3, 900], [c0 + 720, 3, 3, 0.1, 0.1, 5000], [c0 + 3540, 0.1, 0.1, 0.004, 0.004, 3]] });
       // a pool that was seen and not checked
       db.poolPut({ pool: 'PoolSmallAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintSmall', quote_mint: SOL, dex: 'pumpswap', name: 'TINY / SOL', created_at: '2026-12-03T11:00:00Z', first_seen_at: '2026-12-03T11:02:00Z', real_money_usd: 900, reserve_usd: 1800, admitted: false, reason: 'under-floor' });
     });
@@ -63,6 +67,17 @@ test('the site builds from a store, counts what is there, and never prints a hol
     const index = readFileSync(join(out, 'index.html'), 'utf8');
     // the sentence over the board is the count of what is in the store
     assert.match(index, /we saw <b>4<\/b> new pools with about \$5k or more in them\. <b>3<\/b> had enough real money in them to check\. We screened out <b>1<\/b> of those\. <b>1<\/b> passed every check, and <b>1<\/b> had something we couldn't read/);
+    // with candles on record the opening frame draws the price: a peak of three times the first trade, a tenth at the end
+    assert.match(index, /its price, first hour/);
+    // 1x is the first trade (the first minute's opening price of 1), so the peak is 3x even though that minute closed at 2
+    assert.match(index, />Peak, 3\.0x</);
+    assert.match(index, />under 0\.01x at minute 59</); // never "0.00x"
+    assert.match(index, /1x is its first trade\./);
+    assert.ok(!index.includes('0.00x'));
+    const pulled = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));
+    assert.deepEqual([pulled.candles.length, pulled.candles[0].series, pulled.candles[0].rows.length], [1, 'm1', 4]);
+    // only the minute, its opening price and its closing price are published
+    assert.deepEqual(pulled.candles[0].rows[0], [c0site, 1, 2]);
     // a hostile token name is text on the page, never markup
     for (const [file, html] of pages(out)) {
       assert.ok(!html.includes('<img src=x'), `${file} carries the name as markup`);

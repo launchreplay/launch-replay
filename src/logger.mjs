@@ -50,7 +50,7 @@ export function realMoneyUsd(attrs) {
   return bal !== null && px !== null ? bal * px : num(attrs?.quote_token_liquidity_usd);
 }
 
-export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = () => {}, grader = null }) {
+export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = () => {}, grader = null, candler = null }) {
   const network = cfg.network;
   const iso = () => new Date(now()).toISOString();
   const makerFails = new Map(); // pools whose own account would not read, and how many times
@@ -638,8 +638,11 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     // What became of earlier launches: every reading that has come due.
     const graded = grader ? await step('outcomes', () => grader.run(), { done: 0, errors: 0 }) : { done: 0, errors: 0 };
     errors += graded.errors;
+    // The first hour's price for launches whose hour is over. For the launch's page only; it comes last, and a failure
+    // here is counted on its own, because it says nothing about how well this pass watched.
+    const priced = candler ? await step('candles', () => candler.run(), { done: 0, errors: 0 }) : { done: 0, errors: 0 };
     const summary = { at, pages: d.pages, seen: d.seen, fresh: d.fresh.length, waiting: d.waiting, admitted: a.admitted.length,
-      snapshots: snapshots + later.done, later: later.done, outcomes: graded.done, makers_traced: traced.done, looks_open: looksOpen, errors, capped: d.capped, ...counts, calls: cg.calls() };
+      snapshots: snapshots + later.done, later: later.done, outcomes: graded.done, candles: priced.done, candle_errors: priced.errors, makers_traced: traced.done, looks_open: looksOpen, errors, capped: d.capped, ...counts, calls: cg.calls() };
     db.tickPut({ ...summary, note: d.error ? `megafilter ${d.error}` : null });
     return summary;
   }
