@@ -395,8 +395,9 @@ function dammPositions(dv, big) {
   const sums = p ? [big(p.sum_unlocked), big(p.sum_vested), big(p.sum_permanent)] : null;
   if (!rows || liq === null || sums.some((x) => x === null) || rows.some((r) => big(r?.unlocked) === null)) return out;
   const total = sums[0] + sums[1] + sums[2], of = total > liq ? total : liq;
-  // Positions were listed and hold nothing between them: whatever the pool's figure said a moment earlier, it is empty now.
-  if (total === 0n) return { ...out, pool_liquidity_zero: true, positions_read: true, positions: num(p.count), free_share: 0, timed_share: 0, top_free_share: 0, top_free_positions: 0, holders_read: !p.holders_error };
+  // The pool says it has liquidity and the list of positions holds none. A node that is behind, or one that does not
+  // index this program fully, answers with an empty list. That is a list we cannot use, never proof of a pull.
+  if (total === 0n) return { ...out, positions_mismatch: true };
   // Free liquidity, grouped by whoever holds the position. A position whose holder we do not know stands alone.
   const groups = new Map();
   for (const r of rows) {

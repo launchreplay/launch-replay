@@ -234,9 +234,12 @@ test('a pool that folds its fees back in is empty once only the unowned sliver i
   const p = meteora([], { liquidity: dead, positions: null, quoteRaw: '900' });
   p.damm_v2.fee_mode = 2; p.damm_v2.unowned_liquidity = dead.toString();
   assert.deepEqual([run(p).facts.liquidity.pool_liquidity_zero, check(p).state, check(p).reason], [true, 'fail', 'liquidity-pulled']);
-  // Positions listed, and they hold nothing between them: empty, whatever the pool's figure said a moment before.
-  const raced = meteora([row(1, 0n)], { liquidity: L });
-  assert.deepEqual([run(raced).facts.liquidity.pool_liquidity_zero, check(raced).reason], [true, 'liquidity-pulled']);
+  // The pool says it has liquidity and the list of positions is empty: a list we cannot use, never a pull.
+  for (const rows of [[], [row(1, 0n)]]) {
+    const odd = meteora(rows, { liquidity: L });
+    assert.deepEqual([run(odd).facts.liquidity.pool_liquidity_zero, run(odd).facts.liquidity.positions_read, check(odd).state], [false, false, 'unread']);
+    assert.match(check(odd).note, /came back empty/);
+  }
 });
 
 test('the money side is found whichever slot it sits in, with its own decimals', () => {
