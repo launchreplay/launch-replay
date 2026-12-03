@@ -103,6 +103,12 @@ function summary(pool) {
 }
 const all = [...looksBy.keys()].map(summary).filter(Boolean).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 
+// ---------- names used by more than one token. Counted over every pool on record, checked or not.
+const nameOf = (name) => tokenName(name).trim().toLowerCase();
+const mintsByName = new Map();
+for (const p of pools.values()) { if (!p.mint || !p.name) continue; const k = nameOf(p.name); if (!mintsByName.has(k)) mintsByName.set(k, new Set()); mintsByName.get(k).add(p.mint); }
+const sameName = (s) => mintsByName.get(String(s.name).trim().toLowerCase())?.size ?? 1;
+
 // ---------- the board: the last 24 hours the logger was running
 const dayStart = since(24);
 const day = all.filter((s) => s.created_at >= dayStart);
@@ -123,7 +129,7 @@ const board = {
   keep: BOARD_KEEP,
 };
 // A row for the report card says what the first look said. A row for the board also says where the launch sits now.
-const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min,
+const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
   o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
 const boardRow = (s) => ({ ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30 });
 const SHOWN_FLAGGED = SINGLE ? 120 : 300;
@@ -193,6 +199,7 @@ function launchFile(s) {
     tape, tape_whole: t0?.trades?.first ? !t0.trades.first.truncated && !t0.trades.first.error : null,
     candles: candlesFor(s.pool),
     limit_early: CONFIG.screener.earlyBuyersMaxShare,
+    same_name: sameName(s),
   };
 }
 
@@ -201,7 +208,7 @@ function launchFile(s) {
 const CALL = { flagged: 'flagged', unknown: 'could_not_check_everything', passed: 'no_red_flags' };
 const PLACE = { through: 'got_through', wait: 'too_new', gone: 'lost_its_money', unjudged: 'second_look_missed', flagged: 'flagged' };
 const feed = {
-  about: 'Launch Replay: our calls on new Solana launches, last 24 hours, newest first. Our calls and grades only. Not financial advice.',
+  about: "Launch Replay's calls on new Solana launches, last 24 hours, newest first. Calls and grades only. Not financial advice.",
   updated_at: lastTick,
   calls: day.map((s) => ({
     token: s.mint, pool: s.pool, name: s.name, venue: s.dex, launched_at: s.created_at, checks_version: s.version,

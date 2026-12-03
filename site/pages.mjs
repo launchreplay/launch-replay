@@ -14,8 +14,8 @@ const tidy = (s) => String(s ?? '').replace(/(\d)\.0%/g, '$1%')
   .replace(/\$([\d,]+) of liquidity was taken out/, '$$$1 was taken out of the pool')
   .replace(/The pool's liquidity has been taken out/, 'The money has been taken out of the pool')
   .replace(/left the bonding curve with/, 'came out of the launchpad sale holding')
-  .replace(/A program made the pool and every liquidity token is burned\./, 'The launchpad made the pool, and nobody holds a key to take the money out.')
-  .replace(/No liquidity tokens exist and the money is still in the pool\./, 'Nobody holds a key to take the money out, and it\'s still there.')
+  .replace(/A program made the pool and every liquidity token is burned\./, 'The launchpad made the pool, and no one can withdraw its money.')
+  .replace(/No liquidity tokens exist and the money is still in the pool\./, 'No one can withdraw the pool\'s money, and it\'s still there.')
   .replace(/More than half of the pool's liquidity is locked for good, so nobody can take out half of it\./, 'More than half of the money is locked in for good.')
   .replace(/No bonding-curve stage\./, 'It wasn\'t sold on a launchpad first.');
 const CG = '<a href="https://www.coingecko.com/en/api" rel="noopener">Powered by CoinGecko API</a>';
@@ -99,7 +99,7 @@ const ebCell = (r, limit) => `<span class="ebw"><small class="lbl">First buyers 
   : `<span class="eb"><span class="track"><span class="fill" style="width:${Math.min(100, (r.h / (limit * 2)) * 100).toFixed(1)}%"></span><span class="limit"></span></span><span class="pc">${pct(r.h, r.h < 0.1 ? 1 : 0)}</span></span>`}</span>`;
 const outCell = (r) => { const o = outcomeWords(r.o); return `<span class="out ${o.cls}">${o.text}<small>${esc(o.small)}</small></span>`; };
 export const launchRow = (r, limit, hidden = false) => `<a class="lrow" href="launch.html?p=${esc(r.p)}" data-s="${esc(r.g ?? r.s)}"${hidden ? ' hidden' : ''}>
-  <span class="tok"><span class="av">${esc((r.n || '?').trim().charAt(0).toUpperCase())}</span><span><span class="nm">${esc(r.n)}</span><br><span class="meta">Launched ${when(r.c)}</span></span></span>
+  <span class="tok"><span class="av">${esc((r.n || '?').trim().charAt(0).toUpperCase())}</span><span><span class="nm">${esc(r.n)}</span><br><span class="meta">Launched ${when(r.c)}${r.x > 1 ? ` · 1 of ${r.x} tokens with this name` : ''}</span></span></span>
   <span class="money"><small class="lbl">In the pool</small>${usd(r.m)}</span>
   ${ebCell(r, limit)}
   ${outCell(r)}
@@ -218,10 +218,10 @@ export function aboutChecks(cfg) {
   const s = cfg.screener, p = (v) => `${Math.round(v * 100)}%`;
   return [
     ['Can someone take the money out of the pool?', `Fails if one wallet can take out ${p(s.lpHeldMaxShare)} or more of the pool's money, or already has.`, 'Solana: pool account, positions · CoinGecko: money in and out of the pool'],
-    ['Did one wallet buy up the launchpad sale?', `Some tokens sell on a launchpad before they trade freely. Fails if one wallet came out of that sale with ${p(s.curveWalletMaxShare)} or more of the supply.`, 'CoinGecko: trades during the launchpad sale'],
-    ['Are the first buyers one group?', 'Fails if several of the first buyers were funded by the same wallet.', 'Solana: first transaction of each wallet'],
+    ['Did one wallet buy up the launchpad sale?', `Some tokens sell on a launchpad before they trade freely. Fails if one wallet came out of that sale with ${p(s.curveWalletMaxShare)} or more of all the tokens.`, 'CoinGecko: trades during the launchpad sale'],
+    ['Are the first buyers one group?', 'Fails if several of the first buyers got their money from the same wallet.', 'Solana: first transaction of each wallet'],
     ['Is it a copy?', 'Fails if another token launched under the same name in the last day.', 'CoinGecko: new pools list · Launch Replay\'s own record'],
-    ['Do the early buyers hold too much?', `Fails if first-minute buyers still hold more than ${p(s.earlyBuyersMaxShare)} of the supply.`, 'CoinGecko: first-minute trades · Solana: balances'],
+    ['Do the early buyers hold too much?', `Fails if first-minute buyers still hold more than ${p(s.earlyBuyersMaxShare)} of all the tokens.`, 'CoinGecko: first-minute trades · Solana: balances'],
     ['Did the creator buy their own launch?', 'Fails if the creator bought in the first minute.', 'CoinGecko: token info, first-minute trades'],
     ['Did a batch of wallets buy the same amount?', 'Fails if five or more wallets bought the exact same amount.', 'CoinGecko: first-minute trades'],
     ['Can more tokens be minted, or wallets frozen?', 'Fails if either is still possible.', 'Solana: token account'],
@@ -256,8 +256,8 @@ export function landingPage({ board, rows, hero, tail, tailUnsized = 0, checks, 
 
     <section id="latest">
       <div class="sec-head">
-        <h2>Latest launches with no flag</h2>
-        <p class="what"><b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches got through in the last 24 hours. Here are the newest ${n(rows.length)}.</p>
+        <h2>Newest launches that got through</h2>
+        <p class="what"><b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches got through in the last 24 hours. Here are the newest ${n(rows.length)}. Got through: no check failed, and at least half the money was still in the pool at the second look.</p>
         <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span></p>
       </div>
       ${callKey()}
@@ -339,7 +339,7 @@ export function launchShell() {
 
 // ---------- page 3: the report card
 // Launches left out of a share are said beside it: still waiting, read too late, or not gradable.
-const leftOut = (t) => [t.waiting ? `${n(t.waiting)} too new` : '', t.missed ? `${n(t.missed)} read too late` : '', t.unknown ? `${n(t.unknown)} not gradable` : ''].filter(Boolean).join(', ');
+const leftOut = (t) => [t.waiting ? `${n(t.waiting)} too new` : '', t.missed ? `${n(t.missed)} read too late` : '', t.unknown ? `${n(t.unknown)} couldn't be graded` : ''].filter(Boolean).join(', ');
 const rateBar = (label, t, cls) => {
   const s = t?.standing;
   if (!t || !t.n) return '';
@@ -369,7 +369,7 @@ function checkRows(card) {
     const other = (c?.unread?.n ?? 0) + (c?.na?.n ?? 0);
     return `<div class="rc-row"><div class="rc-name">${title}${wrong ? '<span class="grade wrong">backwards so far</span>' : ''}</div>
           <div class="rc-track">${link}${dot(f, 'fail')}${dot(p, 'pass')}</div>
-          <p class="rc-say"><span class="k fail"></span>${part(f, 'Failed')} <span class="k pass"></span>${part(p, 'Passed')}${other ? ` <span class="rc-other">${n(other)} unread or n/a</span>` : ''}</p></div>`;
+          <p class="rc-say"><span class="k fail"></span>${part(f, 'Failed')} <span class="k pass"></span>${part(p, 'Passed')}${other ? ` <span class="rc-other">${n(other)} not read or didn't apply</span>` : ''}</p></div>`;
   }).join('\n');
 }
 function endings(card) {
@@ -385,7 +385,7 @@ function endings(card) {
       <p class="fsub">All ${n(g)} graded launches.</p>
       <div class="funnel">${parts.map((x) => `<i style="flex:${x.v}; background:${x.color}" title="${x.label}: ${x.v}"></i>`).join('')}</div>
       <div class="funnel-key">${parts.map((x) => `<span><i style="background:${x.color}"></i>${x.label} <b>${n(x.v)}</b></span>`).join('')}</div>
-      ${pulls?.n ? `<p class="fignote big">In ${n(pulls.n)}, someone took out half or more of the money.${med !== null && pulls.timed ? ` Of the ${n(pulls.timed)} with a known time, half came within ${Math.round(med)} minutes.` : ''}${maker?.n ? ` The pool's maker did it in ${n(maker.k)} of the ${n(maker.n)} that could be traced.` : ''}</p>` : ''}
+      ${pulls?.n ? `<p class="fignote big">In ${n(pulls.n)}, someone took out half or more of the money.${med !== null && pulls.timed ? ` Of the ${n(pulls.timed)} with a known time, half came within ${Math.round(med)} minutes.` : ''}${maker?.n ? ` The wallet that created the pool did it in ${n(maker.k)} of the ${n(maker.n)} that could be traced.` : ''}</p>` : ''}
     </section>`;
 }
 function standardRows(card) {
@@ -418,7 +418,7 @@ export function reportPage({ card, newest, others, recent, ctx }) {
         ${rateBar(CALLS.passed, c.by_result?.passed, 'ok')}
         ${rateBar('All launches', c.all, 'all')}
       </div>
-      <p class="fignote"><b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. Rules written before any grading.${c.left_out?.late_first_looks?.n ? ` ${n(c.left_out.late_first_looks.n)} launch${c.left_out.late_first_looks.n === 1 ? ' reached late isn\'t' : 'es reached late aren\'t'} counted.` : ''} The line under each bar shows how far off the figure could be (the 95% range).</p>
+      <p class="fignote"><b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These rules were set before anything was graded.${c.left_out?.late_first_looks?.n ? ` ${n(c.left_out.late_first_looks.n)} launch${c.left_out.late_first_looks.n === 1 ? ' reached late isn\'t' : 'es reached late aren\'t'} counted.` : ''} The line under each bar shows how far off the figure could be (the 95% range).</p>
     </section>`;
   }).join('\n');
   const later = hs.filter((h) => !card.horizons[h].all.graded).map((h) => HORIZON_WORDS[h].replace(' later', ''));
@@ -498,7 +498,7 @@ const through = feed.calls.filter((c) => c.place === 'got_through');</pre>
             <span><b>place</b>: got_through, too_new, lost_its_money, second_look_missed or flagged</span>
             <span><b>outcome</b>: the latest grade, once there is one</span>
           </div>
-          <p class="fignote">Launch Replay's calls and grades only. No prices, pool sizes or holder figures: those are CoinGecko's, and you can get them from the CoinGecko API.</p>
+          <p class="fignote">Launch Replay's calls and grades only. No prices, pool sizes or holder figures. Those are CoinGecko's: get them from the CoinGecko API.</p>
         </section>
       </div>
     </div>
