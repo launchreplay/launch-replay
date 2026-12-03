@@ -1,0 +1,193 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Launch Replay collector. One small box that runs the logger around the clock, a private bucket for
+  releases and database backups, and a role that lets the box read its own API key. Delete the stack to remove it all.
+
+Parameters:
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+  KeyParameterName:
+    Type: String
+    Default: /longtail/coingecko-api-key
+    Description: Parameter Store name (SecureString) that holds the CoinGecko API key. Created by the account owner, not by this stack.
+  StopOn:
+    Type: String
+    Default: '2026-12-23 00:30:00 UTC'
+    Description: The box powers itself off at this time so it cannot run on unnoticed.
+
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+      LifecycleConfiguration:
+        Rules:
+          - { Id: expire-old-backups, Status: Enabled, Prefix: backups/, ExpirationInDays: 7 }
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns: ['arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore']
+      Policies:
+        - PolicyName: collector
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: ssm:GetParameter, Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${KeyParameterName}' }
+              - { Effect: Allow, Action: s3:GetObject, Resource: !Sub '${Bucket.Arn}/release/*' }
+              - { Effect: Allow, Action: s3:PutObject, Resource: !Sub '${Bucket.Arn}/backups/*' }
+
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref Role] }
+
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Launch Replay collector. Nothing comes in. The box is managed through Systems Manager.
+
+  Box:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: t4g.micro
+      IamInstanceProfile: !Ref Profile
+      SecurityGroupIds: [!GetAtt Firewall.GroupId]
+      CreditSpecification: { CPUCredits: standard } # never bills for extra CPU
+      InstanceInitiatedShutdownBehavior: stop
+      MetadataOptions: { HttpTokens: required, HttpEndpoint: enabled }
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 16, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: longtail-collector }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          exec > >(tee -a /var/log/longtail-setup.log) 2>&1
+
+          dnf install -y tar gzip xz sqlite
+
+          # Node 24 from nodejs.org, checked against its published checksum.
+          cd /tmp
+          curl -fsSL -o SHASUMS256.txt https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt
+          NODE_TAR=$(grep -o 'node-v24[0-9.]*-linux-arm64.tar.xz' SHASUMS256.txt | head -1)
+          curl -fsSLO "https://nodejs.org/dist/latest-v24.x/$NODE_TAR"
+          grep " $NODE_TAR\$" SHASUMS256.txt | sha256sum -c -
+          mkdir -p /opt/node && tar -xJf "$NODE_TAR" -C /opt/node --strip-components=1
+          ln -sf /opt/node/bin/node /usr/local/bin/node
+
+          useradd --system --home-dir /opt/longtail --shell /sbin/nologin longtail
+          mkdir -p /opt/longtail /var/lib/longtail
+          chown longtail:longtail /var/lib/longtail
+
+          # Fetch the newest release from the bucket, run its tests, and restart the collector only if they pass.
+          cat > /usr/local/bin/longtail-update <<'EOF'
+          #!/bin/bash
+          set -euo pipefail
+          TMP=$(mktemp -d)
+          aws s3 cp --region ${AWS::Region} s3://${Bucket}/release/longtail.tar.gz "$TMP/release.tar.gz"
+          mkdir "$TMP/new" && tar -xzf "$TMP/release.tar.gz" -C "$TMP/new"
+          chmod -R a+rX "$TMP"
+          (cd "$TMP/new" && runuser -u longtail -- /usr/local/bin/node --test)
+          systemctl stop longtail || true
+          rm -rf /opt/longtail/src /opt/longtail/test
+          cp -r "$TMP/new/." /opt/longtail/
+          chown -R root:root /opt/longtail
+          rm -rf "$TMP"
+          systemctl start longtail
+          echo "release installed"
+          EOF
+
+          # The key is read from Parameter Store into memory at start. It is never written to disk here.
+          cat > /usr/local/bin/longtail-run <<'EOF'
+          #!/bin/bash
+          set -euo pipefail
+          COINGECKO_API_KEY=$(aws ssm get-parameter --region ${AWS::Region} --name ${KeyParameterName} --with-decryption --query Parameter.Value --output text)
+          export COINGECKO_API_KEY
+          export LONGTAIL_HOST=remote
+          export LONGTAIL_DB=/var/lib/longtail/longtail.db
+          cd /opt/longtail
+          exec /usr/local/bin/node src/cli.mjs run
+          EOF
+
+          cat > /usr/local/bin/longtail-backup <<'EOF'
+          #!/bin/bash
+          set -euo pipefail
+          [ -f /var/lib/longtail/longtail.db ] || exit 0
+          OUT=/var/lib/longtail/backup.db
+          rm -f "$OUT" "$OUT.gz"
+          sqlite3 /var/lib/longtail/longtail.db ".backup '$OUT'"
+          gzip "$OUT"
+          aws s3 cp --region ${AWS::Region} "$OUT.gz" "s3://${Bucket}/backups/longtail-$(date -u +%F-%H).db.gz"
+          rm -f "$OUT.gz"
+          EOF
+          chmod 755 /usr/local/bin/longtail-update /usr/local/bin/longtail-run /usr/local/bin/longtail-backup
+
+          cat > /etc/systemd/system/longtail.service <<'EOF'
+          [Unit]
+          Description=Launch Replay collector
+          After=network-online.target
+          Wants=network-online.target
+          [Service]
+          User=longtail
+          ExecStart=/usr/local/bin/longtail-run
+          Restart=always
+          RestartSec=60
+          NoNewPrivileges=true
+          ProtectSystem=strict
+          ReadWritePaths=/var/lib/longtail
+          PrivateTmp=true
+          [Install]
+          WantedBy=multi-user.target
+          EOF
+
+          cat > /etc/systemd/system/longtail-backup.service <<'EOF'
+          [Unit]
+          Description=Back up the Launch Replay database to the bucket
+          [Service]
+          Type=oneshot
+          User=longtail
+          ExecStart=/usr/local/bin/longtail-backup
+          EOF
+          cat > /etc/systemd/system/longtail-backup.timer <<'EOF'
+          [Unit]
+          Description=Back up the Launch Replay database every six hours
+          [Timer]
+          OnCalendar=*-*-* 00/6:20:00 UTC
+          Persistent=true
+          [Install]
+          WantedBy=timers.target
+          EOF
+
+          cat > /etc/systemd/system/longtail-stop.service <<'EOF'
+          [Unit]
+          Description=Power the box off at the agreed end date
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/bin/systemctl poweroff
+          EOF
+          cat > /etc/systemd/system/longtail-stop.timer <<'EOF'
+          [Unit]
+          Description=End date for the Launch Replay collector
+          [Timer]
+          OnCalendar=${StopOn}
+          Persistent=true
+          [Install]
+          WantedBy=timers.target
+          EOF
+
+          systemctl daemon-reload
+          systemctl enable longtail.service longtail-backup.timer longtail-stop.timer
+          systemctl start longtail-backup.timer longtail-stop.timer
+          echo "setup finished"
+
+Outputs:
+  BucketName: { Value: !Ref Bucket }
+  InstanceId: { Value: !Ref Box }
