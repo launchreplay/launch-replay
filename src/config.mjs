@@ -26,7 +26,11 @@
 //       not read), and mint/freeze (when only CoinGecko answered, so the token's own transfer rules were never seen).
 //       A wallet that paid for several of the traced wallets makes them one group even when it is one of them.
 //       The 30-minute look reads the pool's first minute again: CoinGecko's list of it is often still filling up at the first look.
-export const VERSION = { screener: 'v0.9', packet: 9 };
+// v0.10: "can someone pull the liquidity" is now read on Meteora DAMM v2 as well. Those pools have positions in place of a
+//       liquidity token, so the pool's own account and every position on it are read from Solana. Fails when one wallet
+//       can take out half or more, or the pool has nothing left; passes only when more than half is locked for good and
+//       the money is still there. A removal by the address the pool names as its creator counts as the maker pulling.
+export const VERSION = { screener: 'v0.10', packet: 10 };
 
 export const CONFIG = {
   network: 'solana',
@@ -85,6 +89,9 @@ export const CONFIG = {
 
   // Who put the money in and who took it out. CoinGecko lists these events for two Solana venues only.
   liquidity: { eventDexes: ['pumpswap', 'meteora-damm-v2'], eventsPerPage: 50 },
+  // Meteora DAMM v2: positions kept per look, and how many of the biggest have their holder looked up.
+  dammV2: { positionsKept: 20, holdersFor: 3 },
+  quoteDecimals: { SOL: 9, USDC: 6, USDT: 6 },
 
   // Who paid for a wallet's first transaction. Two Solana reads per wallet, kept for good: a wallet's first transaction never changes.
   funding: {

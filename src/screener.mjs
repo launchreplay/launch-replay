@@ -111,6 +111,22 @@ export function screen(facts, cfg, version) {
   const pulledFact = { value: L?.removed_usd ?? null, minutes: L?.first_remove_min ?? null, by_maker: L?.removed_by_maker ?? null };
   if (pulled) {
     checks.liquidity_pullable = { state: 'fail', reason: 'liquidity-pulled', ...pulledFact };
+  } else if (L?.kind === 'positions') {
+    // Meteora DAMM v2: no liquidity token. Whoever holds a position can take out the part of it that is not locked.
+    const half = s.lpHeldMaxShare;
+    if (!L.pool_read) checks.liquidity_pullable = { state: 'unread', note: 'The pool\'s own account could not be read.' };
+    else if (L.pool_liquidity_zero) checks.liquidity_pullable = { state: 'fail', reason: 'liquidity-pulled', ...pulledFact, left_usd: L.pool_money_onchain_usd ?? null };
+    else if (L.locked_share !== null && L.locked_share > 1 - half) {
+      // Locked for good says nothing about how much is there. The rest could have been taken out before we looked.
+      if (L.pool_money_onchain_usd === null) checks.liquidity_pullable = { state: 'unread', value: L.locked_share, note: 'More than half of the liquidity is locked for good, but we could not read how much money is in the pool.' };
+      else if (L.pool_money_onchain_usd < cfg.floorUsd) checks.liquidity_pullable = { state: 'unread', value: L.locked_share, left_usd: L.pool_money_onchain_usd, note: 'What is left in the pool is locked for good, but it is little money. We cannot tell whether the rest was taken out.' };
+      else checks.liquidity_pullable = { state: 'pass', value: L.locked_share, note: 'More than half of the pool\'s liquidity is locked for good, so nobody can take out half of it.' };
+    }
+    else if (!L.positions_read) checks.liquidity_pullable = { state: 'unread', value: L.locked_share, note: 'Who holds the pool\'s liquidity could not be listed.' };
+    else if (L.top_free_share !== null && L.top_free_share >= half && L.top_free_holder_is_wallet === true) checks.liquidity_pullable = { state: 'fail', reason: 'liquidity-pullable', value: L.top_free_share, limit: half, holder: L.top_free_holder };
+    else if (L.top_free_share !== null && L.top_free_share >= half && L.top_free_holder_is_wallet === false) checks.liquidity_pullable = { state: 'unread', value: L.top_free_share, note: 'Half or more of the liquidity can be taken out by one holder, and that holder is a program, not a wallet. We do not name programs yet.' };
+    else if (L.top_free_share !== null && L.top_free_share >= half) checks.liquidity_pullable = { state: 'unread', value: L.top_free_share, note: 'Half or more of the liquidity sits in one position, and we could not see who holds it.' };
+    else checks.liquidity_pullable = { state: 'unread', value: L.locked_share, note: 'Half or more of the liquidity is not locked for good, and we could not tie half of it to one wallet.' };
   } else if (!L?.read) {
     checks.liquidity_pullable = { state: 'unread', note: facts.born?.venue === 'pumpswap' ? 'Who holds the pool\'s liquidity could not be read.' : 'Not read on this venue yet.' };
   } else if (L.lp_outstanding === false && makerIsWallet === false) {

@@ -178,7 +178,7 @@ export function deriveFacts(packet, cfg) {
       creator_holds_share: curveCreator && balanceOf.has(creator) ? share(balanceOf.get(creator)) : null,
     },
     graduation: graduation(packet, cfg, b, supply, creator),
-    liquidity: liquidity(packet, b, num(pd?.quote_token_price_usd)),
+    liquidity: liquidity(packet, b, num(pd?.quote_token_price_usd), cfg),
     maker_record: makerRecord(packet),
     copy: copyFacts(packet),
     links: links(packet, { boughtBy, supply, creator, maker: b.maker_is_wallet === true ? b.maker : null, topBuyers: buyers.slice(0, cfg.funding.buyers).map((x) => x.w) }),
@@ -308,17 +308,29 @@ export function born(packet, cfg) {
 }
 
 // Who can take the money out, and whether anyone has.
-function liquidity(packet, b, quotePriceUsd) {
+function liquidity(packet, b, quotePriceUsd, cfg) {
   const ps = packet.pumpswap?.ok ? packet.pumpswap : null;
   const lp = packet.lp?.ok ? packet.lp : null;
   const big = (v) => { try { return /^\d+$/.test(String(v)) ? BigInt(v) : null; } catch { return null; } };
   const ratio = (x, y) => (x !== null && y !== null && y > 0n ? Number(x) / Number(y) : null);
   const counted = ps ? big(ps.lp_supply) : null, minted = lp ? big(lp.mint_supply) : null, held = lp ? big(lp.holder_balance) : null;
 
+  // A Meteora DAMM v2 pool: positions in place of liquidity tokens. Present (read or failed) only on that venue.
+  const dvSeen = packet.damm_v2 !== null && packet.damm_v2 !== undefined;
+  const dv = packet.damm_v2?.ok ? packet.damm_v2 : null;
+  const positions = dv ? dammPositions(dv, big) : null;
+
   // The money in the pool, read from the pool's own token account at the same moment as the liquidity tokens.
+  // On DAMM v2 it is the pool account's own count of what it holds.
   const moneyRow = lp && Array.isArray(lp.pool_balances) ? lp.pool_balances.find((x) => x && x.mint === packet.pool.quote_mint) ?? null : null;
-  const units = moneyRow && typeof moneyRow.amount === 'number' && Number.isFinite(moneyRow.amount) ? moneyRow.amount : null;
+  let units = moneyRow && typeof moneyRow.amount === 'number' && Number.isFinite(moneyRow.amount) ? moneyRow.amount : null;
+  if (dv && Array.isArray(dv.amounts)) {
+    const raw = big(dv.amounts.find((x) => x && x.mint === packet.pool.quote_mint)?.raw);
+    const decimals = cfg?.quoteDecimals?.[cfg?.knownQuotes?.[packet.pool.quote_mint]];
+    if (raw !== null && Number.isInteger(decimals)) units = Number(raw) / 10 ** decimals;
+  }
   const money = units !== null && quotePriceUsd !== null ? units * quotePriceUsd : null;
+  const maker = b.maker ?? dv?.creator ?? null;
 
   // Liquidity taken out, in units of the pool's own money. CoinGecko's dollar figure counts both sides of the pool.
   let events = null;
@@ -343,11 +355,14 @@ function liquidity(packet, b, quotePriceUsd) {
       // How much of the money that was there has gone. Needs every amount and the money still in the pool.
       removed_share: removes.length && unitsRead && units !== null && removedUnits + units > 0 ? removedUnits / (removedUnits + units) : null,
       first_remove_min: Number.isFinite(firstMs) && Number.isFinite(createdMs) ? (firstMs - createdMs) / 60_000 : null,
-      removed_by_maker: b.maker ? by.has(b.maker) : null,
+      removed_by_maker: maker ? by.has(maker) : null,
       removers: [...by.values()].map((x) => ({ w: x.w, event_at: x.event_at, usd: unitsRead && quotePriceUsd !== null ? x.units * quotePriceUsd : null })),
     };
   }
   return {
+    kind: dvSeen ? 'positions' : 'tokens', // how this venue keeps track of who owns the liquidity
+    maker, // the wallet whose removals count as the maker's: the pool's maker, or on DAMM v2 the address the pool names as its creator
+    ...(positions ?? (dvSeen ? { pool_read: false } : {})),
     read: !!(ps && lp && minted !== null), // do we know who holds the pool's liquidity tokens
     lp_outstanding: minted !== null ? minted > 0n : null, // false: no liquidity tokens exist, so nobody can redeem any
     lp_redeemable_share: ratio(minted, counted),
@@ -359,6 +374,42 @@ function liquidity(packet, b, quotePriceUsd) {
     removed_by_maker: events?.removed_by_maker ?? null,
     removers: events?.removers ?? [],
   };
+}
+
+// Meteora DAMM v2. Every share is of the pool's liquidity figure. The list of positions is read a moment after the pool,
+// so if the positions add up to more than the pool said, their own total is the one divided by.
+function dammPositions(dv, big) {
+  const liq = big(dv.liquidity), locked = big(dv.permanent_lock), unowned = big(dv.unowned_liquidity) ?? 0n;
+  // Shares are rounded down, in whole numbers, so that a share just under a line can never be read as on it.
+  const ratio = (x, y) => (x !== null && y !== null && y > 0n ? Number((x * 1_000_000_000n) / y) / 1e9 : null);
+  const out = {
+    pool_read: liq !== null && locked !== null, pool_creator: dv.creator ?? null, pool_creator_is_wallet: dv.creator_keypair ?? null,
+    // Nothing left that anybody owns: the figure is zero, or only the sliver that belongs to no position.
+    pool_liquidity_zero: liq !== null ? liq <= unowned : null,
+    locked_share: liq !== null && liq > 0n ? ratio(locked, liq) : null, // locked for good: nobody can ever take this part out
+    positions_read: false, positions: null, free_share: null, timed_share: null,
+    top_free_share: null, top_free_holder: null, top_free_holder_is_wallet: null, top_free_positions: null, holders_read: null,
+  };
+  const p = dv.positions?.ok ? dv.positions : null;
+  const rows = p && Array.isArray(p.rows) ? p.rows : null;
+  const sums = p ? [big(p.sum_unlocked), big(p.sum_vested), big(p.sum_permanent)] : null;
+  if (!rows || liq === null || sums.some((x) => x === null) || rows.some((r) => big(r?.unlocked) === null)) return out;
+  const total = sums[0] + sums[1] + sums[2], of = total > liq ? total : liq;
+  // Positions were listed and hold nothing between them: whatever the pool's figure said a moment earlier, it is empty now.
+  if (total === 0n) return { ...out, pool_liquidity_zero: true, positions_read: true, positions: num(p.count), free_share: 0, timed_share: 0, top_free_share: 0, top_free_positions: 0, holders_read: !p.holders_error };
+  // Free liquidity, grouped by whoever holds the position. A position whose holder we do not know stands alone.
+  const groups = new Map();
+  for (const r of rows) {
+    const key = typeof r.holder === 'string' ? `h:${r.holder}` : `p:${r.position}`;
+    const g = groups.get(key) ?? { free: 0n, holder: typeof r.holder === 'string' ? r.holder : null, is_wallet: typeof r.holder === 'string' ? r.holder_keypair ?? null : null, n: 0 };
+    g.free += big(r.unlocked); g.n++;
+    groups.set(key, g);
+  }
+  const top = [...groups.values()].sort((x, y) => (y.free > x.free ? 1 : y.free < x.free ? -1 : 0))[0] ?? null;
+  return { ...out, positions_read: true, positions: num(p.count),
+    free_share: ratio(sums[0], of), timed_share: ratio(sums[1], of), // free to take out now; locked on a timer
+    top_free_share: top ? ratio(top.free, of) : 0, top_free_holder: top?.holder ?? null, top_free_holder_is_wallet: top?.is_wallet ?? null,
+    top_free_positions: top?.n ?? 0, holders_read: !p.holders_error };
 }
 
 // How the pool's first minute traded: wallets that bought and sold straight back, and how concentrated the buying was.

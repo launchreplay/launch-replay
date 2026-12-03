@@ -1,0 +1,243 @@
+{
+ "note": "Real answers from Solana mainnet for one Meteora DAMM v2 pool (SOL / USDC), read 2026-12-03. Public chain data. The list of positions is cut to the five biggest of 249, so the sums cover those five only.",
+ "pool": "8Pm2kZpnxD3hoMmt4bjStX2Pw2Z9abpbHzZxMPqxPmie",
+ "mint": "So11111111111111111111111111111111111111112",
+ "calls": [
+  {
+   "method": "getAccountInfo",
+   "params": [
+    "8Pm2kZpnxD3hoMmt4bjStX2Pw2Z9abpbHzZxMPqxPmie",
+    {
+     "encoding": "base64",
+     "commitment": "confirmed"
+    }
+   ],
+   "body": {
+    "jsonrpc": "2.0",
+    "result": {
+     "context": {
+      "apiVersion": "4.4.2",
+      "slot": 477050595
+     },
+     "value": {
+      "data": [
+       "8ZptBBGxbbyAGgYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFAAUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABpuIV/6rgYT7aH9jRhjANdrEOdwa6ztVmKDwAAAAAAHG+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYQ0NYQ5zgJFx/RmeIBqqgFav/PIludVxa5ECTKSrnPRGbnGR5t6lLn6PfGI9fA07q7s9iJzvjroOSTOA6HiedWMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALZ7npfR4pEtbMjH/6CGPST/8oRfhdNq1GLRQUghFYggjR+3+ZTaSOnwTRZOQQYAAAAAAAAAAAAAAAAAAAAAAAAyOCwoAAAAALWJeAIAAAAAAAAAAAAAAAAAAAAAAAAAAEtS6W8fMrtDAAAAAAAAAAAqGi6JGarPqQAAAAAAAAAAQ06Dch8yu0MAAAAAAAAAAMf1mmgAAAAAAQAAAAAAAABA/gUw+CYlKQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMSatHNyqvEEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAW+RRDEMMV2xAVJdPAAAAACaDcGDZAQAAAAAAAAAAAABA1lPgQwAAAAAAAAAAAAAAZWCBxXIAAADa7hhtEAAAAAAAAAAAAAAAAAAAAAAAAAD5AAAAAAAAAAAAAAAAAAAAtnuel9HikS1syMf/oIY9JP/yhF+F02rUYtFBSCEViCB0tGZONg4AAPDgDgAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+       "base64"
+      ],
+      "executable": false,
+      "lamports": 8630401,
+      "owner": "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
+      "rentEpoch": 18446744073709552000,
+      "space": 1112
+     }
+    },
+    "id": 1
+   }
+  },
+  {
+   "method": "getProgramAccounts",
+   "params": [
+    "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
+    {
+     "encoding": "base64",
+     "commitment": "confirmed",
+     "dataSlice": {
+      "offset": 0,
+      "length": 200
+     },
+     "filters": [
+      {
+       "dataSize": 408
+      },
+      {
+       "memcmp": {
+        "offset": 8,
+        "bytes": "8Pm2kZpnxD3hoMmt4bjStX2Pw2Z9abpbHzZxMPqxPmie"
+       }
+      }
+     ]
+    }
+   ],
+   "body": {
+    "jsonrpc": "2.0",
+    "result": [
+     {
+      "pubkey": "ry1HWCSRC44xGjV7UqmUisEEMVbFuupGb22gFGQL4wA",
+      "account": {
+       "lamports": 3730560,
+       "data": [
+        "qryP5HpA99Bt1l8S0lB0fSw6OmbpzhnOnhxziGBJFncxXfVy+HD9/3CboDnuzhLoiOay1FIhokjS4+JiEwLudmGZH3tt1z5Cm321kqlzmSUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADOKoFCqyGoBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA7+bc65iiM21TTCJMeBgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "base64"
+       ],
+       "owner": "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
+       "executable": false,
+       "rentEpoch": 18446744073709552000,
+       "space": 408
+      }
+     },
+     {
+      "pubkey": "FoaX2r39diVU1xRw5ToFYvKVW1bpezrXHkRMH6WKHUCv",
+      "account": {
+       "lamports": 3730560,
+       "data": [
+        "qryP5HpA99Bt1l8S0lB0fSw6OmbpzhnOnhxziGBJFncxXfVy+HD9//9NUABG8I0ihggnLWWJgRbg0r44AlM2vqhbq6fjqukHuwHw0CnO+iEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD6CMBfJDhDBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4K26YkzjqkeD8WYLAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "base64"
+       ],
+       "owner": "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
+       "executable": false,
+       "rentEpoch": 18446744073709552000,
+       "space": 408
+      }
+     },
+     {
+      "pubkey": "Ba3CN6gwfyJgUMcugf9x3nwJaADycjBHh3rbyNh88Gzd",
+      "account": {
+       "lamports": 3730560,
+       "data": [
+        "qryP5HpA99Bt1l8S0lB0fSw6OmbpzhnOnhxziGBJFncxXfVy+HD9/+G7PX+Ci6Ma1lguRaoKmuUdVqRq7qtCwMFaCUp1pOtenk/CDdkiggIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABR96TNwip6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAySgZeybsEqSZmm1wDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "base64"
+       ],
+       "owner": "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
+       "executable": false,
+       "rentEpoch": 18446744073709552000,
+       "space": 408
+      }
+     },
+     {
+      "pubkey": "A5hzP53mwmr9RNZzvoWMTBcTnVkY27XhQH7rQQcYN3QQ",
+      "account": {
+       "lamports": 3730560,
+       "data": [
+        "qryP5HpA99Bt1l8S0lB0fSw6OmbpzhnOnhxziGBJFncxXfVy+HD9//TgSAdrXufbPX9RssG2LTu3ib+PJVkrGzHAO+X1x2IU1kgHU0iGzgcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACXGP5Go/CPAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABg13BeWVscZKAubrcBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "base64"
+       ],
+       "owner": "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
+       "executable": false,
+       "rentEpoch": 18446744073709552000,
+       "space": 408
+      }
+     },
+     {
+      "pubkey": "AzJKw7GcgnjyigMSrorwcnHnvspxHxeeyAcpnhX3DBbE",
+      "account": {
+       "lamports": 3730560,
+       "data": [
+        "qryP5HpA99Bt1l8S0lB0fSw6OmbpzhnOnhxziGBJFncxXfVy+HD9/1kkT6YS9KqWb4K5yE8S+PF4Z416bEvVyuXHYLpgJX/MTTrdeDlISyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACUfKPiWDUxBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/MtIbx+G6q5WpGwBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "base64"
+       ],
+       "owner": "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
+       "executable": false,
+       "rentEpoch": 18446744073709552000,
+       "space": 408
+      }
+     }
+    ],
+    "id": 1
+   }
+  },
+  {
+   "method": "getMultipleAccounts",
+   "params": [
+    [
+     "3ngx1GbiuomuWuFZWQn2Z72id4NLVQE5nQBTUXCUh4JF",
+     "Hipxm7AK6rtSBXp9u5ZBRkxdj9pwoob2Pku2D1dfAjN2",
+     "62mhKz5ymJwv3a4dPNcLTbQNczVW1fYCtFuk28rygGST"
+    ],
+    {
+     "encoding": "jsonParsed",
+     "commitment": "confirmed"
+    }
+   ],
+   "body": {
+    "jsonrpc": "2.0",
+    "result": {
+     "context": {
+      "apiVersion": "4.4.2",
+      "slot": 477050600
+     },
+     "value": [
+      {
+       "data": {
+        "parsed": {
+         "info": {
+          "isNative": false,
+          "mint": "8aaJK45NDVtyrE9sWCJENLHRSkQcSxPiHzrgLXbmBLgq",
+          "owner": "Kewh32zffqXCaGufAQhag3BdamAS3FEsAyk9Yq3N2JK",
+          "state": "initialized",
+          "tokenAmount": {
+           "amount": "1",
+           "decimals": 0,
+           "uiAmount": 1,
+           "uiAmountString": "1"
+          }
+         },
+         "type": "account"
+        },
+        "program": "spl-token-2022",
+        "space": 165
+       },
+       "executable": false,
+       "lamports": 2039280,
+       "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+       "rentEpoch": 18446744073709552000,
+       "space": 165
+      },
+      {
+       "data": {
+        "parsed": {
+         "info": {
+          "isNative": false,
+          "mint": "JBbLdiNTPMbB8mjK2CWYtqtAwLKGpMF7dCCHhdQg4jNN",
+          "owner": "iaTMcAGABrnBpDg3ebttaJmVCtGGRdB1Pix9SsihPGF",
+          "state": "initialized",
+          "tokenAmount": {
+           "amount": "1",
+           "decimals": 0,
+           "uiAmount": 1,
+           "uiAmountString": "1"
+          }
+         },
+         "type": "account"
+        },
+        "program": "spl-token-2022",
+        "space": 165
+       },
+       "executable": false,
+       "lamports": 2039280,
+       "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+       "rentEpoch": 18446744073709552000,
+       "space": 165
+      },
+      {
+       "data": {
+        "parsed": {
+         "info": {
+          "isNative": false,
+          "mint": "GCAL35BDK5ABu4WASSm4gkG6VG8DXzKGvRayedRmRtKX",
+          "owner": "ASTuW2uf5U4b17ADFsKkym7ijVdPAQzoTFaMomHXcrjM",
+          "state": "initialized",
+          "tokenAmount": {
+           "amount": "1",
+           "decimals": 0,
+           "uiAmount": 1,
+           "uiAmountString": "1"
+          }
+         },
+         "type": "account"
+        },
+        "program": "spl-token-2022",
+        "space": 165
+       },
+       "executable": false,
+       "lamports": 2039280,
+       "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+       "rentEpoch": 18446744073709552000,
+       "space": 165
+      }
+     ]
+    },
+    "id": 1
+   }
+  }
+ ]
+}

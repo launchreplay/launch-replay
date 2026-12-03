@@ -378,6 +378,15 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       else { lp = await guarded(() => sol.lpState(pumpswap.lp_mint, pumpswap.creator, pumpswap.pool_accounts ?? [])); if (!lp.ok) errors.lp = lp.error; }
     }
 
+    // A Meteora DAMM v2 pool has positions in place of a liquidity token. Read at every look, for the same reason.
+    let dammV2 = null;
+    if (ref.dex === 'meteora-damm-v2') {
+      dammV2 = await guarded(() => sol.dammV2Pool(ref.pool, ref.mint, { holdersFor: cfg.dammV2.holdersFor, keep: cfg.dammV2.positionsKept }));
+      if (!dammV2.ok) errors.damm_v2 = dammV2.error;
+      else if (dammV2.positions && !dammV2.positions.ok) errors.damm_positions = dammV2.positions.error;
+      else if (dammV2.positions?.holders_error) errors.damm_holders = dammV2.positions.holders_error;
+    }
+
     // What the biggest early buyers hold right now, straight from Solana. Curve buyers count as early buyers.
     const buyers = first.error ? [] : earlyBuyers(first.rows, curveFirst && !curveFirst.error ? curveFirst.rows : [], ref.mint);
     let balances = { ok: false, error: 'not read' };
@@ -505,7 +514,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       trades: { first, curve_first: curveFirst },
       curve_holders: curveHolders,
       mint_account: mint,
-      pumpswap, lp,
+      pumpswap, lp, damm_v2: dammV2,
       liquidity_events: events,
       cohort_balances: balances,
       buyer_profiles: profiles,
@@ -544,7 +553,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       : [];
     const maker = packet.stage === 't0' && facts.born?.maker_is_wallet === true ? facts.born.maker : null;
     // Only the maker, or a wallet that took out at least the floor, goes on record as having pulled a pool.
-    const pulls = (Array.isArray(facts.liquidity?.removers) ? facts.liquidity.removers : []).filter((p) => p.w === facts.born?.maker || (p.usd !== null && p.usd >= cfg.floorUsd));
+    const pulls = (Array.isArray(facts.liquidity?.removers) ? facts.liquidity.removers : []).filter((p) => p.w === (facts.liquidity?.maker ?? facts.born?.maker) || (p.usd !== null && p.usd >= cfg.floorUsd));
     db.tx(() => {
       const stored = db.snapshotPut(ref.pool, packet.stage, packet.at, toStore);
       if (stored.stored && createdIso) {

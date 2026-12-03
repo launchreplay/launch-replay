@@ -1,7 +1,7 @@
 // One read from Solana: the token's own account. It says whether more tokens can be minted,
 // whether wallets can be frozen, the exact supply, and which Token-2022 extensions are switched on.
 
-import { tokenAccountAddress, b58decode, b58encode, isOnCurve, TOKEN_PROGRAM, TOKEN_2022_PROGRAM } from './ata.mjs';
+import { tokenAccountAddress, findProgramAddress, b58decode, b58encode, isOnCurve, TOKEN_PROGRAM, TOKEN_2022_PROGRAM } from './ata.mjs';
 
 // true: an ordinary keypair address. false: an address only a program can sign for. null: not a valid address.
 export function onCurve(address) {
@@ -106,6 +106,55 @@ export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeout
     return parsePumpswapPool(r.result?.value, mint);
   }
 
+  // A Meteora DAMM v2 pool has no liquidity token. Each provider holds a "position", and whoever holds the position's
+  // NFT can take out the part of it that is not locked. So: the pool's own account (how much liquidity there is and how
+  // much is locked for good), then every position on the pool, then who holds the NFTs of the biggest free ones.
+  // Three reads. A failed second or third read is reported inside `positions`, and the pool read still stands.
+  async function dammV2Pool(pool, mint, { holdersFor = 3, keep = 20 } = {}) {
+    const r = await rpc('getAccountInfo', [pool, { encoding: 'base64', commitment: 'confirmed' }]);
+    if (!r.ok) return { ok: false, error: r.error };
+    const parsed = parseDammV2Pool(r.result?.value, mint);
+    if (!parsed.ok) return parsed;
+    if (BigInt(parsed.liquidity) <= BigInt(parsed.unowned_liquidity)) return { ...parsed, positions: null }; // nothing left to hold
+
+    // Only the first 200 bytes of each position are asked for: the pool, the NFT and the three liquidity figures.
+    const g = await rpc('getProgramAccounts', [DAMM_V2_PROGRAM, { encoding: 'base64', commitment: 'confirmed',
+      dataSlice: { offset: 0, length: 200 }, filters: [{ dataSize: 408 }, { memcmp: { offset: 8, bytes: pool } }] }]);
+    if (!g.ok) return { ...parsed, positions: { ok: false, error: g.error } };
+    if (!Array.isArray(g.result)) return { ...parsed, positions: { ok: false, error: 'position answer was not a list' } };
+    const all = [];
+    for (const row of g.result) {
+      const p = parseDammV2Position(row, pool);
+      if (!p) return { ...parsed, positions: { ok: false, error: 'a position could not be read' } };
+      all.push(p);
+    }
+    const sum = (k) => all.reduce((s, p) => s + BigInt(p[k]), 0n).toString();
+    const free = (p) => BigInt(p.unlocked) + BigInt(p.vested);
+    const cmp = (x, y) => (x > y ? -1 : x < y ? 1 : 0);
+    all.sort((a, b) => cmp(BigInt(a.unlocked), BigInt(b.unlocked)) || cmp(BigInt(a.vested), BigInt(b.vested)));
+    const rows = all.slice(0, keep).map((p) => ({ ...p, holder: null, holder_keypair: null }));
+    const positions = { ok: true, count: all.length, sum_unlocked: sum('unlocked'), sum_vested: sum('vested'), sum_permanent: sum('permanent'), rows, holders_error: null };
+
+    // Who holds the NFT of each of the biggest positions that are not locked for good. The NFT sits in an account whose
+    // address follows from the NFT itself. If the NFT has been moved out of it, the holder is left unknown.
+    const ask = rows.filter((p) => free(p) > 0n).slice(0, holdersFor);
+    if (ask.length) {
+      let addresses;
+      try { addresses = ask.map((p) => dammNftAccount(p.nft_mint)); }
+      catch { return { ...parsed, positions: { ...positions, holders_error: 'could not address the position accounts' } }; }
+      const h = await rpc('getMultipleAccounts', [addresses, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
+      const value = h.ok ? h.result?.value : null;
+      if (!h.ok || !Array.isArray(value) || value.length !== ask.length) positions.holders_error = h.ok ? 'holder answer did not match the request' : h.error;
+      else ask.forEach((p, i) => {
+        const info = value[i]?.data?.parsed?.info;
+        if (info && info.mint === p.nft_mint && String(info.tokenAmount?.amount) === '1' && typeof info.owner === 'string') {
+          p.holder = info.owner; p.holder_keypair = onCurve(info.owner);
+        }
+      });
+    }
+    return { ...parsed, positions };
+  }
+
   // How many liquidity tokens exist, how many of them one wallet holds, and what the pool's own two token accounts
   // hold at that same moment. No liquidity tokens with the money still in the pool means nobody can take it out.
   // No liquidity tokens and no money means somebody already did. One read.
@@ -166,7 +215,7 @@ export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeout
     return { ok: true, w: wallet, sigs: s.result.length, long: s.result.length >= longHistory };
   }
 
-  return { mintAccount, tokenBalances, accountKinds, pumpswapPool, lpState, firstFunder, historyLength, rpc };
+  return { mintAccount, tokenBalances, accountKinds, pumpswapPool, dammV2Pool, lpState, firstFunder, historyLength, rpc };
 }
 
 export function parseMintAccount(value) {
@@ -220,4 +269,55 @@ export function parsePumpswapPool(value, mint) {
     lp_mint: at(107), pool_accounts: [at(139), at(171)], lp_supply: buf.readBigUInt64LE(203).toString(),
     coin_creator: coinCreator === NO_ADDRESS ? null : coinCreator,
   };
+}
+
+export const DAMM_V2_PROGRAM = 'cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG';
+const DAMM_POOL_TAG = 'f19a6d0411b16dbc', DAMM_POSITION_TAG = 'aabc8fe47a40f7d0';
+const DAMM_DEAD_LIQUIDITY = 100n << 64n;
+const u128 = (buf, o) => buf.readBigUInt64LE(o) + (buf.readBigUInt64LE(o + 8) << 64n);
+
+// Layout taken from the program's published source and checked against live pools on 2026-12-03: 8 bytes of tag,
+// 160 of fee settings, the two tokens and the pool's two token accounts, then the liquidity figure at 360,
+// the part of it locked for good at 552, the number of positions at 632, who made the pool at 648, and what the pool
+// holds of each token at 680 and 688. The tag and one of the two tokens must match, or the layout is not trusted.
+export function parseDammV2Pool(value, mint) {
+  if (!value || typeof value !== 'object' || !Array.isArray(value.data) || typeof value.data[0] !== 'string') return { ok: false, error: 'no pool account' };
+  if (value.owner !== DAMM_V2_PROGRAM) return { ok: false, error: 'not a Meteora DAMM v2 pool account' };
+  const buf = Buffer.from(value.data[0], 'base64');
+  if (buf.length < 704) return { ok: false, error: 'pool account is shorter than expected' };
+  if (buf.subarray(0, 8).toString('hex') !== DAMM_POOL_TAG) return { ok: false, error: 'pool layout did not match' };
+  const at = (o) => b58encode(buf.subarray(o, o + 32));
+  const mintA = at(168), mintB = at(200), creator = at(648);
+  if (mintA !== mint && mintB !== mint) return { ok: false, error: 'pool layout did not match' };
+  const liquidity = u128(buf, 360), locked = u128(buf, 552);
+  if (locked > liquidity) return { ok: false, error: 'pool layout did not match' };
+  const tracked = buf[696] >= 1; // older pools do not keep their own count of what they hold
+  return {
+    ok: true, source: 'solana-rpc',
+    // The address the pool names as its creator, which owns the first position. Whoever paid to open the pool chose it;
+    // it did not have to sign. true: an ordinary wallet address. false: an address only a program can sign for.
+    creator, creator_keypair: onCurve(creator),
+    liquidity: liquidity.toString(), permanent_lock: locked.toString(), total_position: buf.readBigUInt64LE(632).toString(),
+    // A pool that folds its fees back in (fee mode 2) keeps a fixed sliver of liquidity that belongs to no position
+    // and can never be taken out. With everything else removed, that sliver is all the pool's figure shows.
+    fee_mode: buf[484], unowned_liquidity: (buf[484] === 2 ? DAMM_DEAD_LIQUIDITY : 0n).toString(),
+    amounts: tracked ? [{ mint: mintA, raw: buf.readBigUInt64LE(680).toString() }, { mint: mintB, raw: buf.readBigUInt64LE(688).toString() }] : null,
+  };
+}
+
+// One row of the list of positions: the first 200 bytes of a position account.
+// 8 bytes of tag, the pool, the NFT, 80 bytes of fee bookkeeping, then liquidity free to take out, on a timer, and locked for good.
+export function parseDammV2Position(row, pool) {
+  const data = row?.account?.data;
+  if (typeof row?.pubkey !== 'string' || !Array.isArray(data) || typeof data[0] !== 'string' || row.account.owner !== DAMM_V2_PROGRAM) return null;
+  const buf = Buffer.from(data[0], 'base64');
+  if (buf.length < 200 || buf.subarray(0, 8).toString('hex') !== DAMM_POSITION_TAG) return null;
+  if (b58encode(buf.subarray(8, 40)) !== pool) return null;
+  return { position: row.pubkey, nft_mint: b58encode(buf.subarray(40, 72)),
+    unlocked: u128(buf, 152).toString(), vested: u128(buf, 168).toString(), permanent: u128(buf, 184).toString() };
+}
+
+// The account a position's NFT is created in. Its address follows from the NFT.
+export function dammNftAccount(nftMint) {
+  return b58encode(findProgramAddress([Buffer.from('position_nft_account'), b58decode(nftMint)], b58decode(DAMM_V2_PROGRAM)));
 }
