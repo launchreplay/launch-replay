@@ -142,12 +142,14 @@ function tailFigure(tail, floor) {
   const W = 1000, H = 220, pad = 30, max = tail[0].usd, bw = (W - pad) / tail.length;
   const y = (u) => (u / max) * (H - 24);
   const cls = { passed: 'bar-pass', flagged: 'bar-stop', unknown: 'bar-unk', small: 'bar-small' };
-  const bars = tail.map((t, i) => `<rect class="${cls[t.k] ?? 'bar-small'}" x="${(pad + i * bw).toFixed(2)}" y="${(H - Math.max(1, y(t.usd))).toFixed(1)}" width="${Math.max(0.6, bw - (bw > 3 ? 1 : 0.2)).toFixed(2)}" height="${Math.max(1, y(t.usd)).toFixed(1)}"></rect>`).join('');
+  // Colour is not the only thing telling the groups apart: a launch that passed carries a dot above its bar,
+  // and one we could not fully read is drawn as an outline.
+  const bars = tail.map((t, i) => `<rect class="${cls[t.k] ?? 'bar-small'}" x="${(pad + i * bw).toFixed(2)}" y="${(H - Math.max(1, y(t.usd))).toFixed(1)}" width="${Math.max(0.6, bw - (bw > 3 ? 1 : 0.2)).toFixed(2)}" height="${Math.max(1, y(t.usd)).toFixed(1)}"></rect>${t.k === 'passed' ? `<circle class="bar-pass" cx="${(pad + i * bw + bw / 2).toFixed(2)}" cy="${Math.max(5, H - Math.max(1, y(t.usd)) - 7).toFixed(1)}" r="3.2"></circle>` : ''}`).join('');
   const c = (k) => tail.filter((t) => t.k === k).length;
   const fy = H - y(floor);
   return `<section class="figure" id="tailfig">
       <h3>Every new pool from the last three hours, biggest first</h3>
-      <p class="fsub">One bar per pool, by the SOL or dollars in it. Most are small, and most of the big ones get screened out.</p>
+      <p class="fsub">One bar per pool, sized by the SOL or dollars in it.</p>
       <svg viewBox="0 0 ${W} ${H + 4}" role="img" aria-label="${tail.length} new pools ranked by the money in them. ${c('passed')} passed our checks, ${c('unknown')} could not be fully read, ${c('flagged')} were screened out and ${c('small')} were not checked.">
         <line class="grid-l" x1="${pad}" x2="${W}" y1="${H}" y2="${H}"></line>
         ${bars}
@@ -155,8 +157,8 @@ function tailFigure(tail, floor) {
         <text x="0" y="12">${usd(max)}</text><text x="0" y="${H - 2}">$0</text>
       </svg>
       <div class="legend">
-        <span><i style="background:var(--s-price)"></i>Passed (${c('passed')})</span>
-        <span><i style="background:var(--s-pool)"></i>Couldn't read everything (${c('unknown')})</span>
+        <span><i class="dotkey"></i>Passed, with a dot above (${c('passed')})</span>
+        <span><i class="outkey"></i>Couldn't read everything, outlined (${c('unknown')})</span>
         <span><i style="background:var(--stop)"></i>Screened out (${c('flagged')})</span>
         <span><i style="background:var(--neutral-bar)"></i>Not checked (${c('small')})</span>
         ${floor < max ? `<span><i class="ln-key"></i>${usd(floor)}, where we start checking a wallet-made pool</span>` : ''}
@@ -220,7 +222,7 @@ ${rows.map((r) => launchRow(r, limit, r.s === 'flagged')).join('\n')}
         <p class="empty" id="empty"${open ? ' hidden' : ''}>Nothing from the last 24 hours got through without a flag. That's how most days look so far: most new pools are made by a wallet that keeps the liquidity and can take it back out.</p>
       </div>
       <p class="boardnote" id="boardnote" data-shown="${shownFlagged}" data-flagged="${board.flagged}"${board.flagged > shownFlagged ? '' : ' hidden'}>The screened-out list shows the newest ${n(shownFlagged)} of ${n(board.flagged)}. Every one of them is counted on the report card.</p>
-      <p class="boardnote">${n(notChecked)} of the pools we saw weren't checked: ${n(board.too_small)} had too little real money${board.on_curve ? `, ${n(board.on_curve)} were still on a bonding curve` : ''}${board.not_checked_other ? `, and ${n(board.not_checked_other)} were left out for another reason (an unknown quote token, or a venue we don't read)` : ''}. Pool data: ${CG}.</p>
+      <p class="boardnote">${n(notChecked)} of the pools we saw weren't checked. ${[board.too_small ? `${n(board.too_small)} had too little real money` : '', board.on_curve ? `${n(board.on_curve)} were still on a bonding curve` : '', board.not_checked_other ? `${n(board.not_checked_other)} were priced in a token we don't count, or sat on a venue we don't read` : '', board.no_look ? `${n(board.no_look)} had enough money but never got a first look from us` : ''].filter(Boolean).join('; ')}. Pool data: ${CG}.</p>
     </section>
 
     <details class="how">

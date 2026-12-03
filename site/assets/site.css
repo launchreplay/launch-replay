@@ -25,7 +25,9 @@
 .empty { padding: 22px 20px; color: var(--ink-2); max-width: 44em; }
 .board.flat { box-shadow: none; margin-top: 0; border-radius: 0; background: transparent; }
 .board.flat .lrow { padding-inline: 0; }
-.bar-unk { fill: var(--s-pool); }
+.bar-unk { fill: var(--surface); stroke: var(--ink-2); stroke-width: 1.2; }
+.legend .dotkey { background: var(--s-price); border-radius: 50%; }
+.legend .outkey { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-2); }
 .steps li code { white-space: normal; }
 .steps li .dotk { background: var(--surface-2); color: var(--ink-2); }
 
@@ -87,3 +89,6 @@
 /* the opening sequence: rows don't animate, and once it has played nothing is left mid-way */
 .go .lrow { animation: none; }
 .done .rl > span, .done .fade, .done .frame, .done .f-draw, .done .f-mark, .done .pill.at, .done .f-note { animation: none !important; }
+
+/* failed and passed are told apart by shape as well as colour: a square against a round dot */
+.rc-dot.fail, .rc-say .k.fail { border-radius: 2px; }

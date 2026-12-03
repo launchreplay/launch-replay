@@ -88,6 +88,8 @@ const board = {
   too_small: count(seenDay, (r) => !r.admitted && r.reason === 'under-floor'),
   on_curve: count(seenDay, (r) => !r.admitted && r.reason === 'bonding-curve'),
   not_checked_other: count(seenDay, (r) => !r.admitted && r.reason !== 'under-floor' && r.reason !== 'bonding-curve'),
+  // Let in, but with no first look on record: reached too late, past the day's limit, or the look failed.
+  no_look: Math.max(0, count(seenDay, (r) => !!r.admitted) - day.length),
   passed: day.filter((s) => s.status === 'passed').length, unknown: day.filter((s) => s.status === 'unknown').length, flagged: day.filter((s) => s.status === 'flagged').length,
 };
 const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, m: s.money, h: s.held, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min,
