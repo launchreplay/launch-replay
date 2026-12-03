@@ -90,7 +90,8 @@ test('the site builds from a store, counts what is there, and never prints a hol
     // the bar under it puts every checked launch in exactly one group
     for (const part of ['Screened out <b>2</b>', 'Lost its money <b>2</b>', 'Second look missed <b>1</b>', 'Too new <b>1</b>', 'Got through <b>2</b>']) assert.ok(index.includes(part), part);
     assert.match(index, /We saw 9 new pools with about \$5k or more in them and checked 8\. Not checked: 1 too small\./);
-    assert.match(index, / 1 passed every check\. 1 had a check we couldn't read\./);
+    assert.match(index, / 1 of them passed all nine checks\. 1 had checks we couldn't read\./);
+    assert.match(index, /It isn't a buy signal/);
     // two looks by different versions of the checks are still compared: a hair under half is gone, and reads "49%", never "50%"
     assert.match(index, /class="lrow" href="launch\.html\?p=PoolMixed[A]+" data-s="gone" hidden>/);
     assert.ok(index.split('PoolMixed')[1].split('</a>')[0].includes('49% left at our second look. No check failed.'));

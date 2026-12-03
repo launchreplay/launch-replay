@@ -10,7 +10,15 @@
   const minute = (m) => (m === null || m === undefined || !Number.isFinite(m) ? '?' : Math.max(1, Math.round(m)));
   const mins = (m) => { const k = minute(m); return `${k} minute${k === 1 ? '' : 's'}`; };
   const CW = window.innerWidth < 640 ? 340 : 560; // charts are drawn narrower on a phone so their labels stay readable
-  const tidy = (s) => String(s ?? '').replace(/(\d)\.0%/g, '$1%');
+  const tidy = (s) => String(s ?? '').replace(/(\d)\.0%/g, '$1%')
+  .replace(/One wallet holds (\S+) of the pool's liquidity and can take it out/, 'One wallet can take $1 of the money out of the pool')
+  .replace(/\$([\d,]+) of liquidity was taken out/, '$$$1 was taken out of the pool')
+  .replace(/The pool's liquidity has been taken out/, 'The money has been taken out of the pool')
+  .replace(/left the bonding curve with/, 'came out of the launchpad sale holding')
+  .replace(/A program made the pool and every liquidity token is burned\./, 'The launchpad made the pool, and nobody holds a key to take the money out.')
+  .replace(/No liquidity tokens exist and the money is still in the pool\./, 'Nobody holds a key to take the money out, and it is still there.')
+  .replace(/More than half of the pool's liquidity is locked for good, so nobody can take out half of it\./, 'More than half of the money is locked in for good.')
+  .replace(/No bonding-curve stage\./, 'It was not sold on a launchpad first.');
   const VENUES = { pumpswap: 'PumpSwap', 'meteora-damm-v2': 'Meteora DAMM v2', meteora: 'Meteora', raydium: 'Raydium', 'raydium-clmm': 'Raydium CLMM', orca: 'Orca' };
   const CG = '<a href="https://www.coingecko.com/en/api" rel="noopener">Powered by CoinGecko API</a>';
   const H_MIN = { h1: 60, h6: 360, h24: 1440, d3: 4320, d7: 10080 };
@@ -126,17 +134,17 @@
   } else if (root) openLaunch(new URLSearchParams(location.search).get('p'));
 
   const CHECKS = [
-    ['liquidity_pullable', 'Nobody can pull the liquidity', (c) => (c.reason === 'liquidity-pulled' ? 'Liquidity has been taken out of the pool' : `One wallet holds ${pct(c.value)} of the pool's liquidity and can take it out`)],
-    ['curve_holders', 'No one wallet bought up the bonding curve', (c) => `One wallet left the bonding curve with ${pct(c.value)} of the supply`],
+    ['liquidity_pullable', 'Nobody can take the money out of the pool', (c) => (c.reason === 'liquidity-pulled' ? 'Money has been taken out of the pool' : `One wallet can take ${pct(c.value)} of the money out of the pool`)],
+    ['curve_holders', 'No one wallet bought up the launchpad sale', (c) => `One wallet came out of the launchpad sale with ${pct(c.value)} of all the tokens`],
     ['linked_buyers', 'The first buyers weren\'t paid for by one wallet', (c) => `${c.value ?? 'Several'} of the first buyers were paid for by the same wallet`],
     ['copy', 'No earlier launch under this name in our record', (c) => (c.value === 1 ? 'This name was launched once already in the day before' : `This name was launched ${c.value} times already in the day before`)],
-    ['early_buyers', (c) => `Early buyers hold ${pct(c.value)} of the supply`, (c) => `Early buyers hold ${pct(c.value)} of the supply, over our ${pct(c.limit)} limit`],
+    ['early_buyers', (c) => `First buyers still hold ${pct(c.value)} of all the tokens`, (c) => `First buyers still hold ${pct(c.value)} of all the tokens, over our ${pct(c.limit)} limit`],
     ['creator_bought', 'The creator didn\'t buy in the first minute', () => 'The creator bought their own launch'],
     ['copy_paste_buyers', 'No batch of same-size buys', (c) => `${c.value ?? 'Several'} wallets bought exactly the same amount`],
     ['mint_freeze', 'No new tokens can be minted, and no wallet can be frozen', () => 'More tokens can be minted, or wallets can be frozen'],
-    ['real_money', (c) => `${usd(c.value)} of real money in the pool`, (c) => `Only ${usd(c.value)} of real money in the pool`],
+    ['real_money', (c) => `${usd(c.value)} in the pool${c.limit ? `, over our ${usd(c.limit)} floor` : ''}`, (c) => `Only ${usd(c.value)} of real money in the pool`],
   ];
-  const UNREAD = { liquidity_pullable: 'Who can take the money out', curve_holders: 'Who held what when it left the bonding curve', linked_buyers: 'Whether the first buyers are one group', copy: 'Whether it copies an earlier name',
+  const UNREAD = { liquidity_pullable: 'Who can take the money out', curve_holders: 'Who held what after the launchpad sale', linked_buyers: 'Whether the first buyers are one group', copy: 'Whether it copies an earlier name',
     early_buyers: 'What the early buyers hold', creator_bought: 'Whether the creator bought', copy_paste_buyers: 'Whether wallets bought the same amount', mint_freeze: 'Whether more can be minted', real_money: 'The money in the pool' };
 
   const DEAD = ['emptied', 'pulled', 'dumped'];
@@ -238,7 +246,8 @@
     document.title = `${d.name} | Launch Replay`;
 
     const pill = d.status === 'flagged' ? `<span class="pill flag">Screened out at minute ${minute(d.flagged_min)}</span>` : d.status === 'passed' ? '<span class="pill solid">Passed</span>' : '<span class="pill fence">Not fully read</span>';
-    const born = d.born?.route === 'curve' ? `Off a bonding curve${d.born.minutes_on_curve !== null && d.born.minutes_on_curve >= 1 ? ` after ${d.born.minutes_on_curve >= 90 ? `${Math.round(d.born.minutes_on_curve / 60)} hours` : `${Math.round(d.born.minutes_on_curve)} minutes`}` : ''}.` : d.born?.route === 'direct' ? 'A wallet made the pool.' : '';
+    const onPad = d.born?.minutes_on_curve ?? null;
+    const born = d.born?.route === 'curve' ? `It was sold on a launchpad first${onPad !== null && onPad >= 1 ? `, for ${onPad >= 90 ? `${Math.round(onPad / 60)} hours` : `${Math.round(onPad)} minutes`}` : ''}.` : d.born?.route === 'direct' ? 'A wallet made the pool.' : '';
     const lede = [d.why ? `${esc(tidy(d.why))}.` : '', first.money !== null ? `<b>${usd(first.money)}</b> in the pool at our first look, ${mins(first.min)} in.` : '', born].filter(Boolean).join(' ');
 
     // money in the pool at each time we looked
@@ -251,16 +260,16 @@
     const candles = (d.candles ?? []).find((c) => c.series === 'm1');
 
     const proof = [];
-    proof.push(`<li><p class="when">Minute ${minute(first.min)}</p><p class="head">First look.</p><p class="body">${first.early_buyers !== null ? `${first.early_buyers} wallets bought in the first minute${first.bought !== null && first.bought <= 1 ? `: ${pct(first.bought)} of the supply` : ''}.` : 'Couldn\'t read the first minute\'s trades.'}</p></li>`);
+    proof.push(`<li><p class="when">Minute ${minute(first.min)}</p><p class="head">First look.</p><p class="body">${first.early_buyers !== null ? `${first.early_buyers} wallets bought in the first minute.` : 'Couldn\'t read the first minute\'s trades.'}</p></li>`);
     for (const l of d.looks) {
       if (l.status === 'flagged') { proof.push(`<li class="flagged"><p class="when">Minute ${minute(l.min)}</p><p class="head">Screened out.</p><p class="body">${esc(tidy(l.why ?? 'It failed a check'))}.</p></li>`); break; }
     }
-    if (t30 && t30 !== first) proof.push(`<li><p class="when">Minute ${minute(t30.min)}</p><p class="head">Second look.</p><p class="body">${t30.money !== null && first.money ? `${usd(t30.money)} in the pool${t30.money < first.money * 0.5 ? ', under half of what it had' : ''}.` : ''}${t30.held !== null && heldRead(t30) ? ` The early buyers held ${pct(t30.held)} of the supply.` : ''}</p></li>`);
+    if (t30 && t30 !== first) proof.push(`<li><p class="when">Minute ${minute(t30.min)}</p><p class="head">Second look.</p><p class="body">${t30.money !== null && first.money ? `${usd(t30.money)} in the pool${t30.money < first.money * 0.5 ? ', under half of what it had' : ''}.` : ''}${t30.held !== null && heldRead(t30) ? ` The first buyers still held ${pct(t30.held)} of all the tokens.` : ''}</p></li>`);
     for (const o of d.outcomes) {
       const e = ending(o);
       const pull = o.pulls && o.pulls.first_remove_min !== null ? ` First removal at minute ${minute(o.pulls.first_remove_min)}${o.pulls.by_maker === true ? ', by the pool\'s maker' : ''}.` : '';
       const left = o.money_ratio === null || o.class === 'missed' ? '' : o.money_ratio < 0.0005 ? 'No money left.' : `${pct(Math.min(o.money_ratio, 9.99))} of the money left.`;
-      proof.push(`<li class="${e.cls}"><p class="when">At ${H_AT[o.horizon]}</p><p class="head">${e.head}</p><p class="body">${left}${pull}</p></li>`);
+      proof.push(`<li class="${e.cls}"><p class="when">At ${H_AT[o.horizon]}</p><p class="head">${e.head}</p><p class="body">${left}${pull}${o.class === 'standing' ? ' Still standing means it kept over a tenth of its money and people were still trading.' : ''}</p></li>`);
     }
     const due = ['h1', 'h6', 'h24', 'd3', 'd7'].find((h) => !d.outcomes.some((o) => o.horizon === h));
     const stillGoing = !last || !DEAD.includes(last.class);
@@ -270,7 +279,7 @@
       const c = latest.checks[key];
       if (!c) return '';
       if (c.state === 'fail') return `<li class="bad"><span class="mkc">!</span><span>${esc(tidy(failText(c)))}</span></li>`;
-      if (c.state === 'pass') return `<li><span class="mkc">✓</span><span>${esc(typeof passText === 'function' ? passText(c) : passText)}${c.note ? `<small>${esc(c.note)}</small>` : ''}</span></li>`;
+      if (c.state === 'pass') return `<li><span class="mkc">✓</span><span>${esc(typeof passText === 'function' ? passText(c) : passText)}${c.note ? `<small>${esc(tidy(c.note))}</small>` : ''}</span></li>`;
       if (c.state === 'unread') return `<li class="unk"><span class="mkc">?</span><span>${esc(UNREAD[key])}: not read<small>${esc(c.note ?? 'A read failed, so this is not a pass.')}</small></span></li>`;
       return `<li class="na"><span class="mkc">–</span><span>${esc(UNREAD[key])}: doesn't apply${c.note ? `<small>${esc(c.note)}</small>` : ''}</span></li>`;
     }).join('');
@@ -285,15 +294,15 @@
           ${candles ? priceChart(candles.rows, d.created_at, d.looks) : ''}
           ${money.length ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-pool)">Money in the pool <span class="hint">each time we looked</span></span><span class="val">${money[money.length - 1].short ?? money[money.length - 1].say}</span></div>
             ${looksChart(money, { color: 'var(--s-pool)', label: 'Money in the pool each time we looked' })}
-            <p class="strip-note">SOL or stablecoin side only, at the first look's SOL price. Dotted where we didn't look. Pool data: ${CG}.</p></div>` : ''}
-          ${(first.bought !== null && first.bought <= 1) || heldRead(first) ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">Early buyers <span class="hint">share of the supply, limit ${pct(limit)}</span></span><span class="val">${first.early_buyers ?? ''}${first.early_buyers !== null ? ' wallets' : ''}</span></div>
-            ${first.bought !== null && first.bought <= 1 ? ebBar('Bought in the first minute', first.bought, limit) : ''}${heldRead(first) ? ebBar(`Held at minute ${minute(first.min)}`, first.held, limit) : ''}${t30 && t30 !== first && heldRead(t30) ? ebBar(`Held at minute ${minute(t30.min)}`, t30.held, limit) : ''}
+            <p class="strip-note">The SOL or dollars in the pool. Dotted where we didn't look. Pool data: ${CG}.</p></div>` : ''}
+          ${heldRead(first) ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">What the first buyers still hold <span class="hint">share of all the tokens · our limit ${pct(limit)}</span></span><span class="val">${first.early_buyers ?? ''}${first.early_buyers !== null ? ' wallets' : ''}</span></div>
+            ${heldRead(first) ? ebBar(`At minute ${minute(first.min)}`, first.held, limit) : ''}${t30 && t30 !== first && heldRead(t30) ? ebBar(`At minute ${minute(t30.min)}`, t30.held, limit) : ''}
             <p class="strip-note">${heldRead(first) ? 'Holdings read from Solana.' : 'We couldn\'t read what they still hold.'} The mark is our ${pct(limit)} limit.</p></div>` : ''}
           ${tapeChart(d.tape ?? [], d.tape_whole)}
         </section>
         <div class="side">
           <section class="card"><h3>What we said, what happened</h3><ol class="proof">${proof.map((li, i) => li.replace('<li', `<li style="--i:${i}"`)).join('')}</ol></section>
-          <section class="card"><h3>The checks${latest !== first ? `, at minute ${minute(latest.min)}` : ''}</h3><ul class="checklist">${checks}</ul></section>
+          <section class="card"><h3>The checks${latest !== first ? `, at minute ${minute(latest.min)}` : ''}</h3><ul class="checklist">${checks}</ul>${/class="na"/.test(checks) ? '<p class="strip-note">A check that doesn\'t apply counts neither for nor against.</p>' : ''}</section>
         </div>
       </div>
       <section class="about">
