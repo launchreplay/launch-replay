@@ -372,7 +372,7 @@ export function reportPage({ card, newest, others, recent, ctx }) {
       <p class="what">We go back to each launch we checked and grade it against what really happened. Dead ones are counted, and so are the ones we got wrong. The grade is for what we said at our first look, about two minutes in.</p>
       <p class="fresh"><span class="live">Updated ${when(ctx.exported_at)}</span><span>Checks version <b>${esc(card.version)}</b>, ${n(card.looks)} launches from ${when(card.from)} to ${when(card.to)}</span></p>
       ${newest && newest !== card ? `<p class="caveat">The newest checks are version ${esc(newest.version)}, and nothing they looked at has reached a grade yet. This page shows the newest version that has.</p>` : ''}
-      ${others.length ? `<p class="fresh">Each version of the checks is graded on its own. The others: ${others.map((o) => `<a href="${esc(o.file)}">${esc(o.version)}</a> (${n(o.looks)} launches, ${n(o.graded)} graded)`).join(', ')}</p>` : ''}
+      ${others.length ? `<p class="fresh">Each version of the checks is graded on its own. The others: ${others.map((o) => `<a href="${esc(o.file)}">${esc(o.version)}</a> (${n(o.looks)} launch${o.looks === 1 ? "" : "es"}, ${n(o.graded)} graded)`).join(', ')}</p>` : ''}
     </div>
 ${sections}
     ${laterNote}
