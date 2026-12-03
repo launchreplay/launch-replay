@@ -155,6 +155,9 @@ test('a curve stage that existed but could not be read withholds the pass', () =
 test('curve buyers who have sold out do not hold anything, and the launch can pass', () => {
   const p = graduate(packet({ first: crowd() }), { rows: [buy('CurveBuyer', 0.2 * SUPPLY, 20, -5)] });
   p.cohort_balances.wallets.push({ w: 'CurveBuyer', balance: 0 });
+  // Not traced, the biggest early buyer of all leaves the linked-buyers check without an answer.
+  assert.equal(run(p).result.checks.linked_buyers.state, 'unread');
+  p.funding.wallets.push({ w: 'CurveBuyer', sigs: 12, long: false, funder: 'Payer-of-CurveBuyer', roles: ['early-buyer'] });
   const { facts, result } = run(p);
   assert.equal(result.checks.early_buyers.state, 'pass');
   assert.equal(result.checks.curve_holders.state, 'pass');
@@ -316,7 +319,7 @@ function world() {
     tokenPools: async (_n, mint) => {
       state.calls.push('token_pools');
       const data = [{ attributes: { address: db.raw.prepare('SELECT pool FROM pools WHERE mint = ?').get(mint).pool, pool_created_at: new Date(T - 200_000).toISOString() }, relationships: { dex: { data: { id: 'pumpswap' } } } }];
-      if (state.curve.has(mint)) data.push({ attributes: { address: `Curve-${mint}`, pool_created_at: new Date(T - 3_600_000).toISOString(), transactions: { h24: { buys: 900, buyers: 700 } } }, relationships: { dex: { data: { id: 'pump-fun' } } } });
+      if (state.curve.has(mint)) data.push({ attributes: { address: `Curve-${mint}`, pool_created_at: new Date(T - 3_600_000).toISOString(), transactions: { h24: { buys: 900, buyers: 700 } } }, relationships: { dex: { data: { id: state.curveDex ?? 'pump-fun' } } } });
       return { ok: true, status: 200, body: { data } };
     },
     tradesRange: async (_n, pool, from, to) => {
@@ -595,6 +598,21 @@ test('a whole-curve read that is cut short still gets the curve\'s first minute 
   assert.equal(g.facts.graduation.complete, false);
   assert.equal(g.facts.curve.read, true);
   assert.equal(g.status, 'unknown'); // the curve check cannot pass on a partial read
+});
+
+test('a curve on a launchpad whose sale size we do not know gets its first minute read on its own', async () => {
+  const { db, state, logger, count } = world();
+  state.curve.add('MintG');
+  state.curveDex = 'moonshot'; // nothing says what this curve should have sold, so the whole-curve read cannot be shown to add up
+  state.pools = [['PoolG', 'MintG']];
+  await logger.tick();
+  assert.equal(count('curve_trades'), 2); // the whole curve, then its first minute
+  const p = db.snapshotGet('PoolG', 't0').packet;
+  assert.equal(p.trades.curve_first.from_full_read, undefined);
+  const g = screenOf(db, 'PoolG');
+  assert.equal(g.facts.curve.read, true);
+  assert.equal(g.facts.graduation.complete, false); // and the holders at graduation stay unproven
+  assert.equal(g.status, 'unknown');
 });
 
 test('buyers\' histories are not read for a pool its maker can pull', async () => {

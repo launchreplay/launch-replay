@@ -51,7 +51,7 @@ export function packet({ first = [], sold = [], over = {} } = {}) {
       wallets: [...new Set(['CreatorWallet', ...holding(first).sort((a, b) => b.balance - a.balance).slice(0, 6).map((x) => x.w)])]
         .map((w) => ({ w, sigs: 12, long: false, funder: `Payer-of-${w}`, roles: [w === 'CreatorWallet' ? 'creator' : 'early-buyer'] })) },
     // The record goes back further than the day before this launch, so "none found" covers the whole window.
-    name_record: { name: 'SAMPLE / SOL', key: 'sample', window_hours: 24, window_start: '2026-12-02T10:00:00Z', earlier: 0, recent: 0, first_at: null, record_since: '2026-12-01T00:00:00.000Z', pools_in_record: 400 },
+    name_record: { name: 'SAMPLE / SOL', key: 'sample', window_hours: 24, window_start: '2026-12-02T10:00:00Z', earlier: 0, recent: 0, first_at: null, record_since: '2026-12-01T00:00:00.000Z', pools_in_record: 400, passes_in_window: 720, longest_gap_min: 2, max_gap_min: 15 },
     errors: {},
   };
   return { ...base, ...over };

@@ -21,7 +21,12 @@
 //       "The first buyers are one group": the wallet that paid for each wallet's first transaction is traced on Solana,
 //       for the pool's maker, the creator and the biggest early buyers. Also recorded: whether the maker's funder made
 //       or pulled an earlier pool, and how much of the first minute's trading was wallets buying and selling straight back.
-export const VERSION = { screener: 'v0.8', packet: 8 };
+// v0.9: after a read of the whole system. Three checks could pass on missing data and no longer can: early buyers
+//       (a first minute with no buys, before the curve was read), the curve stage (when the token's list of pools was
+//       not read), and mint/freeze (when only CoinGecko answered, so the token's own transfer rules were never seen).
+//       A wallet that paid for several of the traced wallets makes them one group even when it is one of them.
+//       The 30-minute look reads the pool's first minute again: CoinGecko's list of it is often still filling up at the first look.
+export const VERSION = { screener: 'v0.9', packet: 9 };
 
 export const CONFIG = {
   network: 'solana',
@@ -41,7 +46,9 @@ export const CONFIG = {
 
   discovery: {
     everyMs: 120_000,
-    maxPages: 5, // megafilter pages per tick; hitting the cap is logged as a coverage gap
+    // Megafilter pages per tick. An ordinary pass stops at page two. After a stop, the pass has to read back through
+    // everything it missed, up to an hour of new pools; a pass that still hits the limit may have missed some.
+    maxPages: 15,
     poolMaxAgeHours: 1,
     // CoinGecko's reserve figure counts both sides of the pool, so it is only a coarse pre-filter.
     reserveUsdMin: 5_000, // low enough to see a graduate, whose two sides add up to about $10k
@@ -114,6 +121,9 @@ export const CONFIG = {
     lpHeldMaxShare: 0.5, // one wallet holding this much of the pool's liquidity tokens can pull the pool
     curveWalletMaxShare: 0.30, // one wallet leaving the bonding curve with this much of the supply
     copyWindowHours: 24, // the same name launched within this long before is a copy
+    // A hole this long in our watching, inside that window, and a clean answer is not a pass. CoinGecko's list of new
+    // pools reaches back an hour, so a shorter stop loses little; a pool pulled within minutes can still slip through one.
+    copyMaxGapMin: 50,
     linkedGroupMin: 3, // this many of the traced wallets paid for by one wallet is a group (two, if one of them is the creator or the maker)
     earlyBuyersMaxShare: 0.30,
     minCohortCoverage: 0.8, // a pass needs the checked wallets to cover this much of first-minute buying
@@ -140,6 +150,9 @@ export const CONFIG = {
   budget: {
     coingeckoHardStop: 420_000, // of the 500k on the key; the client refuses to call past this
     coingeckoWarn: 320_000,
+    looksStop: 390_000, // past this, no new looks are taken; what is left is kept for reading how earlier launches ended
+    outageAfter: 4, outageMs: 90_000, // this many calls failing in a row: stop calling for this long, so an outage cannot eat the budget or a whole pass
+    meterEveryTicks: 30, // how often our own count is checked against CoinGecko's meter
     minIntervalMs: 260, // about 230 calls a minute, under half the plan's limit
     rpcMinIntervalMs: 300, // public Solana endpoint: at most about 33 reads per 10 seconds from us
     maxRetries: 2,

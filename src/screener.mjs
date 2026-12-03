@@ -1,4 +1,5 @@
 // The nine checks. No AI and no network: facts in, a result out.
+// A launch "passed" when no check failed and none is unread. A check that does not apply does not stand in the way.
 //
 // Each check ends in one of four states:
 //   pass    we read it and it is fine
@@ -42,17 +43,19 @@ export function screen(facts, cfg, version) {
   const noFirstMinute = facts.first_minute_empty ? 'No first-minute trades came back, which may only mean they are not indexed yet.' : 'First-minute trades could not be read.';
   if (!facts.first_minute_read || facts.supply === null) {
     checks.early_buyers = { state: 'unread', note: facts.first_minute_read ? 'Supply could not be read.' : noFirstMinute };
-  } else if (facts.early_buyers === 0) {
-    checks.early_buyers = { state: 'pass', value: 0, limit, ...seen, note: 'The first minute had sells but no buys.' };
-  } else if (facts.held_onchain === null) {
-    checks.early_buyers = { state: 'unread', note: 'The early buyers\' balances could not be read.' };
-  } else if (facts.held_onchain > limit) {
+  } else if (facts.held_onchain !== null && facts.held_onchain > limit) {
+    // What we did read is already over the line. Anything unread could only add to it.
     checks.early_buyers = { state: 'fail', reason: 'early-buyers', value: facts.held_onchain, limit, ...seen };
   } else if (!facts.first_minute_complete) {
     checks.early_buyers = { state: 'unread', value: facts.held_onchain, note: 'Too many first-minute trades to read in full.' };
   } else if (facts.curve?.expected !== false && !facts.curve?.complete) {
     // People bought on a bonding curve before this pool existed, or we could not rule that out. No pass without them.
     checks.early_buyers = { state: 'unread', value: facts.held_onchain, note: facts.curve?.expected ? 'The bonding-curve stage could not be read in full.' : 'We could not tell whether there was a bonding-curve stage.' };
+  } else if (facts.early_buyers === 0) {
+    // Only now is "nobody bought early" a full answer: the first minute and any curve stage were both read in full.
+    checks.early_buyers = { state: 'pass', value: 0, limit, ...seen, note: 'Nobody bought in the first minute.' };
+  } else if (facts.held_onchain === null) {
+    checks.early_buyers = { state: 'unread', note: 'The early buyers\' balances could not be read.' };
   } else if (facts.checked_bought_share < s.minCohortCoverage) {
     checks.early_buyers = { state: 'unread', value: facts.held_onchain, ...seen, note: 'Too many early buyers to check enough of them.' };
   } else {
@@ -92,6 +95,9 @@ export function screen(facts, cfg, version) {
     checks.mint_freeze = { state: 'fail', reason: 'freeze-live' };
   } else if (facts.hostile_extensions?.length) {
     checks.mint_freeze = { state: 'fail', reason: 'token-rules', note: facts.hostile_extensions.join(', ') };
+  } else if (!Array.isArray(facts.hostile_extensions)) {
+    // Only CoinGecko answered. It says nothing about the token's own transfer rules, so this is not a clean answer.
+    checks.mint_freeze = { state: 'unread', note: 'The token account itself could not be read, so its transfer rules are unknown.' };
   } else {
     checks.mint_freeze = { state: 'pass' };
   }
@@ -153,6 +159,8 @@ export function screen(facts, cfg, version) {
     checks.linked_buyers = { state: 'fail', reason: 'linked-buyers', value: K.largest_group, bought: K.linked_bought_share };
   } else if (K.asked === 0 || K.traced < K.asked) {
     checks.linked_buyers = { state: 'unread', value: K.traced, note: K.asked === 0 ? 'There was nobody to trace.' : 'Some of the wallets could not be traced.' };
+  } else if (K.top_buyers_not_asked > 0) {
+    checks.linked_buyers = { state: 'unread', value: K.linked, note: 'Some of the biggest early buyers only showed up once the first minute was read in full, and were not traced.' };
   } else if (K.undecided_groups > 0) {
     checks.linked_buyers = { state: 'unread', value: K.linked, note: 'One wallet paid for several of them, and we could not tell whether it is an exchange or a service.' };
   } else if (K.throwaway === 0) {
@@ -172,6 +180,9 @@ export function screen(facts, cfg, version) {
   } else if (!C.covered) {
     // We have not been watching for a whole day yet, so "none found" only covers part of it.
     checks.copy = { state: 'na', value: 0, all: C.earlier, record_since: C.record_since, note: 'Our record does not yet go back the full day before this launch.' };
+  } else if (!C.watched) {
+    // The record goes back far enough, but we were not watching for part of that day. That is missing data.
+    checks.copy = { state: 'unread', value: 0, all: C.earlier, longest_gap_min: C.longest_gap_min, note: 'We were not watching for part of the day before this launch.' };
   } else {
     checks.copy = { state: 'pass', value: 0, all: C.earlier, record_since: C.record_since };
   }

@@ -12,11 +12,15 @@ export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fet
   if (!apiKey) throw new Error('COINGECKO_API_KEY is not set');
   let lastAt = 0;
   let warned = false;
+  let failStreak = 0, outageUntil = 0;
 
   // Returns { ok, status, body }. A 404 is a recorded answer, not an exception. Network failures return status 0.
   async function get(endpoint, path, params = {}) {
     const url = new URL(BASE + path);
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
+
+    // CoinGecko has been failing call after call: stand off for a while. Not counted, not sent, and never an answer.
+    if (now() < outageUntil) return { ok: false, status: 0, body: null, skipped: 'outage' };
 
     for (let attempt = 0; ; attempt++) {
       const gate = db.bumpCalls('coingecko', budget.coingeckoHardStop);
@@ -43,12 +47,14 @@ export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fet
       }
       db.logCall({ at: new Date(t0).toISOString(), vendor: 'coingecko', endpoint, status, ms: now() - t0, note });
 
-      if (status >= 200 && status < 300 && body !== null) return { ok: true, status, body };
+      if (status >= 200 && status < 300 && body !== null) { failStreak = 0; return { ok: true, status, body }; }
       const retryable = status === 429 || status >= 500 || status === 0;
       if (retryable && attempt < budget.maxRetries) {
         await sleep(status === 429 ? Math.min(60_000, Math.max(retryAfter * 1000, 5000 * (attempt + 1))) : 1500 * (attempt + 1));
         continue;
       }
+      if (retryable && ++failStreak >= (budget.outageAfter ?? Infinity)) { outageUntil = now() + (budget.outageMs ?? 0); failStreak = 0; onWarn(`CoinGecko failed ${budget.outageAfter} calls in a row; standing off for ${Math.round((budget.outageMs ?? 0) / 1000)}s`); }
+      else if (status >= 400 && status < 500) failStreak = 0; // a definite answer from CoinGecko: it is up
       return { ok: false, status, body };
     }
   }
@@ -76,7 +82,7 @@ export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fet
       let cursor, pages = 0;
       for (;;) {
         const r = await get(endpoint, `${net(network)}/pools/${pool}/trades/range`, { from: fromSec, to: toSec, per_page: perPage, cursor });
-        if (!r.ok) return { rows, pages, truncated: true, error: r.status };
+        if (!r.ok) return { rows, pages, truncated: true, error: r.status || 'network' }; // status 0 is a failure, never "no error"
         pages++;
         if (!Array.isArray(r.body.data)) return { rows, pages, truncated: true, error: 'malformed' };
         for (const d of r.body.data) if (d?.attributes) rows.push(d.attributes);

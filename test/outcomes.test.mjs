@@ -103,7 +103,8 @@ function world() {
     const created = new Date(clock.now() - ageMin * 60_000).toISOString();
     db.poolPut({ pool, mint: `Mint-${pool}`, quote_mint: 'SOL', dex, name: `${pool} / SOL`, created_at: created, first_seen_at: created, real_money_usd: 15_000, admitted: true, reason: null });
     const at = new Date(Date.parse(created) + 120_000).toISOString();
-    const stored = db.snapshotPut(pool, 't0', at, { at, pool_data: { quote_token_balance: '100', base_token_price_quote_token: '0.0001' } });
+    // The pool's money was read a minute before the look itself, as happens when a first look is retried.
+    const stored = db.snapshotPut(pool, 't0', at, { at, pool_data_at: new Date(Date.parse(at) - 60_000).toISOString(), pool_data: { quote_token_balance: '100', base_token_price_quote_token: '0.0001' } });
     db.screenPut({ pool, stage: 't0', at, version: 'vT', status: 'flagged', reason: 'liquidity-pullable', checks: { liquidity_pullable: { state: 'fail' } },
       facts: { stage: 't0', age_sec: 120, born: { route: 'direct', maker, maker_is_wallet: true }, ...facts }, packet_hash: stored.hash });
   };
@@ -310,6 +311,17 @@ test('the card counts launches by result, by check and by standard figure, and s
   assert.deepEqual([card.standard.coingecko_gt_score['not given'].n, card.standard.coingecko_gt_score['60 and over'].n], [10, 1]);
   assert.deepEqual([card.pulls.n, card.pulls.timed, card.pulls.minutes_to_first_pull.median, card.pulls.by_the_pool_maker.n], [4, 3, 7, 3]);
   assert.deepEqual([card.left_out.late_first_looks.n, card.left_out.late_first_looks.classes], [2, { standing: 2 }]); // graded apart, not hidden
+  // None of these rows has had its first minute read again, and the card says so in place of grading them as whole.
+  assert.deepEqual([card.first_minute_at_first_look['not checked'].n, Object.keys(card.checks_on_a_whole_first_minute)], [11, []]);
+  const eb = { checks: JSON.stringify({ early_buyers: { state: 'pass' } }) };
+  const reread = buildCard([{ ...row('w', 'passed', null, 'pass', 'standing'), fm_reread: 1, fm_missing: 0, fm_dropped: 0, ...eb },
+    { ...row('p', 'passed', null, 'pass', 'emptied'), fm_reread: 1, fm_missing: 40, fm_dropped: 0, ...eb },
+    { ...row('q', 'passed', null, 'pass', 'emptied'), fm_reread: 1, fm_missing: 0, fm_dropped: 2, ...eb }, // trades the first look had are gone from the list
+    { ...row('r', 'passed', null, 'pass', 'emptied'), fm_reread: 1, fm_missing: null, fm_dropped: null, ...eb }, // the two reads could not be compared
+    { ...row('s', 'passed', null, 'pass', 'emptied'), fm_reread: 1, fm_missing: 0, ...eb }], { horizon: 'h1', screener: 'vT', cfg }); // an older look, with only one of the two counts
+  const fm = reread.first_minute_at_first_look;
+  assert.deepEqual([fm['whole at the first look'].n, fm['partial at the first look'].n, fm['not checked'].n], [1, 2, 2]);
+  assert.deepEqual([reread.checks.early_buyers.pass.n, reread.checks_on_a_whole_first_minute.early_buyers.pass.n, reread.checks_on_a_whole_first_minute.early_buyers.pass.standing.rate], [5, 1, 1]);
   assert.equal(card.signals.same_name_in_the_day_before['not given'].n, 11); // these test rows carry no such fact, and the card says so
   const text = cardText(card);
   for (const part of ['too few to say', 'First removal after 7.0 minutes', 'over the 3 where we have the minute', 'reading missed 1', 'no longer listed 1', 'under-floor 40', 'never given a first look: 2'])
@@ -318,4 +330,14 @@ test('the card counts launches by result, by check and by standard figure, and s
   const empty = buildCard([], { horizon: 'h1', screener: 'vT', cfg });
   assert.deepEqual([empty.all.n, empty.all.standing, empty.pulls.minutes_to_first_pull], [0, null, null]);
   assert.ok(cardText(empty).includes('none yet'));
+});
+
+test('liquidity taken out between reading the pool\'s money and the look itself still counts as a pull', async () => {
+  const { state, grader, launch, now, removal, outcome } = world();
+  launch('Gap', { ageMin: 65 }); // money read at minute 1, look stored at minute 2
+  state.multi.set('Gap', now(0.001, 0.0000001));
+  state.events.set('Gap', [removal('MakerW', 99, 63.5)]); // pulled at minute 1.5: after the money was read, before the look
+  await grader.run();
+  const o = outcome('Gap', 'h1');
+  assert.deepEqual([o.class, o.cause, o.detail.pulls.removes_after_first_look], ['emptied', 'pulled', 1]);
 });

@@ -150,13 +150,17 @@ test('a failed read is unknown and never a pass', () => {
   assert.equal(result.checks.early_buyers.state, 'unread'); // no supply to measure against
 });
 
-test('when the chain read fails, CoinGecko token info still answers the mint question', () => {
+test('when the chain read fails, CoinGecko can still show a live authority, but cannot clear the token', () => {
   const p = packet({ first: crowd() });
   p.mint_account = { ok: false, error: 'timeout' };
   const { facts, result } = run(p);
   assert.equal(facts.authority_source, 'coingecko-token-info');
   assert.equal(facts.supply_source, 'fdv-over-price');
-  assert.equal(result.checks.mint_freeze.state, 'pass');
+  // CoinGecko says no mint and no freeze authority. It says nothing about the token's own transfer rules.
+  assert.equal(result.checks.mint_freeze.state, 'unread');
+  assert.equal(result.status, 'unknown');
+  p.token_info.mint_authority = 'yes';
+  assert.equal(run(p).result.reason, 'mint-live'); // a live authority is a live authority, whoever reports it
 });
 
 test('token info that says nothing about authorities is not read as safe', () => {
@@ -199,4 +203,28 @@ test('a pool priced in an unknown token, or with too little money, fails the mon
 test('the same packet always gives the same result', () => {
   const p = packet({ first: nine() });
   assert.deepEqual(run(p).result, run(structuredClone(p)).result);
+});
+
+test('a first minute with no buys is only "nobody bought early" once the curve stage has been read too', () => {
+  const sellsOnly = () => packet({ first: [sell(1, 1_000_000, 0.4, 20)] });
+  assert.equal(run(sellsOnly()).result.checks.early_buyers.state, 'pass'); // no curve, first minute read in full
+
+  // The token came off a curve, and the curve read failed. People may hold most of the supply from there.
+  const grad = sellsOnly();
+  grad.pumpswap = { ...grad.pumpswap, creator: 'PumpAuthority', creator_keypair: false, coin_creator: 'CreatorWallet' };
+  grad.trades.curve_first = { pool: 'CurvePool', dex: 'pump-fun', error: 429, rows: [] };
+  const g = run(grad);
+  assert.deepEqual([g.facts.early_buyers, g.result.checks.early_buyers.state, g.result.status], [0, 'unread', 'unknown']);
+
+  const cut = sellsOnly();
+  cut.trades.first.truncated = true;
+  assert.equal(run(cut).result.checks.early_buyers.state, 'unread');
+});
+
+test('"no curve" needs the token\'s list of pools to have been read; a failed read is not "none listed"', () => {
+  const p = packet({ first: crowd() });
+  p.token_pools = { ok: false, error: 500 };
+  const { facts, result } = run(p);
+  assert.deepEqual([facts.born.route, facts.born.curve_expected], ['direct', null]);
+  assert.deepEqual([result.checks.curve_holders.state, result.checks.early_buyers.state, result.status], ['unread', 'unread', 'unknown']);
 });

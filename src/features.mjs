@@ -75,7 +75,9 @@ export function deriveFacts(packet, cfg) {
   const curve = packet.trades?.curve_first ?? null;
   const curveRows = Array.isArray(curve?.rows) ? curve.rows : [];
   const curveRead = !!curve && !curve.error && usable(curveRows) > 0;
-  const curveComplete = curveRead && !curve.truncated;
+  // When the curve's first minute was cut out of the whole-curve read, it is only whole if that read added up.
+  const whole = packet.curve_holders && !packet.curve_holders.error && !packet.curve_holders.truncated && curveSum(packet.curve_holders, cfg).addsUp === true;
+  const curveComplete = curveRead && !curve.truncated && (!curve.from_full_read || whole);
   const curveBuyers = curveRead ? firstMinuteBuyers(curveRows, pool.mint) : [];
   const curveBase = curveBuyers.reduce((s, x) => s + x.bought, 0);
 
@@ -145,6 +147,10 @@ export function deriveFacts(packet, cfg) {
     first_minute_empty: firstAnswered && usableRows === 0,
     first_minute_complete: firstComplete,
     first_minute_trades: firstRead ? usableRows : null,
+    // Filled in by a later look, which reads the minute again once CoinGecko's list has settled:
+    // how many trades the first look had, how many there are, and how many of those the first look never saw.
+    first_minute_listing: first?.reread ? { reread: true, at_first_look: num(first.first_look_rows), now: firstRows.length, missing_at_first_look: num(first.missing_at_first_look), dropped_since_first_look: num(first.dropped_since_first_look) }
+      : (first?.reread_error ? { reread: false, error: first.reread_error } : null),
     early_buyers: firstRead ? buyers.length : null,
     pool_first_minute_buyers: firstRead ? poolBuyers.length : null,
     first_minute_bought_share: firstRead && supply ? firstBase / supply : null, // gross: the same tokens can be bought twice
@@ -175,7 +181,7 @@ export function deriveFacts(packet, cfg) {
     liquidity: liquidity(packet, b, num(pd?.quote_token_price_usd)),
     maker_record: makerRecord(packet),
     copy: copyFacts(packet),
-    links: links(packet, { boughtBy, supply, creator, maker: b.maker_is_wallet === true ? b.maker : null }),
+    links: links(packet, { boughtBy, supply, creator, maker: b.maker_is_wallet === true ? b.maker : null, topBuyers: buyers.slice(0, cfg.funding.buyers).map((x) => x.w) }),
     flow: {
       pool_supply_share: share(num(pd?.base_token_balance)), // how much of the supply sits in the pool; the rest is in somebody's hands
       early_buyers_out: checked > 0 ? (checked - stillHolding) / checked : null, // share of checked early buyers holding nothing now
@@ -212,6 +218,15 @@ export function curveWallets(rows, mint) {
   return [...by.values()].map((x) => ({ ...x, net: x.bought - x.sold })).sort((p, q) => q.net - p.net);
 }
 
+// An answer can come back short without saying so. A whole-curve read only counts as whole when everything bought on
+// the curve, less everything sold back to it, adds up to what that launchpad's curve sells before a token graduates.
+export function curveSum(ch, cfg) {
+  const wallets = Array.isArray(ch?.wallets) ? ch.wallets.filter((x) => x && Number.isFinite(x.net)) : [];
+  const sold = num(ch?.net_all) ?? wallets.reduce((s, x) => s + x.net, 0);
+  const expected = num(cfg.curve.soldByVenue?.[ch?.dex]);
+  return { sold, expected, addsUp: expected !== null && expected > 0 ? Math.abs(sold - expected) / expected <= cfg.curve.soldTolerance : null };
+}
+
 // Who held what when the token left its bonding curve, and what those wallets hold now.
 function graduation(packet, cfg, b, supply, creator) {
   const ch = packet.curve_holders;
@@ -219,11 +234,7 @@ function graduation(packet, cfg, b, supply, creator) {
   const wallets = Array.isArray(ch.wallets) ? ch.wallets.filter((x) => x && typeof x.w === 'string' && Number.isFinite(x.net)) : [];
   const read = !ch.error && wallets.length > 0;
   if (!read) return { read: false, complete: false, error: ch.error ?? null };
-  // An answer can come back short without saying so. The read only counts as whole when everything bought on the
-  // curve, less everything sold back to it, adds up to what that launchpad's curve sells before a token graduates.
-  const sold = num(ch.net_all) ?? wallets.reduce((s, x) => s + x.net, 0);
-  const expected = num(cfg.curve.soldByVenue?.[ch.dex]);
-  const addsUp = expected !== null && expected > 0 ? Math.abs(sold - expected) / expected <= cfg.curve.soldTolerance : null;
+  const { sold, expected, addsUp } = curveSum(ch, cfg);
   const complete = !ch.truncated && addsUp === true;
   const share = (x) => (supply && Number.isFinite(x) ? x / supply : null);
   const holders = wallets.filter((x) => x.net > 0).sort((p, q) => q.net - p.net);
@@ -280,12 +291,13 @@ export function born(packet, cfg) {
   else if (makerIsWallet === false) route = 'program';
   else if (tp) route = 'no-curve-seen';
   // Was there a curve stage to read? Yes with any sign of one. No only when the pool's own account was read and
-  // shows none. CoinGecko listing no curve is not enough: its list can be late or cut short.
+  // shows none, and CoinGecko's list of the token's pools was read and has none. Either one missing: we cannot tell.
   const poolMs = Date.parse(packet.pool.created_at), curveMs = Date.parse(curvePool?.created_at);
   return {
     route, venue: packet.pool.dex ?? null,
     maker: ps?.creator ?? null, maker_is_wallet: makerIsWallet, coin_creator: ps?.coin_creator ?? null, pool_index: ps?.index ?? null,
-    curve_expected: curveEvidence ? true : (ps ? false : null),
+    // "No curve" needs both: the pool's own account read, and the token's list of pools read with no curve in it.
+    curve_expected: curveEvidence ? true : (ps && tp ? false : null),
     curve_pool: curvePool?.address ?? null, curve_venue: curvePool?.dex ?? null,
     minutes_on_curve: Number.isFinite(poolMs) && Number.isFinite(curveMs) ? (poolMs - curveMs) / 60_000 : null,
     curve_trades: curvePool?.tx_h24 ?? null, // CoinGecko's 24-hour counts for the curve: a floor when the curve ran longer
@@ -380,9 +392,12 @@ function copyFacts(packet) {
   return {
     name: n.key ?? n.name ?? null, earlier: num(n.earlier), recent: num(n.recent), window_hours: num(n.window_hours),
     minutes_since_first: Number.isFinite(createdMs) && Number.isFinite(firstMs) ? (createdMs - firstMs) / 60_000 : null,
-    record_since: n.record_since ?? null, pools_in_record: num(n.pools_in_record),
-    // Had we been watching for the whole window? If not, "none found" only covers part of it.
-    covered: Number.isFinite(sinceMs) && Number.isFinite(windowMs) ? sinceMs <= windowMs : false,
+    record_since: n.record_since ?? null, pools_in_record: num(n.pools_in_record), longest_gap_min: num(n.longest_gap_min),
+    // Does our record go back as far as the window? Until it does, "none found" does not apply: there was no record to look in.
+    covered: Number.isFinite(sinceMs) && Number.isFinite(windowMs) && sinceMs <= windowMs,
+    // Were we watching all through it? A long hole, or no passes on record at all, means "none found" was not fully read.
+    capped_in_window: num(n.capped_in_window),
+    watched: num(n.longest_gap_min) !== null && num(n.longest_gap_min) <= num(n.max_gap_min ?? 15) && !(num(n.capped_in_window) > 0),
   };
 }
 
@@ -390,7 +405,7 @@ function copyFacts(packet) {
 // pool's maker) paid for another's first transaction, or one outside wallet paid for two or more of them.
 // An outside payer with a long history of its own (an exchange, a service) joins nobody. When we could not tell
 // whether it is one, the group is left undecided, and the check must not pass.
-function links(packet, { boughtBy, supply, creator, maker }) {
+function links(packet, { boughtBy, supply, creator, maker, topBuyers = [] }) {
   const F = packet.funding;
   if (!F || typeof F !== 'object') return null;
   const share = (x) => (supply && Number.isFinite(x) ? x / supply : null);
@@ -403,12 +418,15 @@ function links(packet, { boughtBy, supply, creator, maker }) {
   const known = new Set([...asked.map((r) => r.w), ...isCreator, maker].filter(Boolean));
   const linked = new Set(), groups = new Map();
   let paidEachOther = 0;
+  const inside = new Map(); // a payer that is itself one of the known wallets -> the wallets it paid for
   for (const r of traced) {
     if (!r.funder) continue;
-    if (known.has(r.funder)) { linked.add(r.w); linked.add(r.funder); paidEachOther++; continue; } // one of them paid for another
+    if (known.has(r.funder)) { linked.add(r.w); linked.add(r.funder); paidEachOther++; inside.set(r.funder, [...(inside.get(r.funder) ?? []), r.w]); continue; } // one of them paid for another
     groups.set(r.funder, [...(groups.get(r.funder) ?? []), r]);
   }
   const shared = [], undecided = [];
+  // One of them paying for others makes a group of the payer and everyone it paid for. No service to rule out here.
+  for (const [funder, ws] of inside) shared.push({ funder, wallets: [funder, ...ws], payer_is_one_of_them: true });
   for (const [funder, rows] of groups) {
     if (rows.length < 2) continue;
     if (rows.every((r) => r.funder_long === false)) shared.push({ funder, wallets: rows.map((r) => r.w) });
@@ -420,6 +438,9 @@ function links(packet, { boughtBy, supply, creator, maker }) {
   return {
     skipped: F.skipped ?? null, asked: asked.length, traced: traced.length,
     throwaway: traced.filter((r) => r.long === false).length, // wallets new enough to be traced back to their first transaction
+    // Biggest early buyers, as the list stands at this look, that were never asked about. At a later look the first
+    // minute has been read again and may hold bigger buyers than the first look knew of.
+    top_buyers_not_asked: topBuyers.filter((w) => !asked.some((r) => r.w === w)).length,
     linked: linked.size, paid_each_other: paidEachOther,
     largest_group: shared.reduce((n, g) => Math.max(n, g.wallets.length), 0),
     undecided_groups: undecided.length, // one wallet paid for several, and we could not tell whether it is a service

@@ -122,6 +122,17 @@ test('a name launched in the day before is a copy; an older one is recorded and 
   const young = packet({ first: crowd() });
   young.name_record.record_since = '2026-12-03T02:00:00.000Z';
   assert.deepEqual([run(young).result.checks.copy.state, run(young).facts.copy.covered, run(young).result.status], ['na', false, 'passed']);
+  // The record is old enough, but we were not watching for forty minutes of that day: the same.
+  const holed = packet({ first: crowd() });
+  holed.name_record.longest_gap_min = 40;
+  assert.deepEqual([run(holed).result.checks.copy.state, run(holed).facts.copy.watched, run(holed).result.status], ['unread', false, 'unknown']); // missing data, not "does not apply"
+  const cut = packet({ first: crowd() });
+  cut.name_record.capped_in_window = 1; // one pass that day ran out of pages before it had caught up
+  assert.deepEqual([run(cut).result.checks.copy.state, run(cut).facts.copy.watched], ['unread', false]);
+  holed.name_record.longest_gap_min = null; // no passes on record in the window at all
+  assert.equal(run(holed).result.checks.copy.state, 'unread');
+  Object.assign(holed.name_record, { earlier: 1, recent: 1 });
+  assert.equal(run(holed).result.reason, 'copy'); // a copy we did see is a copy, hole or no hole
   Object.assign(young.name_record, { earlier: 2, recent: 2 });
   assert.equal(run(young).result.reason, 'copy'); // a copy we did see is still a copy
 
@@ -401,4 +412,52 @@ test('pool makers are traced a few at a time, last in the pass, and a maker that
   w2.state.pools = [['P1', 'M1', 'One / SOL']];
   for (let i = 0; i < 5; i++) { await w2.logger.tick(); w2.state.pools = []; w2.clock.advance(120_000); }
   assert.equal(w2.state.traced.filter((w) => w === 'Maker-P1').length, 3);
+});
+
+test('one of the traced wallets paying for others makes a group of them all', () => {
+  // The biggest early buyer paid for two more: three wallets, one hand.
+  const three = packet({ first: crowd() });
+  paidBy(paidBy(three, 'Wallet02', 'Wallet01'), 'Wallet03', 'Wallet01');
+  const a = run(three);
+  assert.deepEqual([a.result.reason, a.facts.links.linked, a.facts.links.largest_group], ['linked-buyers', 3, 3]);
+
+  // It paid for one more: two wallets, linked and recorded, short of a group.
+  const two = paidBy(packet({ first: crowd() }), 'Wallet02', 'Wallet01');
+  const b = run(two);
+  assert.deepEqual([b.result.checks.linked_buyers.state, b.facts.links.linked, b.facts.links.largest_group], ['pass', 2, 2]);
+});
+
+test('the name record knows when we were not watching', () => {
+  const db = openDb(':memory:');
+  const tick = (at) => db.tickPut({ at, pages: 2, seen: 40, fresh: 0, admitted: 0, snapshots: 0, errors: 0, capped: false, note: null });
+  for (let m = 0; m <= 120; m += 2) if (m < 40 || m > 70) tick(new Date(Date.parse('2026-12-03T08:00:00Z') + m * 60_000).toISOString()); // a half-hour hole
+  const r = db.sameName('X / SOL', 'M', '2026-12-03T10:00:00Z', '2026-12-03T08:00:00Z', '2026-12-03T10:00:00Z');
+  assert.ok(Math.abs(r.longest_gap_min - 34) < 0.01);
+  const late = db.sameName('X / SOL', 'M', '2026-12-03T10:00:00Z', '2026-12-03T07:00:00Z', '2026-12-03T10:00:00Z'); // the window starts an hour before our first pass
+  assert.ok(Math.abs(late.longest_gap_min - 60) < 0.01);
+  assert.equal(openDb(':memory:').sameName('X / SOL', 'M', '2026-12-03T10:00:00Z', '2026-12-03T08:00:00Z', '2026-12-03T10:00:00Z').longest_gap_min, null);
+
+  // The collector stopped at 08:30 and came back at 18:00. A look in its first pass back sees the hole,
+  // though that pass itself is not on record yet.
+  const stopped = openDb(':memory:');
+  const put = (d, at, pages = 2, note = null) => d.tickPut({ at, pages, seen: 40, fresh: 0, admitted: 0, snapshots: 0, errors: 0, capped: false, note });
+  for (let m = 0; m <= 30; m += 2) put(stopped, new Date(Date.parse('2026-12-03T08:00:00Z') + m * 60_000).toISOString());
+  const back = stopped.sameName('X / SOL', 'M', '2026-12-03T17:30:00Z', '2026-12-03T08:00:00Z', '2026-12-03T17:59:30Z');
+  assert.ok(back.longest_gap_min > 560);
+
+  // A pass that ran out of pages is counted, so that a clean answer for that day is not taken as read.
+  const full = openDb(':memory:');
+  for (let m = 0; m <= 120; m += 2) full.tickPut({ at: new Date(Date.parse('2026-12-03T08:00:00Z') + m * 60_000).toISOString(), pages: m === 60 ? 15 : 2, seen: 40, fresh: 0, admitted: 0, snapshots: 0, errors: 0, capped: m === 60, note: null });
+  const f = full.sameName('X / SOL', 'M', '2026-12-03T10:00:00Z', '2026-12-03T08:00:00Z', '2026-12-03T10:00:00Z');
+  assert.equal(f.capped_in_window, 1);
+  assert.equal(full.sameName('X / SOL', 'M', '2026-12-03T12:00:00Z', '2026-12-03T09:30:00Z', '2026-12-03T12:00:00Z').capped_in_window, 0); // outside the window: not counted
+  assert.equal(r.capped_in_window, 0);
+
+  // Passes that never read the list of new pools are not watching: a failed read, or the budget stop.
+  const blind = openDb(':memory:');
+  for (let m = 0; m <= 120; m += 2) {
+    const at = new Date(Date.parse('2026-12-03T08:00:00Z') + m * 60_000).toISOString();
+    if (m >= 40 && m <= 70) put(blind, at, m < 56 ? 0 : 1, m < 56 ? null : 'megafilter network'); else put(blind, at);
+  }
+  assert.ok(Math.abs(blind.sameName('X / SOL', 'M', '2026-12-03T10:00:00Z', '2026-12-03T08:00:00Z', '2026-12-03T10:00:00Z').longest_gap_min - 34) < 0.01);
 });

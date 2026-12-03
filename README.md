@@ -2,9 +2,9 @@
 
 Who bought a new Solana token first, and are they still holding?
 
-Launch Replay watches new Solana pools from their first trade. Every PumpSwap pool that came off a bonding curve, and every other pool with at least $10k of real money in it, gets nine checks within a few minutes. If a check fails, the launch is flagged. Every result is stored, and later compared with what actually happened to the pool, including the pools that died.
+Launch Replay watches new Solana pools from about two minutes after they open. It sees the pools CoinGecko lists on six venues once they hold about $5k; in one 15-minute sample on 3 December 2026 that was 22 of the 58 new pools there, and the rest were smaller. Of those, every PumpSwap pool that came off a bonding curve, and every other pool with at least $10k of real money in it, gets nine checks. If a check fails, the launch is flagged. Every result is stored, and later compared with what actually happened to the pool, including the pools that died.
 
-This repository is the logger and the checks. The site, the AI judge and the report card are built on top of what this stores.
+This repository is the logger, the checks, the outcome grader and the report card. The site and the AI judge are built on top of what this stores.
 
 Status: early. Built from 1 December 2026 for the CoinGecko × Superteam "Long Tail" hackathon. Nothing here is financial advice.
 
@@ -24,11 +24,13 @@ Each check ends as pass, fail, unread or not applicable. An unread check is neve
 | More tokens can be minted, or wallets frozen | The token's own account on Solana | A mint or freeze authority is live, or the token has transfer rules that can be used against holders |
 | Real money in the pool | The pool's SOL, USDC or USDT balance, in dollars | Under $10k for a wallet-made pool, under $1k for a pool that came off a curve, or priced in something else |
 
-A launch is **flagged** if any check fails, **passed** if every check passes, and **unknown** if nothing failed but something could not be read.
+A launch is **flagged** if any check fails, **unknown** if nothing failed but something could not be read, and **passed** otherwise. A check that does not apply does not stand in the way of a pass.
+
+A flag says what can happen, or what already has. It is not a forecast, and a pass does not mean a launch is safe: a pool nobody can pull can still be sold down to nothing. What each check has meant so far is on the report card.
 
 Most new pools in this universe are made by a wallet that keeps the liquidity, so most launches are flagged by the first check. That is what the data says, and it matches how most of them end. What separates the rest is the job of the report card.
 
-The numbers above are version `v0.8`, set by hand. They live in [`src/config.mjs`](src/config.mjs). A version is frozen once it has made calls on live data; changing a number means a new version, graded on its own.
+The numbers above are version `v0.9`, set by hand. They live in [`src/config.mjs`](src/config.mjs). A version is frozen once it has made calls on live data; changing a number means a new version, graded on its own.
 
 ## How a pool was born
 
@@ -55,11 +57,11 @@ The report card sets each check against those outcomes. Of the launches a check 
 node src/cli.mjs card --horizon h1
 ```
 
-Every number on it is a count of launches, or a share of such a count with a 95% interval. Launches with no outcome yet are shown as waiting. Each version of the checks is graded on its own.
+Every number on it is a count of launches, a share of such a count with a 95% interval, or the minutes to a first removal across those launches. Launches with no outcome yet are shown as waiting. Each version of the checks is graded on its own.
 
 ## The wider fingerprint
 
-Five checks miss a lot. A launch can pass all of them while its biggest early buyers are bots that have each traded thousands of tokens. So every look also records who is behind the buying and the holding. These are facts on the card. They don't flag a launch yet, because we haven't graded them against outcomes.
+A list of checks misses a lot. A launch can pass all of them while its biggest early buyers are bots that have each traded thousands of tokens. So every look also records who is behind the buying and the holding. These are facts on the card. They don't flag a launch yet, because we haven't graded them against outcomes.
 
 | Recorded | Where it comes from |
 |---|---|
@@ -74,16 +76,19 @@ A wallet's history is read once, at the launch. Nothing it does afterwards is ad
 
 ## Known limits
 
+- CoinGecko's list of a pool's first minute is often still filling up when we first read it, about two minutes in, and nothing in the answer says so. In a sample of 13 early looks, 6 had gained trades by the time we read them again. So what a first look says about first-minute buyers is provisional. The 30-minute look reads the minute again, uses the settled list, and records what the first look was missing. The report card grades the first-minute checks on the first looks that had the whole minute, as well as on all of them.
 - "Early buyers" means buyers in the first minute of the pool and of the bonding curve. People who bought later on the curve, before the pool existed, are not in that group.
 - Only PumpSwap graduates are let in under $10k. A graduate on another venue still needs $10k.
 - We only know how many tokens a curve sells for pump.fun. A curve on another launchpad can fail the curve check and can't pass it.
+- At most 1,500 launches get a first look in a day. Past that they are kept out and counted as kept out.
+- Near the end of the call budget no new looks are taken, so that what is left can go on reading how earlier launches ended.
 - We read at most 3,000 trades of a bonding curve. A busier curve is a partial read: it can fail the curve check and can't pass it.
 - Holdings at graduation come from trades on the curve. Tokens a buyer passed to another wallet still count against the buyer.
 - Wallet histories are not read for a pool its maker can pull.
 - Who made a pool and who holds its liquidity tokens is read on PumpSwap only. On other venues that check is unread, so those launches can't pass yet.
 - CoinGecko lists liquidity being added or removed for PumpSwap and Meteora DAMM v2 pools only.
 - Only a throwaway wallet, one with fewer than 25 transactions, can be traced back to who paid for it. Most big early buyers are trading bots with long histories, and those are not traced.
-- The name check only knows the pools we have seen, from 3 December 2026 on: pools on the venues we watch that reached $5k. A pass means "not in our record", not "original". Until the record goes back a full day before a launch, the check says "does not apply" instead of passing.
+- The name check only knows the pools we have seen, from 3 December 2026 on: pools on the venues we watch that reached $5k. A pass means "not in our record", not "original". Until the record goes back a full day before a launch, the check says "does not apply" instead of passing. If there is a hole of more than 50 minutes in our watching that day, or a pass that ran out of pages while catching up, it is unread. CoinGecko's list of new pools reaches back about an hour, so a shorter stop loses little, though a pool made and pulled inside one could still slip past.
 - When every wallet we ask about has 25 or more transactions, nobody's payer is known. The group check then says "does not apply". It does not pass.
 - The public Solana endpoint is slow for long transaction lists, so tracing has a time allowance per look. Wallets left over are unread.
 - A wallet that moves its tokens to a fresh wallet shows as no longer holding.
@@ -116,7 +121,7 @@ Every CoinGecko call is counted before it is sent. The client refuses to call pa
 
 Market data is powered by [CoinGecko API](https://www.coingecko.com/en/api): new pools, pool balances, token info, a token's pools, trades, liquidity events, top holders and wallet histories. Token accounts and wallet balances are read from Solana. The flags and results are ours and do not come from CoinGecko.
 
-What the logger stores stays local in `data/`, which is not part of this repository.
+What the logger stores is not part of this repository. Run locally, it sits in `data/`. Our own collector keeps it on its server, with a private backup.
 
 ## Licence
 

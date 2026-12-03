@@ -80,3 +80,39 @@ test('trades are paged with the cursor and stop at the page limit', async () => 
   assert.ok(sent[1].url.includes('cursor=abc'));
   assert.ok(sent[0].url.includes('from=100') && sent[0].url.includes('to=160'));
 });
+
+test('a network failure while reading trades is an error, never "no error"', async () => {
+  const db = openDb(':memory:');
+  const cg = createCoinGecko({ apiKey: 'k', db, budget: { coingeckoHardStop: 100, coingeckoWarn: 90, minIntervalMs: 0, maxRetries: 0, timeoutMs: 100 },
+    fetchImpl: async () => { throw new Error('socket hang up'); }, sleep: async () => {}, now: () => 0 });
+  const r = await cg.tradesRange('solana', 'Pool', 0, 60);
+  assert.deepEqual([r.error, r.truncated, r.rows.length], ['network', true, 0]);
+});
+
+test('call after call failing: the client stands off, sends nothing and counts nothing, then tries again', async () => {
+  const db = openDb(':memory:');
+  let t = 0, sent = 0;
+  // Each call retries twice, so three failed CALLS are nine failed attempts. The stand-off counts calls.
+  const cg = createCoinGecko({ apiKey: 'k', db, budget: { coingeckoHardStop: 1000, coingeckoWarn: 900, minIntervalMs: 0, maxRetries: 2, timeoutMs: 100, outageAfter: 3, outageMs: 60_000 },
+    fetchImpl: async () => { sent++; return { status: 503, headers: { get: () => null }, text: async () => '' }; }, sleep: async () => {}, now: () => t });
+  assert.equal((await cg.get('x', '/x')).ok, false);
+  assert.equal((await cg.get('x', '/x')).skipped, undefined); // two failed calls: still trying
+  assert.equal((await cg.get('x', '/x')).ok, false);
+  assert.deepEqual([sent, cg.calls()], [9, 9]);
+  const off = await cg.get('x', '/x');
+  assert.deepEqual([off.ok, off.skipped, sent, cg.calls()], [false, 'outage', 9, 9]); // not sent, not counted, and not an answer
+  t = 61_000;
+  await cg.get('x', '/x');
+  assert.equal(sent, 12); // and it tries again once the stand-off is over
+});
+
+test('a definite "no" from CoinGecko means it is up; an answer we cannot parse does not', async () => {
+  const db = openDb(':memory:');
+  const replies = [503, 503, 404, 503, 503, 200, 503];
+  let i = 0;
+  const cg = createCoinGecko({ apiKey: 'k', db, budget: { coingeckoHardStop: 1000, coingeckoWarn: 900, minIntervalMs: 0, maxRetries: 0, timeoutMs: 100, outageAfter: 3, outageMs: 60_000 },
+    fetchImpl: async () => { const st = replies[i++]; return { status: st, headers: { get: () => null }, text: async () => (st === 200 ? 'not json' : '') }; }, sleep: async () => {}, now: () => 0 });
+  for (let k = 0; k < 6; k++) assert.equal((await cg.get('x', '/x')).skipped, undefined); // 503 503 404(clears) 503 503 200-unparseable(does not clear)
+  await cg.get('x', '/x'); // the third failure in a row since the 404
+  assert.equal((await cg.get('x', '/x')).skipped, 'outage');
+});

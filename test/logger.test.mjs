@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.mjs';
 import { createLogger } from '../src/logger.mjs';
+import { buildCard } from '../src/card.mjs';
 import { parseMintAccount, createSolana } from '../src/solana.mjs';
 import { cfg, SOL, SUPPLY, memoryDbClock } from './helpers.mjs';
 
@@ -15,7 +16,7 @@ const multiRow = (pool, sol) => ({ attributes: { address: pool, quote_token_bala
 const trade = (w, base, quote, mint, t) => ({ block_timestamp: t, tx_from_address: w, kind: 'buy', from_token_address: SOL, to_token_address: mint,
   from_token_amount: String(quote), to_token_amount: String(base), volume_in_usd: '50', tx_hash: `${w}-${t}` });
 
-function world() {
+function world(useCfg = cfg) {
   const db = openDb(':memory:');
   const clock = memoryDbClock(T);
   const calls = [];
@@ -25,13 +26,15 @@ function world() {
     calls: () => n,
     megafilter: async (p) => { n++; calls.push(['megafilter', p.page]); return { ok: true, status: 200, body: { data: p.page === 1 ? state.megafilter : [] } }; },
     poolsMulti: async (_net, addrs) => { n++; calls.push(['multi', addrs.length]); return { ok: true, status: 200, body: { data: addrs.filter((a) => state.multi.has(a)).map((a) => state.multi.get(a)) } }; },
-    tokenInfo: async () => { n++; return { ok: true, status: 200, body: { data: { attributes: { developer_address: 'Creator', mint_authority: 'no', freeze_authority: 'no', image: { thumb: 'x' } } } } }; },
+    tokenInfo: async () => { n++; clock.advance(state.infoDelayMs ?? 0); return { ok: true, status: 200, body: { data: { attributes: { developer_address: 'Creator', mint_authority: 'no', freeze_authority: 'no', image: { thumb: 'x' } } } } }; },
     topHolders: async () => { n++; return { ok: true, status: 200, body: { data: { attributes: { holders: [] } } } }; },
     tokenPools: async () => { n++; return { ok: true, status: 200, body: { data: [] } }; },
     liquidityEvents: async () => { n++; return { ok: true, status: 200, body: { data: [] } }; },
     tradesRange: async (_net, pool, from, to) => {
       n++; calls.push(['trades', pool, from, to]);
-      const rows = Array.from({ length: 9 }, (_, i) => trade(`W${i}`, pool === 'PoolBig' ? (0.4 * SUPPLY) / 9 : 4_000_000, 0.3 + i * 0.11, db.poolGet(pool).mint, ago(170)));
+      if (state.failTrades) return { rows: [], pages: 0, truncated: true, error: 500 };
+      if (state.cutTrades) return { rows: Array.from({ length: 3 }, (_, i) => trade(`W${i}`, 4_000_000, 0.3 + i * 0.11, db.poolGet(pool).mint, new Date(Date.parse(db.poolGet(pool).created_at) + 30_000).toISOString())), pages: 3, truncated: true, error: null };
+      const rows = Array.from({ length: state.firstMinuteRows ?? 9 }, (_, i) => trade(`W${i}`, pool === 'PoolBig' ? (0.4 * SUPPLY) / 9 : 4_000_000, 0.3 + i * 0.11, db.poolGet(pool).mint, new Date(Date.parse(db.poolGet(pool).created_at) + 30_000).toISOString()));
       return { rows, pages: 1, truncated: false, error: null };
     },
   };
@@ -49,7 +52,7 @@ function world() {
       return { ok: true, wallets: wallets.map((w) => ({ w, balance: mint === 'MintB' ? (0.4 * SUPPLY) / 9 : 4_000_000 })) };
     },
   };
-  const logger = createLogger({ cg, sol, db, cfg, version: { screener: 'test', packet: 1 }, now: clock.now });
+  const logger = createLogger({ cg, sol, db, cfg: useCfg, version: { screener: 'test', packet: 1 }, now: clock.now });
   return { db, clock, calls, state, logger };
 }
 
@@ -92,11 +95,14 @@ test('one tick: curves and small pools are logged but not checked, the rest are 
   assert.equal(calls.length - before, 1); // the one megafilter page
 });
 
-test('thirty minutes later the pool is looked at again, reusing the first trades', async () => {
+test('thirty minutes later the pool is looked at again, and its first minute is read again', async () => {
   const { db, state, logger, clock, calls } = world();
   state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200)];
   state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  state.firstMinuteRows = 5; // CoinGecko's list is still filling up: five of the nine trades are there at the first look
   await logger.tick();
+  assert.equal(JSON.parse(db.raw.prepare("SELECT facts FROM screens WHERE stage = 't0'").get().facts).early_buyers, 5);
+  state.firstMinuteRows = 9;
   state.megafilter = [];
   clock.advance(29 * 60_000);
   assert.equal((await logger.tick()).later, 0);
@@ -105,13 +111,116 @@ test('thirty minutes later the pool is looked at again, reusing the first trades
   const s = await logger.tick();
   assert.equal(s.later, 1);
   const t30 = db.snapshotGet('PoolOk', 't30').packet;
-  assert.deepEqual([t30.trades.first.rows.length, t30.trades.first.reused_from], [0, 't0']); // stored once, with the first look
-  assert.equal(t30.trades.first.t0_hash, db.snapshotGet('PoolOk', 't0').packet_hash);
+  assert.deepEqual([t30.trades.first.rows.length, t30.trades.first.reread, t30.trades.first.first_look_rows, t30.trades.first.missing_at_first_look], [9, true, 5, 4]);
   const facts30 = JSON.parse(db.raw.prepare("SELECT facts FROM screens WHERE stage = 't30'").get().facts);
-  assert.equal(facts30.early_buyers, 9); // but the result was worked out from the full first minute
-  assert.equal(calls.filter((c) => c[0] === 'trades').length, 0); // the first minute is not read twice
-  assert.equal(t30.cohort_balances.wallets.length, 9); // but the balances are read again
+  assert.equal(facts30.early_buyers, 9); // worked out from the settled list
+  assert.deepEqual(facts30.first_minute_listing, { reread: true, at_first_look: 5, now: 9, missing_at_first_look: 4, dropped_since_first_look: 0 });
+  // Four buyers turned up that the first look never traced, one of them among the six biggest: no call on linked buyers.
+  const checks30 = JSON.parse(db.raw.prepare("SELECT checks FROM screens WHERE stage = 't30'").get().checks);
+  assert.equal(checks30.linked_buyers.state, 'unread');
+  assert.equal(facts30.links.top_buyers_not_asked, 1);
+  // The card reads this through the store: this first look did not have the whole minute.
+  const fromStore = [...db.cardRows('h1', cfg.outcomes.version, 'test')];
+  assert.deepEqual([fromStore.length, fromStore[0].fm_reread, fromStore[0].fm_missing, fromStore[0].fm_dropped], [1, 1, 4, 0]);
+  assert.equal(buildCard(fromStore, { horizon: 'h1', screener: 'test', cfg }).first_minute_at_first_look['partial at the first look'].n, 1);
+  assert.equal(calls.filter((c) => c[0] === 'trades').length, 1);
+  assert.equal(t30.cohort_balances.wallets.length, 9); // and the balances are read for all nine
   assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM screens WHERE stage = 't30'").get().n, 1);
+
+  // If the second read fails, what the first look had is used, and marked as possibly incomplete.
+  const w2 = world();
+  w2.state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200)];
+  w2.state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  await w2.logger.tick();
+  w2.state.megafilter = [];
+  w2.state.failTrades = true;
+  w2.clock.advance(31 * 60_000);
+  await w2.logger.tick();
+  const p = w2.db.snapshotGet('PoolOk', 't30').packet;
+  assert.deepEqual([p.trades.first.reused_from, p.trades.first.reread_error, p.trades.first.rows.length], ['t0', 500, 0]);
+  assert.deepEqual(JSON.parse(w2.db.raw.prepare("SELECT facts FROM screens WHERE stage = 't30'").get().facts).first_minute_listing, { reread: false, error: 500 });
+});
+
+test('a first minute that reads the same thirty minutes on is kept once, and counted as whole', async () => {
+  const { db, state, logger, clock } = world();
+  state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200)];
+  state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  await logger.tick();
+  state.megafilter = [];
+  clock.advance(31 * 60_000);
+  await logger.tick();
+  const first = db.snapshotGet('PoolOk', 't30').packet.trades.first;
+  assert.deepEqual([first.rows.length, first.same_as_first_look, first.first_look_rows, first.missing_at_first_look, first.dropped_since_first_look], [0, true, 9, 0, 0]);
+  const row = db.raw.prepare("SELECT status, facts FROM screens WHERE stage = 't30'").get();
+  const facts = JSON.parse(row.facts);
+  assert.equal(facts.early_buyers, 9); // worked out before the rows were dropped from the stored copy
+  assert.equal(facts.links.top_buyers_not_asked, 0);
+  assert.equal(row.status, 'passed');
+  const card = buildCard([...db.cardRows('h1', cfg.outcomes.version, 'test')], { horizon: 'h1', screener: 'test', cfg });
+  assert.equal(card.first_minute_at_first_look['whole at the first look'].n, 1);
+});
+
+test('a first minute that is empty at both reads is not called whole', async () => {
+  const { db, state, logger, clock } = world();
+  state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200)];
+  state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  state.firstMinuteRows = 0;
+  await logger.tick();
+  state.megafilter = [];
+  clock.advance(31 * 60_000);
+  await logger.tick();
+  const first = db.snapshotGet('PoolOk', 't30').packet.trades.first;
+  assert.deepEqual([first.reread, first.missing_at_first_look, first.dropped_since_first_look, first.same_as_first_look], [true, null, null, undefined]);
+  const card = buildCard([...db.cardRows('h1', cfg.outcomes.version, 'test')], { horizon: 'h1', screener: 'test', cfg });
+  assert.equal(card.first_minute_at_first_look['not checked'].n, 1);
+});
+
+test('a second read that is cut short, or comes back shorter, says nothing good about the first look', async () => {
+  // Cut short: the two lists cannot be compared at all.
+  const a = world();
+  a.state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200)];
+  a.state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  await a.logger.tick();
+  a.state.megafilter = [];
+  a.state.cutTrades = true;
+  a.clock.advance(31 * 60_000);
+  await a.logger.tick();
+  const cut = a.db.snapshotGet('PoolOk', 't30').packet.trades.first;
+  assert.deepEqual([cut.reread, cut.truncated, cut.missing_at_first_look, cut.dropped_since_first_look], [true, true, null, null]);
+  const cardA = buildCard([...a.db.cardRows('h1', cfg.outcomes.version, 'test')], { horizon: 'h1', screener: 'test', cfg });
+  assert.equal(cardA.first_minute_at_first_look['not checked'].n, 1);
+
+  // Shorter: trades the first look had are gone from the list. That first look is not counted as whole either.
+  const b = world();
+  b.state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200)];
+  b.state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  await b.logger.tick();
+  b.state.megafilter = [];
+  b.state.firstMinuteRows = 7;
+  b.clock.advance(31 * 60_000);
+  await b.logger.tick();
+  const shorter = b.db.snapshotGet('PoolOk', 't30').packet.trades.first;
+  assert.deepEqual([shorter.rows.length, shorter.missing_at_first_look, shorter.dropped_since_first_look], [7, 0, 2]);
+  const cardB = buildCard([...b.db.cardRows('h1', cfg.outcomes.version, 'test')], { horizon: 'h1', screener: 'test', cfg });
+  assert.equal(cardB.first_minute_at_first_look['partial at the first look'].n, 1);
+});
+
+test('a pass that runs out of pages says so in the looks it takes, before it is on record itself', async () => {
+  const local = structuredClone(cfg);
+  local.discovery.maxPages = 1;
+  const { db, state, logger } = world(local);
+  state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200), ...Array.from({ length: 19 }, (_, i) => mfRow(`PoolX${i}`, `MintX${i}`, 'pumpswap', 200))];
+  state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  const s = await logger.tick();
+  assert.equal(s.capped, true);
+  assert.equal(db.snapshotGet('PoolOk', 't0').packet.name_record.capped_in_window, 1);
+  assert.equal(JSON.parse(db.raw.prepare("SELECT facts FROM screens WHERE pool = 'PoolOk'").get().facts).copy.watched, false);
+  // The next pass is an ordinary one, and now the full pass is on record: still counted, once.
+  state.megafilter = [mfRow('PoolNext', 'MintN', 'pumpswap', 200)];
+  state.multi.set('PoolNext', multiRow('PoolNext', 100));
+  const s2 = await logger.tick();
+  assert.equal(s2.capped, false);
+  assert.equal(db.snapshotGet('PoolNext', 't0').packet.name_record.capped_in_window, 1);
 });
 
 test('a pool that is looked at too late is not back-filled', async () => {
@@ -195,4 +304,41 @@ test('a balance answer that is short or malformed is a failed read, never zero b
   assert.deepEqual(good.wallets.map((w) => w.balance), [0, 12.5]);
   const odd = await withAnswer({ value: [{ data: ['base64'] }, { data: { parsed: { info: { owner: 'SomeoneElse', mint } } } }] }).tokenBalances(mint, 'token', wallets);
   assert.deepEqual(odd.wallets.map((w) => w.balance), [null, null]);
+});
+
+test('near the end of the call budget no new looks are taken, and outcomes are still read', async () => {
+  const { db, state, logger, clock } = world();
+  // A store with work waiting: one pool admitted with no first look yet, and one whose 30-minute look is due.
+  state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200)];
+  state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  await logger.tick();
+  state.megafilter = [mfRow('PoolTwo', 'MintT', 'pumpswap', 200)];
+  state.multi.set('PoolTwo', multiRow('PoolTwo', 100));
+  state.failBalances = true; // PoolTwo's first look fails and waits for a retry
+  clock.advance(31 * 60_000);
+  await logger.tick();
+  assert.equal(db.snapshotGet('PoolTwo', 't0'), null);
+
+  const local = structuredClone(cfg);
+  local.budget.looksStop = 0; // already past the line
+  let graded = 0;
+  const boom = async () => { throw new Error('a CoinGecko call was made'); };
+  const cg = { calls: () => 5, megafilter: boom, poolsMulti: boom, tokenInfo: boom, topHolders: boom, tradesRange: boom, tokenPools: boom, liquidityEvents: boom, walletPnl: boom };
+  const stopped = createLogger({ cg, sol: {}, db, cfg: local, version: { screener: 'test', packet: 9 }, now: clock.now, grader: { run: async () => { graded++; return { done: 3, errors: 0 }; } } });
+  clock.advance(120_000);
+  const s = await stopped.tick();
+  assert.deepEqual([s.looks_open, s.admitted, s.snapshots, s.later, s.outcomes, s.errors, graded], [false, 0, 0, 0, 3, 0, 1]); // nothing called, nothing thrown
+  assert.equal((await logger.tick()).looks_open, true);
+});
+
+test('a look records when the pool\'s money was read, which is before the look itself', async () => {
+  const { db, state, logger } = world();
+  // Two pools admitted from one read of their money. The second is looked at after the first, seven seconds on.
+  state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200), mfRow('PoolTwo', 'MintT', 'pumpswap', 200)];
+  state.multi.set('PoolOk', multiRow('PoolOk', 100)).set('PoolTwo', multiRow('PoolTwo', 100));
+  state.infoDelayMs = 7000;
+  await logger.tick();
+  const a = db.snapshotGet('PoolOk', 't0').packet, b = db.snapshotGet('PoolTwo', 't0').packet;
+  assert.equal(a.pool_data_at, b.pool_data_at); // one read of the money for both
+  assert.deepEqual([Date.parse(a.at) - Date.parse(a.pool_data_at), Date.parse(b.at) - Date.parse(b.pool_data_at)], [0, 7000]);
 });

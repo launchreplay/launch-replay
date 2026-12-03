@@ -52,6 +52,8 @@ const groupBy = (rows, key) => {
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, tally(v)]));
 };
 
+const FIRST_MINUTE_CHECKS = ['early_buyers', 'creator_bought', 'copy_paste_buyers'];
+
 const bucket = (v, edges, labels) => { if (v === null) return 'not given'; for (let i = 0; i < edges.length; i++) if (v < edges[i]) return labels[i]; return labels[labels.length - 1]; };
 
 export function buildCard(rowIter, { horizon, screener, cfg, at = null, coverage = null }) {
@@ -61,6 +63,9 @@ export function buildCard(rowIter, { horizon, screener, cfg, at = null, coverage
     const row = { pool: raw.pool, status: raw.status, reason: raw.reason, checks, class: raw.class ?? null, cause: raw.cause ?? null,
       born: facts.born?.route ?? 'unread', age_sec: num(facts.age_sec), gt_score: num(facts.baseline?.gt_score), top10: num(facts.baseline?.top10_pct),
       money: num(facts.real_money_usd), detail,
+      // Did the first look have the whole first minute? Only the 30-minute look can say, by reading it again.
+      first_minute: !raw.fm_reread || num(raw.fm_missing) === null || num(raw.fm_dropped) === null ? 'not checked'
+        : num(raw.fm_missing) > 0 || num(raw.fm_dropped) > 0 ? 'partial at the first look' : 'whole at the first look',
       copies: num(facts.copy?.recent), out: num(facts.flow?.early_buyers_out), round_trip: num(facts.flow?.round_trip_share),
       top_buyer: num(facts.flow?.top_buyer_share), seen_before: num(facts.fingerprint?.repeat?.bought_by_seen_before) };
     // A first look made long after the pool was created says nothing about what could be known at the launch.
@@ -82,6 +87,11 @@ export function buildCard(rowIter, { horizon, screener, cfg, at = null, coverage
     by_first_reason: groupBy(rows.filter((r) => r.status === 'flagged'), (r) => r.reason),
     by_born: groupBy(rows, (r) => r.born),
     checks: Object.fromEntries(checkIds.map((id) => [id, groupBy(rows, (r) => r.checks[id]?.state ?? null)])),
+    // CoinGecko's list of a pool's first minute is often still filling up at our first look. These three checks read
+    // that list, so they are also graded on the first looks that turned out to have had the whole minute.
+    first_minute_at_first_look: groupBy(rows, (r) => r.first_minute),
+    checks_on_a_whole_first_minute: Object.fromEntries(FIRST_MINUTE_CHECKS.filter((id) => checkIds.includes(id))
+      .map((id) => [id, groupBy(rows.filter((r) => r.first_minute === 'whole at the first look'), (r) => r.checks[id]?.state ?? null)])),
     // Figures other tools print. They are graded the same way, so the card can show whether they separate anything.
     standard: {
       coingecko_gt_score: groupBy(rows, (r) => bucket(r.gt_score, [30, 60], ['under 30', '30 to 60', '60 and over'])),
@@ -127,6 +137,8 @@ export function cardText(card) {
     ...block('By how the pool was born', card.by_born),
   ];
   for (const [id, groups] of Object.entries(card.checks)) out.push(...block(`Check: ${id}`, groups));
+  out.push(...block('Did the first look have the whole first minute? (known once the 30-minute look reads it again)', card.first_minute_at_first_look));
+  for (const [id, groups] of Object.entries(card.checks_on_a_whole_first_minute)) out.push(...block(`Check: ${id}, on first looks that had the whole first minute`, groups));
   for (const [id, groups] of Object.entries(card.standard)) out.push(...block(`Standard figure: ${id}`, groups));
   for (const [id, groups] of Object.entries(card.signals)) out.push(...block(`Recorded, not judged: ${id.replaceAll('_', ' ')}`, groups));
   const m = card.pulls.minutes_to_first_pull;
@@ -140,6 +152,7 @@ export function cardText(card) {
     out.push(`  admitted but never given a first look: ${c.admitted_without_first_look}`);
     out.push(`  pools kept out: ${c.pools.filter((p) => !p.admitted).map((p) => `${p.reason || 'no reason'} ${p.n}`).join(', ') || 'none'}`);
     out.push(`  first looks by version of the checks: ${c.first_looks.map((v) => `${v.v} ${v.n}`).join(', ') || 'none'} (each version is graded on its own)`);
+    if (c.passes) out.push(`  our own watching: ${c.passes.n} passes from ${c.passes.first} to ${c.passes.last}, ${c.passes.looked ?? 0} of which read the list of new pools; ${c.passes.capped ?? 0} hit the page limit, ${c.passes.with_errors ?? 0} had an error, longest hole ${c.passes.longest_gap_min === null || c.passes.longest_gap_min === undefined ? 'n/a' : c.passes.longest_gap_min.toFixed(1) + ' minutes'}`);
   }
   return out.join('\n');
 }

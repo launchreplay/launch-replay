@@ -25,13 +25,18 @@ The rules are applied in this order. The first one that fits is the outcome.
 
 | Outcome | Rule |
 |---|---|
-| **Delisted** | CoinGecko left the pool out of its answer on two passes in a row, two minutes apart. This is recorded for that reading only, and the next reading looks again. |
-| **Unknown** | We don't have the starting money, the price didn't come back, or the liquidity events came back incomplete and what we saw was short of a pull. Never counted as dead or alive. |
+| **Delisted** | CoinGecko left the pool out of its answer on two passes, two minutes apart. This is recorded for that reading only, and the next reading looks again. |
+| **Unknown** | We don't have the pool's starting money, or its money now. |
 | **Emptied** | The pool holds a tenth or less of the money it started with. |
 | **Pulled** | The pool still holds more than a tenth, and half or more of its money was taken out as liquidity after our first look. Money added back as liquidity is taken off first. "Its money" is what it held at our first look, or what it held before the removals if that was more. |
+| **Unknown** | The liquidity events came back incomplete and what we saw was short of a pull, or the price didn't come back. |
 | **Dumped** | The price is a fifth or less of where it started. |
 | **Quiet** | Fewer than five trades in the last hour. If the trade count didn't come back, the launch is not called quiet. |
 | **Standing** | None of the above. |
+
+Unknown is never counted as dead or alive. The count of passes a pool has been left out of is kept in memory, so it starts again if the collector restarts.
+
+"Our first look" means the moment we read the pool's money, which is a little before the rest of the look.
 
 A launch whose liquidity was pulled stays that way. Later readings carry it forward and say so, without reading the pool again. A carried reading is written even when its own time was missed. A pool that was sold down without a pull is read again every time, because buying can bring money back. Nothing is ever carried backwards to an earlier reading.
 

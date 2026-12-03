@@ -145,7 +145,8 @@ export function createGrader({ cg, db, cfg, now = Date.now, log = () => {} }) {
   async function gradeOne(p, h, attrs) {
     const t0 = db.snapshotGet(p.pool, 't0');
     const pd = t0?.packet?.pool_data ?? null;
-    const anchor = pd ? { quote_units: num(pd.quote_token_balance), price_quote: num(pd.base_token_price_quote_token), at: t0.packet.at } : null;
+    // The starting money was read a little before the look itself. Liquidity taken out after THAT moment is what counts.
+    const anchor = pd ? { quote_units: num(pd.quote_token_balance), price_quote: num(pd.base_token_price_quote_token), at: t0.packet.pool_data_at ?? t0.packet.at } : null;
     const looks = db.looksFor(p.pool); // our own looks, oldest first
     const last = looks[looks.length - 1]?.facts ?? null;
     const maker = last?.born?.maker_is_wallet === true ? last.born.maker : null;

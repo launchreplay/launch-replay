@@ -65,8 +65,15 @@ try {
     const halt = () => { stop = true; wake(); };
     process.on('SIGINT', halt);
     process.on('SIGTERM', halt);
+    let passes = 0;
     while (!stop) {
       const started = Date.now();
+      if (++passes % CONFIG.budget.meterEveryTicks === 0) {
+        // The same key may be used elsewhere. Our count only ever moves up to CoinGecko's.
+        const m = await cg.usage();
+        const n = Number(m.body?.api_key_current_total_monthly_calls ?? m.body?.current_total_monthly_calls);
+        if (m.ok && Number.isFinite(n)) db.callsAtLeast('coingecko', n);
+      }
       try { log('tick', JSON.stringify(await logger.tick())); }
       catch (e) { if (e instanceof BudgetError) throw e; log('tick failed:', e.message); }
       const wait = CONFIG.discovery.everyMs - (Date.now() - started);

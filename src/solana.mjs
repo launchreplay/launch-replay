@@ -43,7 +43,7 @@ export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeout
     return { ok: true, result: body.result };
   }
 
-  // Returns null when the read fails, so the screener can mark the check "unread" and never guess.
+  // Returns { ok: false } when the read fails, so the screener can mark the check "unread" and never guess.
   async function mintAccount(mint) {
     const r = await rpc('getAccountInfo', [mint, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
     if (!r.ok) return { ok: false, error: r.error };

@@ -1,7 +1,7 @@
 // The logger: find new pools, drop the ones with too little real money, take a snapshot of the rest,
-// run the seven checks, and store everything. One pass is a "tick".
+// run the checks, and store everything. One pass is a "tick".
 import { BudgetError } from './coingecko.mjs';
-import { deriveFacts, earlyBuyers, curveWallets } from './features.mjs';
+import { deriveFacts, earlyBuyers, curveWallets, curveSum } from './features.mjs';
 import { moneySide } from './outcomes.mjs';
 import { screen, reasonText } from './screener.mjs';
 
@@ -63,6 +63,8 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
   };
 
   // 1. Find pools we have not seen. Newest first, page until a whole page is already known.
+  let cappedNow = false; // did this pass's read of the new-pools list hit its page limit
+
   async function discover() {
     const d = cfg.discovery;
     const fresh = [];
@@ -73,7 +75,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
         pool_created_hour_max: d.poolMaxAgeHours, reserve_in_usd_min: d.reserveUsdMin,
         sort: 'pool_created_at_desc', page,
       });
-      if (!r.ok) { error = r.status; break; }
+      if (!r.ok) { error = r.status || 'network'; break; } // status 0 is a failure too
       pages++;
       const rows = list(r.body?.data);
       let unknownOnPage = 0;
@@ -115,6 +117,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     for (const group of chunk(direct, 50)) {
       const r = await cg.poolsMulti(network, group.map((g) => g.pool));
       if (!r.ok) { errors++; continue; } // not stored, so the next tick tries again
+      const readAt = iso(); // when the pool's money was read: the first look itself can be seconds or minutes later
       const byAddr = byAddress(r.body);
       for (const ref of group) {
         const attrs = byAddr.get(ref.pool) ?? null;
@@ -142,7 +145,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
         } else if (room <= 0) reason = 'daily-cap';
         const ok = reason === null || reason === 'graduate';
         const stored = db.poolPut({ ...ref, first_seen_at: iso(), real_money_usd: money, admitted: ok, reason });
-        if (ok && stored) { room--; admitted.push({ ref, attrs }); }
+        if (ok && stored) { room--; admitted.push({ ref, attrs, readAt }); }
       }
     }
     return { admitted, errors };
@@ -269,7 +272,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
   }
 
   // 3. Everything we know about one pool at one moment, stored exactly as read.
-  async function snapshot(ref, stage, attrs) {
+  async function snapshot(ref, stage, attrs, attrsAt = null) {
     const w = cfg.snapshot;
     const at = iso();
     const created = sec(Date.parse(ref.created_at));
@@ -283,15 +286,35 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     const holders = firstLook && !w.holdersAtFirstLook ? null : await cg.topHolders(network, ref.mint, w.holders);
     if (holders && !holders.ok) errors.top_holders = holders.status;
 
-    // The first minute of trading never changes, so a later look reuses what the first look read.
-    let first;
+    // The first minute of trading never changes, but CoinGecko's LIST of it does: about two minutes in it is often
+    // still filling up, with gaps anywhere in the minute, and nothing in the answer says so. So a later look reads the
+    // minute again, uses the settled list, and records how much the first look was missing.
     const t0row = firstLook ? null : db.snapshotGet(ref.pool, 't0');
     const t0 = t0row?.packet ?? null;
-    if (t0?.trades?.first && !t0.trades.first.error) first = { ...t0.trades.first, reused_from: 't0', t0_hash: t0row?.packet_hash ?? null };
-    else {
+    const readFirst = async () => {
       const to = Math.min(created + w.firstWindowSec, until);
       const a = await cg.tradesRange(network, ref.pool, created, to, { perPage: w.perPage, maxPages: w.tradePagesFirst });
-      first = { from: created, to, pages: a.pages, truncated: a.truncated, error: a.error, rows: a.rows.map(compactTrade) };
+      return { from: created, to, pages: a.pages, truncated: a.truncated, error: a.error, rows: a.rows.map(compactTrade) };
+    };
+    let first = await readFirst();
+    if (!firstLook && t0) {
+      const had = t0.trades?.first && !t0.trades.first.error && Array.isArray(t0.trades.first.rows) ? t0.trades.first.rows : null;
+      if (!first.error) {
+        // Row by row, counting repeats: two identical swaps in one transaction are two rows.
+        // If either read was cut short the two lists cannot be compared, and nothing is said about the first look.
+        // Nor can two empty lists: an empty answer cannot be told from a list that has not been filled in yet.
+        const comparable = had && !first.truncated && !t0.trades.first.truncated && (had.length > 0 || first.rows.length > 0);
+        const key = (r) => `${r.tx}|${r.w}|${r.from}|${r.to}|${r.fa}|${r.ta}|${r.b}`;
+        const tally = (rows) => { const m = new Map(); for (const r of rows) m.set(key(r), (m.get(key(r)) ?? 0) + 1); return m; };
+        const diff = (a, b) => { let n = 0; for (const [k, c] of a) n += Math.max(0, c - (b.get(k) ?? 0)); return n; };
+        const now_ = comparable ? tally(first.rows) : null, then = comparable ? tally(had) : null;
+        first = { ...first, reread: true, first_look_rows: had ? had.length : null,
+          missing_at_first_look: comparable ? diff(now_, then) : null, // in the list now, not in it at the first look
+          dropped_since_first_look: comparable ? diff(then, now_) : null }; // in the list at the first look, gone now
+      } else if (had) {
+        // The second read failed. What the first look had is used, marked as such: it may be incomplete.
+        first = { ...t0.trades.first, reused_from: 't0', t0_hash: t0row?.packet_hash ?? null, reread_error: first.error };
+      }
     }
     if (first.error) errors.trades_first = first.error;
 
@@ -329,7 +352,9 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
             trades: rows.length, traders: all.length, holders: holding.length, net_total: holding.reduce((sum, x) => sum + x.net, 0),
             net_all: all.reduce((sum, x) => sum + x.net, 0), // everything bought on the curve less everything sold back to it
             wallets: all.slice(0, cfg.curve.holdersKept) };
-          if (!curveFirst && !a.error && !a.truncated) {
+          // The curve's first minute is cut out of the whole-curve read only when that read added up. Otherwise the
+          // minute is read on its own below, which is cheap and does not depend on knowing what the curve should sell.
+          if (!curveFirst && !a.error && !a.truncated && curveSum(curveHolders, cfg).addsUp === true) {
             const end = from + cfg.curve.firstWindowSec;
             curveFirst = { pool: curvePool.address, dex: curvePool.dex, from, to: Math.min(end, to), pages: 0, truncated: false, error: null, from_full_read: true,
               rows: rows.filter((r) => sec(Date.parse(r.t)) <= end) };
@@ -389,7 +414,8 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       // Other tokens launched under this name before this one, in everything we have seen.
       if (typeof ref.name === 'string' && ref.name) {
         const windowStart = new Date(created * 1000 - cfg.screener.copyWindowHours * 3_600_000).toISOString().slice(0, 19) + 'Z';
-        nameRecord = { name: ref.name, window_hours: cfg.screener.copyWindowHours, window_start: windowStart, ...db.sameName(ref.name, ref.mint, ref.created_at, windowStart, at) };
+        nameRecord = { name: ref.name, window_hours: cfg.screener.copyWindowHours, max_gap_min: cfg.screener.copyMaxGapMin, window_start: windowStart, ...db.sameName(ref.name, ref.mint, ref.created_at, windowStart, at) };
+        if (cappedNow) nameRecord.capped_in_window = (nameRecord.capped_in_window ?? 0) + 1; // this pass is not on record yet
       }
 
       // A pool its maker can pull is already screened out, so its buyers are not looked into any further.
@@ -471,6 +497,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       v: version.packet, stage, at,
       pool: { address: ref.pool, mint: ref.mint, quote_mint: ref.quote_mint, dex: ref.dex, name: ref.name, created_at: ref.created_at },
       pool_data: attrs ?? null,
+      pool_data_at: attrs ? attrsAt : null,
       token_info: ti,
       token_pools: pools,
       top_holders: th ? { last_updated_at: th.last_updated_at ?? null,
@@ -499,6 +526,8 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     if (packet.stage !== 't0') {
       const tr = { ...packet.trades };
       if (tr.first?.reused_from) tr.first = { ...tr.first, rows: [] };
+      // Read again and found to be the same list as at the first look: no need to keep it twice.
+      else if (tr.first?.reread && tr.first.missing_at_first_look === 0 && tr.first.dropped_since_first_look === 0) tr.first = { ...tr.first, rows: [], same_as_first_look: true };
       if (tr.curve_first?.reused_from) tr.curve_first = { ...tr.curve_first, rows: [] };
       toStore = { ...packet, trades: tr };
       for (const k of ['buyer_profiles', 'repeat_buyers']) if (packet[k]?.reused_from) toStore[k] = { ...packet[k], wallets: [] };
@@ -535,14 +564,15 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     let done = 0, errors = 0;
     for (const { stage, afterMin } of cfg.snapshot.laterStages) {
       const notAfter = new Date(now() - afterMin * 60_000).toISOString();
-      const notBefore = new Date(now() - (afterMin + 30) * 60_000).toISOString(); // too late is recorded as missed, never back-filled
+      const notBefore = new Date(now() - (afterMin + 30) * 60_000).toISOString(); // too late is never back-filled; the report command counts the ones that were missed
       const due = db.dueForStage(stage, notAfter, notBefore, Math.max(0, Math.min(500, limit - done)));
       for (const group of chunk(due, 50)) {
         const r = await cg.poolsMulti(network, group.map((g) => g.pool));
         if (!r.ok) { errors++; continue; }
+        const readAt = iso();
         const byAddr = byAddress(r.body);
         for (const ref of group) {
-          try { judge(ref, await snapshot(ref, stage, byAddr.get(ref.pool) ?? null)); done++; }
+          try { judge(ref, await snapshot(ref, stage, byAddr.get(ref.pool) ?? null, readAt)); done++; }
           catch (e) { if (e instanceof BudgetError) throw e; errors++; log(`error ${stage} ${ref.pool}: ${e.message}`); }
         }
       }
@@ -557,7 +587,13 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       try { return await fn(); }
       catch (e) { if (e instanceof BudgetError) throw e; log(`error in ${name}: ${e.message}`); return { ...fallback, errors: (fallback.errors ?? 0) + 1 }; }
     };
-    const d = await step('discover', discover, { fresh: [], pages: 0, seen: 0, waiting: 0, capped: false, error: 'crashed' });
+    // Close to the end of the call budget, no new looks are taken. What is left is kept for reading how the
+    // launches already on record ended, which is worth more than a few more first looks.
+    const looksOpen = cg.calls() < (cfg.budget.looksStop ?? Infinity);
+    if (!looksOpen) log(`no new looks: ${cg.calls()} calls used, the line is ${cfg.budget.looksStop}`);
+    const d = looksOpen ? await step('discover', discover, { fresh: [], pages: 0, seen: 0, waiting: 0, capped: false, error: 'crashed' })
+      : { fresh: [], pages: 0, seen: 0, waiting: 0, capped: false, error: null };
+    cappedNow = d.capped === true;
     const a = await step('admit', () => admit(d.fresh), { admitted: [], errors: 0 });
     let snapshots = 0, errors = a.errors + (d.error ? 1 : 0);
     const counts = { flagged: 0, passed: 0, unknown: 0 };
@@ -565,27 +601,28 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     // Pools admitted on an earlier tick whose first look failed get another try, for a few minutes only.
     const todo = [...a.admitted];
     const fresh = new Set(todo.map((x) => x.ref.pool));
-    const pending = db.pendingT0(new Date(now() - cfg.snapshot.retryT0Min * 60_000).toISOString()).filter((p) => !fresh.has(p.pool));
+    const pending = !looksOpen ? [] : db.pendingT0(new Date(now() - cfg.snapshot.retryT0Min * 60_000).toISOString()).filter((p) => !fresh.has(p.pool));
     const retry = await step('retry', async () => {
       const out = [];
       let failed = 0;
       for (const group of chunk(pending, 50)) {
         const r = await cg.poolsMulti(network, group.map((g) => g.pool));
         if (!r.ok) { failed++; continue; }
+        const readAt = iso();
         const byAddr = byAddress(r.body);
-        for (const ref of group) out.push({ ref, attrs: byAddr.get(ref.pool) ?? null });
+        for (const ref of group) out.push({ ref, attrs: byAddr.get(ref.pool) ?? null, readAt });
       }
       return { out, errors: failed };
     }, { out: [], errors: 0 });
     todo.push(...retry.out);
     errors += retry.errors;
 
-    for (const { ref, attrs } of todo) {
+    for (const { ref, attrs, readAt } of todo) {
       if (snapshots >= maxSnapshots) break;
-      try { counts[judge(ref, await snapshot(ref, 't0', attrs)).status]++; snapshots++; }
+      try { counts[judge(ref, await snapshot(ref, 't0', attrs, readAt)).status]++; snapshots++; }
       catch (e) { if (e instanceof BudgetError) throw e; errors++; log(`error t0 ${ref.pool}: ${e.message}`); }
     }
-    const later = await step('later looks', () => laterLooks(maxSnapshots - snapshots), { done: 0, errors: 0 });
+    const later = looksOpen ? await step('later looks', () => laterLooks(maxSnapshots - snapshots), { done: 0, errors: 0 }) : { done: 0, errors: 0 };
     errors += later.errors;
     // Pool makers not yet traced back to their first transaction: a few, last, so a slow read delays nothing else.
     const traced = await step('maker traces', () => traceMakers(), { done: 0, errors: 0 });
@@ -593,7 +630,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     const graded = grader ? await step('outcomes', () => grader.run(), { done: 0, errors: 0 }) : { done: 0, errors: 0 };
     errors += graded.errors;
     const summary = { at, pages: d.pages, seen: d.seen, fresh: d.fresh.length, waiting: d.waiting, admitted: a.admitted.length,
-      snapshots: snapshots + later.done, later: later.done, outcomes: graded.done, makers_traced: traced.done, errors, capped: d.capped, ...counts, calls: cg.calls() };
+      snapshots: snapshots + later.done, later: later.done, outcomes: graded.done, makers_traced: traced.done, looks_open: looksOpen, errors, capped: d.capped, ...counts, calls: cg.calls() };
     db.tickPut({ ...summary, note: d.error ? `megafilter ${d.error}` : null });
     return summary;
   }

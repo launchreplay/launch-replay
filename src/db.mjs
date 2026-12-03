@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
   id INTEGER PRIMARY KEY, pool TEXT NOT NULL, stage TEXT NOT NULL, at TEXT NOT NULL,
   packet BLOB NOT NULL, packet_hash TEXT NOT NULL, UNIQUE(pool, stage)
 );
+CREATE INDEX IF NOT EXISTS snapshots_stage_at ON snapshots(stage, at);
 CREATE TABLE IF NOT EXISTS screens (
   id INTEGER PRIMARY KEY, pool TEXT NOT NULL, stage TEXT NOT NULL, at TEXT NOT NULL,
   screener_version TEXT NOT NULL, status TEXT NOT NULL, reason TEXT,
@@ -116,6 +117,14 @@ export function openDb(file) {
       FROM pools WHERE name_key = ?1 AND mint <> ?2 AND created_at < ?3`),
     // When we started seeing pools at all. first_seen_at, not created_at: a pool can be up to an hour old when we first see it.
     recordStart: db.prepare('SELECT MIN(first_seen_at) AS first, COUNT(*) AS n FROM pools WHERE first_seen_at <= ?'),
+    // Holes in our own watching: the longest stretch with no pass inside a window, and how long after its start the first pass came.
+    // A pass only counts as watching when it actually read CoinGecko's list of new pools.
+    watchGaps: db.prepare(`SELECT MAX(g) AS longest, MIN(at) AS first, MAX(at) AS last, COUNT(*) AS passes FROM (
+      SELECT at, (julianday(at) - julianday(LAG(at) OVER (ORDER BY at))) * 1440 AS g FROM ticks
+      WHERE pages > 0 AND note IS NULL AND capped = 0 AND julianday(at) >= julianday(?1) AND julianday(at) <= julianday(?2))`),
+    cappedIn: db.prepare('SELECT COUNT(*) AS n FROM ticks WHERE capped = 1 AND julianday(at) >= julianday(?1) AND julianday(at) <= julianday(?2)'),
+    passes: db.prepare(`SELECT COUNT(*) AS n, SUM(pages > 0 AND note IS NULL) AS looked, SUM(capped) AS capped, SUM(errors > 0) AS with_errors, MIN(at) AS first, MAX(at) AS last,
+      (SELECT MAX(g) FROM (SELECT (julianday(at) - julianday(LAG(at) OVER (ORDER BY at))) * 1440 AS g FROM ticks WHERE pages > 0 AND note IS NULL)) AS longest_gap_min FROM ticks`),
     makersUntraced: db.prepare(`SELECT m.maker, MAX(m.at) AS at FROM pool_makers m
       WHERE NOT EXISTS (SELECT 1 FROM funders f WHERE f.wallet = m.maker AND (f.long = 0 OR f.sigs >= ?1))
       GROUP BY m.maker ORDER BY 2 DESC LIMIT ?2`),
@@ -133,9 +142,12 @@ export function openDb(file) {
     coverLooks: db.prepare("SELECT screener_version AS v, COUNT(*) AS n, MIN(at) AS first, MAX(at) AS last FROM screens WHERE stage = 't0' GROUP BY 1 ORDER BY 3"),
     looksFor: db.prepare('SELECT stage, at, facts FROM screens WHERE pool = ? ORDER BY at'),
     cardRows: db.prepare(`SELECT s.pool, s.screener_version AS v, s.status, s.reason, s.checks, s.facts, p.dex,
-        o.class, o.cause, o.money_ratio, o.price_ratio, o.late, o.detail
+        o.class, o.cause, o.money_ratio, o.price_ratio, o.late, o.detail,
+        json_extract(t.facts, '$.first_minute_listing.reread') AS fm_reread, json_extract(t.facts, '$.first_minute_listing.missing_at_first_look') AS fm_missing,
+        json_extract(t.facts, '$.first_minute_listing.dropped_since_first_look') AS fm_dropped
       FROM screens s JOIN pools p ON p.pool = s.pool
       LEFT JOIN outcomes o ON o.pool = s.pool AND o.horizon = ?1 AND o.version = ?2
+      LEFT JOIN screens t ON t.pool = s.pool AND t.stage = 't30' AND t.screener_version = s.screener_version
       WHERE s.stage = 't0' AND s.screener_version = ?3`),
     pendingT0: db.prepare(`SELECT pool, mint, quote_mint, dex, name, created_at FROM pools p
       WHERE admitted = 1 AND first_seen_at >= ?
@@ -216,7 +228,15 @@ export function openDb(file) {
     // Other tokens launched under the same name before this one, in everything we have seen. "recent" is within the window.
     sameName(name, mint, createdAt, windowStart, lookAt) {
       const r = q.sameName.get(nameKey(name), mint, createdAt, windowStart), rec = q.recordStart.get(lookAt);
-      return { key: nameKey(name), earlier: r.n, recent: r.recent ?? 0, first_at: r.first ?? null, record_since: rec.first ?? null, pools_in_record: rec.n };
+      const w = q.watchGaps.get(windowStart, lookAt);
+      // The stretch from the window's start to our first pass in it counts as a hole. So does the stretch from our last
+      // stored pass to this look: after a long stop, the pass doing this look has not been written yet.
+      const lead = w.first ? (Date.parse(w.first) - Date.parse(windowStart)) / 60_000 : null;
+      const trail = w.last ? (Date.parse(lookAt) - Date.parse(w.last)) / 60_000 : null;
+      return { key: nameKey(name), earlier: r.n, recent: r.recent ?? 0, first_at: r.first ?? null, record_since: rec.first ?? null, pools_in_record: rec.n,
+        passes_in_window: w.passes, longest_gap_min: w.passes ? Math.max(w.longest ?? 0, lead ?? 0, trail ?? 0) : null,
+        // A pass that hit its page limit may have left pools unseen, and nothing later goes back for them.
+        capped_in_window: q.cappedIn.get(windowStart, lookAt).n };
     },
     // Pool makers not yet traced back to their first transaction with the longer read, newest first.
     makersUntraced: (longHistory, limit) => q.makersUntraced.all(longHistory, limit).map((r) => r.maker),
@@ -227,7 +247,7 @@ export function openDb(file) {
     outcomesDue: (horizon, version, cutoffIso, limit) => q.outcomesDue.all(cutoffIso, horizon, version, Math.max(0, Math.floor(limit))),
     outcomesFor: (pool, version) => q.outcomesFor.all(pool, version).map((r) => ({ ...r, detail: JSON.parse(r.detail) })),
     // Everything the report card does not grade, so it can say so: pools kept out and why, and looks that never happened.
-    coverage: (olderThanIso) => ({ pools: q.coverPools.all(), admitted_without_first_look: q.coverNoLook.get(olderThanIso).n, first_looks: q.coverLooks.all() }),
+    coverage: (olderThanIso) => ({ pools: q.coverPools.all(), admitted_without_first_look: q.coverNoLook.get(olderThanIso).n, first_looks: q.coverLooks.all(), passes: q.passes.get() }),
     looksFor: (pool) => q.looksFor.all(pool).map((r) => ({ stage: r.stage, at: r.at, facts: JSON.parse(r.facts) })),
     cardRows: (horizon, version, screener) => q.cardRows.iterate(horizon, version, screener),
 
