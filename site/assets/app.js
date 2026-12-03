@@ -54,7 +54,7 @@
       const index = await loadIndex();
       if (Object.hasOwn(index, v)) { note.hidden = true; goLaunch(index[v]); return; }
       note.textContent = 'No page for that address. We keep the last two days, plus older launches that weren\'t screened out.';
-    } catch { note.textContent = 'The list of launches couldn\'t be loaded. Try again in a moment.'; }
+    } catch { note.textContent = 'Couldn\'t load the launches. Try again in a moment.'; }
     note.hidden = false;
   });
 
@@ -62,7 +62,7 @@
   const filters = $('#filters');
   if (filters) {
     const rows = [...document.querySelectorAll('#rows .lrow')], empty = $('#empty'), note = $('#boardnote');
-    const EMPTY = { through: 'Nothing got through in the last 24 hours.', wait: 'Nothing is too new right now.', gone: 'Nothing here.', unjudged: 'Nothing here.', flagged: 'Nothing was screened out in the last 24 hours.' };
+    const EMPTY = { through: 'Nothing got through in the last 24 hours.', wait: 'Nothing is waiting on its second look.', gone: 'Nothing here.', unjudged: 'Nothing here.', flagged: 'Nothing was screened out in the last 24 hours.' };
     const show = (f) => {
       let shown = 0;
       for (const r of rows) { const on = r.dataset.s === f; r.hidden = !on; if (on) shown++; }
@@ -80,8 +80,8 @@
     if (!root) return;
     root.innerHTML = `<a class="back" href="index.html">← Back to launches</a><p class="lede" id="launch-wait" role="status">Loading this launch…</p>`;
     const fail = (msg) => { $('#launch-wait').textContent = msg; };
-    if (!pool || !POOL.test(pool)) { fail('No launch was named in the link.'); return; }
-    loadLaunch(pool).then(render).catch(() => fail(SINGLE ? 'This preview doesn\'t carry a page for that launch.' : 'We don\'t have a page for this launch. Pages are kept for the last two days, and for anything that wasn\'t screened out.'));
+    if (!pool || !POOL.test(pool)) { fail('This link doesn\'t name a launch.'); return; }
+    loadLaunch(pool).then(render).catch(() => fail(SINGLE ? 'This preview has no page for that launch.' : 'No page for this launch. We keep the last two days, plus older launches that weren\'t screened out.'));
   }
   if (SINGLE) {
     const views = { home: $('#home'), report: $('#report'), launch: root };
@@ -151,8 +151,8 @@
     return `we couldn't grade it ${at}`;
   }
   function headline(d, last) {
-    const said = d.status === 'flagged' ? 'We flagged it' : d.status === 'passed' ? 'It passed our checks' : 'We couldn\'t read everything';
-    if (!last) return d.status === 'flagged' ? `We flagged it at minute ${minute(d.flagged_min)}. It's too new to grade.` : d.status === 'passed' ? 'It passed our checks. It\'s too new to grade.' : 'We couldn\'t read everything, so this isn\'t a pass.';
+    const said = d.status === 'flagged' ? 'We screened it out' : d.status === 'passed' ? 'It passed our checks' : 'We couldn\'t read everything';
+    if (!last) return d.status === 'flagged' ? `We screened it out at minute ${minute(d.flagged_min)}. It's too new to grade.` : d.status === 'passed' ? 'It passed our checks. It\'s too new to grade.' : 'We couldn\'t read everything, so this isn\'t a pass.';
     return `${said}, and ${after(last)}.`;
   }
 
@@ -193,7 +193,7 @@
         <path d="${line}" class="ln price"></path>
         <text class="vlabel" x="${Math.min(W - 60, Math.max(40, x(peak.m))).toFixed(1)}" y="${Math.max(11, y(peak.c) - 6).toFixed(1)}" text-anchor="middle">Peak, ${times(peak.c)}</text>
         ${[0, 15, 30, 45, 60].map((m) => `<text class="xlabel" x="${x(m).toFixed(1)}" y="${H - 6}" text-anchor="${m === 0 ? 'start' : m === 60 ? 'end' : 'middle'}">${m === 0 ? 'launch' : `${m} min`}</text>`).join('')}
-      </svg><p class="strip-note">Upright lines: when we looked. Price data: ${CG}.</p></div>`;
+      </svg><p class="strip-note">Vertical lines: when we looked. Price data: ${CG}.</p></div>`;
   }
 
   function tapeChart(tape, whole) {
@@ -205,7 +205,7 @@
     const max = Math.max(...buy, ...sell, 1), bw = (W - padL - padR) / N, h = (u) => (u / max) * 52;
     const sum = (a) => a.reduce((x, y) => x + y, 0);
     const bars = buy.map((u, i) => `${u > 0 ? `<rect class="tape-buy" x="${(padL + i * bw + 1).toFixed(1)}" y="${(mid - 1 - Math.max(2, h(u))).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${Math.max(2, h(u)).toFixed(1)}" rx="3"></rect>` : ''}${sell[i] > 0 ? `<rect class="tape-sell" x="${(padL + i * bw + 1.75).toFixed(1)}" y="${(mid + 1.75).toFixed(1)}" width="${(bw - 3.5).toFixed(1)}" height="${Math.max(2, h(sell[i])).toFixed(1)}" rx="3"></rect>` : ''}`).join('');
-    return `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">The first minute's trading <span class="hint">dollars in each five seconds</span></span><span class="val">${nb} buys, ${ns} sells</span></div>
+    return `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">The first minute's trading <span class="hint">dollars per five seconds</span></span><span class="val">${nb} buys, ${ns} sells</span></div>
       <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${nb} buys worth ${usd(sum(buy))} and ${ns} sells worth ${usd(sum(sell))} in the first sixty seconds, in five-second steps">
         ${bars}
         <line class="grid-l" x1="${padL}" x2="${W - padR}" y1="${mid}" y2="${mid}"></line>
@@ -222,7 +222,7 @@
     const t30 = d.looks.find((l) => l.stage === 't30') ?? null;
     document.title = `${d.name} | Launch Replay`;
 
-    const pill = d.status === 'flagged' ? `<span class="pill flag">Screened out at minute ${minute(d.flagged_min)}</span>` : d.status === 'passed' ? '<span class="pill solid">Passed the checks</span>' : '<span class="pill fence">Couldn\'t read everything</span>';
+    const pill = d.status === 'flagged' ? `<span class="pill flag">Screened out at minute ${minute(d.flagged_min)}</span>` : d.status === 'passed' ? '<span class="pill solid">Passed</span>' : '<span class="pill fence">Not fully read</span>';
     const born = d.born?.route === 'curve' ? `Off a bonding curve${d.born.minutes_on_curve !== null && d.born.minutes_on_curve >= 1 ? ` after ${d.born.minutes_on_curve >= 90 ? `${Math.round(d.born.minutes_on_curve / 60)} hours` : `${Math.round(d.born.minutes_on_curve)} minutes`}` : ''}.` : d.born?.route === 'direct' ? 'A wallet made the pool.' : '';
     const lede = [d.why ? `${esc(tidy(d.why))}.` : '', first.money !== null ? `<b>${usd(first.money)}</b> in the pool at our first look, ${mins(first.min)} in.` : '', born].filter(Boolean).join(' ');
 
@@ -236,9 +236,9 @@
     const candles = (d.candles ?? []).find((c) => c.series === 'm1');
 
     const proof = [];
-    proof.push(`<li><p class="when">Minute ${minute(first.min)}</p><p class="head">First look.</p><p class="body">${first.early_buyers !== null ? `${first.early_buyers} wallets bought in the first minute${first.bought !== null && first.bought <= 1 ? `: ${pct(first.bought)} of the supply` : ''}.` : 'We couldn\'t read the first minute\'s trades.'}</p></li>`);
+    proof.push(`<li><p class="when">Minute ${minute(first.min)}</p><p class="head">First look.</p><p class="body">${first.early_buyers !== null ? `${first.early_buyers} wallets bought in the first minute${first.bought !== null && first.bought <= 1 ? `: ${pct(first.bought)} of the supply` : ''}.` : 'Couldn\'t read the first minute\'s trades.'}</p></li>`);
     for (const l of d.looks) {
-      if (l.status === 'flagged') { proof.push(`<li class="flagged"><p class="when">Minute ${minute(l.min)}</p><p class="head">We flagged it.</p><p class="body">${esc(tidy(l.why ?? 'It failed a check'))}.</p></li>`); break; }
+      if (l.status === 'flagged') { proof.push(`<li class="flagged"><p class="when">Minute ${minute(l.min)}</p><p class="head">Screened out.</p><p class="body">${esc(tidy(l.why ?? 'It failed a check'))}.</p></li>`); break; }
     }
     if (t30 && t30 !== first) proof.push(`<li><p class="when">Minute ${minute(t30.min)}</p><p class="head">Second look.</p><p class="body">${t30.money !== null && first.money ? `${usd(t30.money)} in the pool${t30.money < first.money * 0.5 ? ', under half of what it had' : ''}.` : ''}${t30.held !== null && heldRead(t30) ? ` The early buyers held ${pct(t30.held)} of the supply.` : ''}</p></li>`);
     for (const o of d.outcomes) {

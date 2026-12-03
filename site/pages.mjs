@@ -43,7 +43,7 @@ export function layout({ page, title, body, ctx, single = null }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1${single ? '' : ', viewport-fit=cover'}">
 <title>${esc(title)}</title>
-<meta name="description" content="Launch Replay looks at new Solana tokens a couple of minutes after they start trading, then goes back and writes down what happened to each one.">
+<meta name="description" content="Launch Replay checks new Solana tokens two minutes after they start trading, then goes back to see what happened to each one.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Inter:wght@400;500;600;700&display=swap">
 ${single ? `<style>${single.css}</style>` : '<link rel="stylesheet" href="assets/style.css">\n<link rel="stylesheet" href="assets/site.css">'}
@@ -111,7 +111,7 @@ function heroFrame(h) {
   const pull = h.outcomes.find((o) => o.pulls?.first_remove_min !== null && o.pulls?.first_remove_min !== undefined)?.pulls ?? null;
   const pullAt = pull && pull.first_remove_min > 0 && pull.first_remove_min < 60 ? pull.first_remove_min : null;
   const flagMin = Math.max(1, Math.round(h.flagged_min));
-  const said = `Flagged at minute ${flagMin}: ${esc(tidy(h.why ?? '').replace(/^./, (c) => c.toLowerCase()))}.`
+  const said = `Screened out at minute ${flagMin}: ${esc(tidy(h.why ?? '').replace(/^./, (c) => c.toLowerCase()))}.`
     + (pull ? ` Liquidity started leaving at minute ${Math.max(1, Math.round(pull.first_remove_min))}.` : '')
     + (lost !== null ? ` ${last.end?.horizon === 'h1' ? 'An hour in' : `By minute ${Math.round(last.min)}`}, ${lost > 0.995 ? 'all' : pct(lost)} of the money was gone.` : '');
   const W = 520, H = 170, x = (m) => 14 + (Math.min(60, Math.max(0, m)) / 60) * (W - 28);
@@ -119,7 +119,7 @@ function heroFrame(h) {
         <div class="f-head">
           <span class="av">${esc(h.name.charAt(0).toUpperCase())}</span>
           <span class="who"><b>${esc(h.name)}</b><small>${sub}</small></span>
-          <span class="pill flag at" style="--at: 0.3s">Flagged at minute ${flagMin}</span>
+          <span class="pill flag at" style="--at: 0.3s">Screened out at minute ${flagMin}</span>
         </div>
         <div class="f-plot">${plot}</div>
         <p class="f-say">${said} ${note}</p>
@@ -153,7 +153,7 @@ function heroFrame(h) {
           <span class="f-mark" style="left:${(x(h.flagged_min) / W * 100).toFixed(1)}%; top:${(flagY / H * 100).toFixed(1)}%; --at:${at(h.flagged_min)}s"></span>
           <span class="f-note" style="left:${Math.min(82, Math.max(18, x(peak.m) / W * 100)).toFixed(1)}%; top:${Math.max(16, y(peak.c) / H * 100 - 4).toFixed(1)}%; --at:${at(peak.m)}s">Peak, ${times(peak.c)}</span>
           <span class="f-note stop" style="left:${Math.min(86, Math.max(14, x(end.m) / W * 100 - 4)).toFixed(1)}%; top:${Math.max(18, y(end.c) / H * 100 - 6).toFixed(1)}%; --at: 3.4s">${times(end.c)} at minute ${Math.round(end.m)}</span>`;
-    return frame('its price, first hour', plot, `Red dot: our flag.${pullAt !== null ? ' Red tick: liquidity starts leaving.' : ''} ${baseSay}`);
+    return frame('its price, first hour', plot, `Red dot: where we screened it out.${pullAt !== null ? ' Red tick: liquidity starts leaving.' : ''} ${baseSay}`);
   }
 
   // Without candles: the money in the pool at our looks.
@@ -207,7 +207,7 @@ export function aboutChecks(cfg) {
   const s = cfg.screener, p = (v) => `${Math.round(v * 100)}%`;
   return [
     ['Can someone pull the liquidity?', `Fails if one wallet can take out ${p(s.lpHeldMaxShare)} or more of the pool's money, or already has.`, 'Solana: pool account, positions · CoinGecko: liquidity events'],
-    ['Did one wallet buy up the bonding curve?', `Fails if one wallet left the launchpad's curve with ${p(s.curveWalletMaxShare)} or more of the supply.`, 'CoinGecko: trades on the curve pool'],
+    ['Did one wallet buy up the bonding curve?', `Fails if one wallet left the bonding curve with ${p(s.curveWalletMaxShare)} or more of the supply.`, 'CoinGecko: trades on the curve pool'],
     ['Are the first buyers one group?', 'Fails if several of the first buyers were funded by the same wallet.', 'Solana: first transaction of each wallet'],
     ['Is it a copy?', 'Fails if another token launched under the same name in the last day.', 'CoinGecko: new pools list · our own record'],
     ['Do the early buyers hold too much?', `Fails if first-minute buyers still hold more than ${p(s.earlyBuyersMaxShare)} of the supply.`, 'CoinGecko: first-minute trades · Solana: balances'],
@@ -232,7 +232,7 @@ export function launchesPage({ board, rows, hero, tail, tailUnsized = 0, shownFl
     <section class="hero${frame ? '' : ' solo'}">
       <div>
         <h1><span class="rl"><span>Who bought first,</span></span><span class="rl"><span>and are they still holding?</span></span></h1>
-        <p class="sub fade" style="--d: 0.3s">We check every new Solana token two minutes after it starts trading. Then we come back and write down what happened.</p>
+        <p class="sub fade" style="--d: 0.3s">We check new Solana tokens two minutes after they start trading. Then we come back to see what happened.</p>
         <div class="cta fade" style="--d: 0.42s">
           <a class="btn" href="#board">See the launches</a>
           <a class="btn quiet" href="report-card.html">See our record</a>
@@ -338,7 +338,7 @@ function endings(card) {
       <p class="fsub">All ${n(g)} graded launches.</p>
       <div class="funnel">${parts.map((x) => `<i style="flex:${x.v}; background:${x.color}" title="${x.label}: ${x.v}"></i>`).join('')}</div>
       <div class="funnel-key">${parts.map((x) => `<span><i style="background:${x.color}"></i>${x.label} <b>${n(x.v)}</b></span>`).join('')}</div>
-      ${pulls?.n ? `<p class="fignote big">In ${n(pulls.n)}, somebody took out half or more of the liquidity.${med !== null && pulls.timed ? ` Half of the ${n(pulls.timed)} we could time were within ${Math.round(med)} minutes.` : ''}${maker?.n ? ` The pool's maker did it in ${n(maker.k)} of the ${n(maker.n)} we could trace.` : ''}</p>` : ''}
+      ${pulls?.n ? `<p class="fignote big">In ${n(pulls.n)}, somebody took out half or more of the liquidity.${med !== null && pulls.timed ? ` Of the ${n(pulls.timed)} we could time, half came within ${Math.round(med)} minutes.` : ''}${maker?.n ? ` The pool's maker did it in ${n(maker.k)} of the ${n(maker.n)} we could trace.` : ''}</p>` : ''}
     </section>`;
 }
 function standardRows(card) {
@@ -390,7 +390,7 @@ ${sections}
     ${laterNote}
     <section class="figure">
       <h3>Check by check, ${HORIZON_WORDS[mainH]}</h3>
-      <p class="fsub">How often a launch was still standing when it failed each check, and when it passed. A check that works has its square left of its dot.</p>
+      <p class="fsub">How often launches were still standing after failing each check, and after passing it. A check that works has its square left of its dot.</p>
       <div class="rc">
 ${checkRows(main)}
         <div class="rc-axis"><span>0% standing</span><span style="left:50%">50%</span><span style="left:100%">100%</span></div>
