@@ -2,6 +2,7 @@
 // run the seven checks, and store everything. One pass is a "tick".
 import { BudgetError } from './coingecko.mjs';
 import { deriveFacts, earlyBuyers, curveWallets } from './features.mjs';
+import { moneySide } from './outcomes.mjs';
 import { screen, reasonText } from './screener.mjs';
 
 const stripNet = (id, network) => (typeof id === 'string' && id.startsWith(network + '_') ? id.slice(network.length + 1) : id ?? null);
@@ -49,7 +50,7 @@ export function realMoneyUsd(attrs) {
   return bal !== null && px !== null ? bal * px : num(attrs?.quote_token_liquidity_usd);
 }
 
-export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = () => {} }) {
+export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = () => {}, grader = null }) {
   const network = cfg.network;
   const iso = () => new Date(now()).toISOString();
   const makerFails = new Map(); // pools whose own account would not read, and how many times
@@ -348,9 +349,11 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     if (!firstLook && cfg.liquidity.eventDexes.includes(ref.dex)) {
       const r = await cg.liquidityEvents(network, ref.pool, { per_page: cfg.liquidity.eventsPerPage });
       if (!r.ok || !Array.isArray(r.body?.data)) { events = { ok: false, error: r.ok ? 'malformed' : (r.status || 'network') }; errors.liquidity_events = events.error; }
-      else events = { ok: true, more: !!r.body.meta?.next_cursor, rows: r.body.data.filter((d) => d?.attributes).map((d) => {
+      // A full page with nothing saying it was the last one may not be the last one.
+      else events = { ok: true, more: !!r.body.meta?.next_cursor || (r.body.data.length >= cfg.liquidity.eventsPerPage && !(r.body.meta && 'next_cursor' in r.body.meta)), rows: r.body.data.filter((d) => d?.attributes).map((d) => {
         const a = d.attributes;
-        return { t: a.block_timestamp, w: a.tx_from_address, kind: a.kind, usd: a.volume_in_usd, base: a.base_token_amount, quote: a.quote_token_amount, tx: a.tx_hash, b: num(a.block_number) };
+        // q: the amount on the pool's money side. CoinGecko's dollar figure counts both sides, so it is kept but not used.
+        return { t: a.block_timestamp, w: a.tx_from_address, kind: a.kind, q: moneySide(a, ref.quote_mint), usd: a.volume_in_usd, tx: a.tx_hash, b: num(a.block_number) };
       }) };
     }
 
@@ -413,7 +416,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       : [];
     const maker = packet.stage === 't0' && facts.born?.maker_is_wallet === true ? facts.born.maker : null;
     // Only the maker, or a wallet that took out at least the floor, goes on record as having pulled a pool.
-    const pulls = (Array.isArray(facts.liquidity?.removers) ? facts.liquidity.removers : []).filter((p) => p.w === facts.born?.maker || p.usd >= cfg.floorUsd);
+    const pulls = (Array.isArray(facts.liquidity?.removers) ? facts.liquidity.removers : []).filter((p) => p.w === facts.born?.maker || (p.usd !== null && p.usd >= cfg.floorUsd));
     db.tx(() => {
       const stored = db.snapshotPut(ref.pool, packet.stage, packet.at, toStore);
       if (stored.stored && createdIso) {
@@ -485,8 +488,11 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     }
     const later = await step('later looks', () => laterLooks(maxSnapshots - snapshots), { done: 0, errors: 0 });
     errors += later.errors;
+    // What became of earlier launches: every reading that has come due.
+    const graded = grader ? await step('outcomes', () => grader.run(), { done: 0, errors: 0 }) : { done: 0, errors: 0 };
+    errors += graded.errors;
     const summary = { at, pages: d.pages, seen: d.seen, fresh: d.fresh.length, waiting: d.waiting, admitted: a.admitted.length,
-      snapshots: snapshots + later.done, later: later.done, errors, capped: d.capped, ...counts, calls: cg.calls() };
+      snapshots: snapshots + later.done, later: later.done, outcomes: graded.done, errors, capped: d.capped, ...counts, calls: cg.calls() };
     db.tickPut({ ...summary, note: d.error ? `megafilter ${d.error}` : null });
     return summary;
   }

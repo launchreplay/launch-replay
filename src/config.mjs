@@ -15,7 +15,9 @@
 //       A seventh check reads who held what at graduation, from every trade on the curve: one wallet leaving the
 //       curve with 30% or more of the supply fails. Wallet histories are no longer read for pools already flagged
 //       as pullable at the first look.
-export const VERSION = { screener: 'v0.6', packet: 6 };
+// v0.7: liquidity taken out is now measured in the pool's own money (SOL, USDC or USDT). CoinGecko's dollar figure
+//       for a removal counts both sides of the pool, which made a removal look about twice its size.
+export const VERSION = { screener: 'v0.7', packet: 7 };
 
 export const CONFIG = {
   network: 'solana',
@@ -72,6 +74,22 @@ export const CONFIG = {
 
   // Who put the money in and who took it out. CoinGecko lists these events for two Solana venues only.
   liquidity: { eventDexes: ['pumpswap', 'meteora-damm-v2'], eventsPerPage: 50 },
+
+  // What became of each launch. The rules are in OUTCOMES.md; a change there is a new version here.
+  outcomes: {
+    version: 'o1',
+    // Read this long after the pool was created.
+    horizons: [{ id: 'h1', min: 60 }, { id: 'h6', min: 360 }, { id: 'h24', min: 1440 }, { id: 'd3', min: 4320 }, { id: 'd7', min: 10_080 }],
+    emptiedRatio: 0.10, // the pool holds a tenth or less of the money it held at our first look
+    pulledShare: 0.5, // half or more of the money that was there was taken out as liquidity
+    dumpedPriceRatio: 0.20, // the price is a fifth or less of the price at our first look
+    quietTrades: 5, // fewer trades than this in the last hour
+    eventsBelowRatio: 0.5, // liquidity events are read once the money has at least halved
+    eventPages: 3, // pages of liquidity events read for one pool (50 events a page)
+    graceMin: 30, graceShare: 0.25, // a reading not made within this long of its time is recorded as missed
+    perTick: 200,
+    maxFirstLookAgeSec: 600, // a first look later than this is left out of the report card: it was not made at the launch
+  },
 
   screener: {
     lpHeldMaxShare: 0.5, // one wallet holding this much of the pool's liquidity tokens can pull the pool

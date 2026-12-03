@@ -43,6 +43,18 @@ For a token that came off a curve, people bought before the pool existed. We rea
 
 We also keep our own record of who made each pool and who took liquidity out of each pool, so a new launch can be checked against what its maker did before.
 
+## What happened next, and the report card
+
+Every launch we looked at is read again 1 hour, 6 hours, 24 hours, 3 days and 7 days after its pool was created. Each reading says how the launch stands: emptied, pulled, dumped, quiet or still standing. When the money is gone, we record why: who took the liquidity out, how much, and how many minutes in. The rules are in [`OUTCOMES.md`](OUTCOMES.md). They were written before any launch was graded.
+
+The report card sets each check against those outcomes. Of the launches a check failed, how many were still standing an hour later? Of the ones it passed? It does the same for figures other tools print, such as CoinGecko's score and the size of the pool, so you can see which of them separate anything.
+
+```
+node src/cli.mjs card --horizon h1
+```
+
+Every number on it is a count of launches, or a share of such a count with a 95% interval. Launches with no outcome yet are shown as waiting. Each version of the checks is graded on its own.
+
 ## The wider fingerprint
 
 Five checks miss a lot. A launch can pass all of them while its biggest early buyers are bots that have each traded thousands of tokens. So every look also records who is behind the buying and the holding. These are facts on the card. They don't flag a launch yet, because we haven't graded them against outcomes.
@@ -87,6 +99,7 @@ npm test                  # offline tests, no network
 node src/cli.mjs usage    # CoinGecko's call meter next to our own count
 node src/cli.mjs tick     # one pass: find new pools, check them, store everything
 node src/cli.mjs report   # what is in the local store
+node src/cli.mjs card     # each check against what happened to the launches
 ```
 
 `node src/cli.mjs run` repeats a pass every two minutes. It only starts when `LONGTAIL_HOST=remote` is set, so it cannot be left running on a laptop by accident.

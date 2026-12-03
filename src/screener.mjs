@@ -101,8 +101,8 @@ export function screen(facts, cfg, version) {
   //    What the pool holds on Solana decides; the list of liquidity events only adds who did it and when.
   const L = facts.liquidity;
   const makerIsWallet = facts.born?.maker_is_wallet;
-  const pulled = L?.events_read && L.removes > 0 && (L.removed_by_maker === true || (L.removed_share !== null && L.removed_share >= s.lpHeldMaxShare));
-  const pulledFact = { value: L?.removed_usd_read ? L.removed_usd : null, minutes: L?.first_remove_min ?? null, by_maker: L?.removed_by_maker ?? null };
+  const pulled = L?.events_read && L.removes > 0 && (L.removed_by_maker === true || (L.removed_share !== null && L.removed_share !== undefined && L.removed_share >= s.lpHeldMaxShare));
+  const pulledFact = { value: L?.removed_usd ?? null, minutes: L?.first_remove_min ?? null, by_maker: L?.removed_by_maker ?? null };
   if (pulled) {
     checks.liquidity_pullable = { state: 'fail', reason: 'liquidity-pulled', ...pulledFact };
   } else if (!L?.read) {

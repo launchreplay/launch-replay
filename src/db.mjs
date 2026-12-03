@@ -41,6 +41,11 @@ CREATE TABLE IF NOT EXISTS pulls (
   pool TEXT NOT NULL, wallet TEXT NOT NULL, event_at TEXT, usd REAL, recorded_at TEXT NOT NULL, PRIMARY KEY(pool, wallet)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS pulls_wallet ON pulls(wallet);
+CREATE TABLE IF NOT EXISTS outcomes (
+  pool TEXT NOT NULL, horizon TEXT NOT NULL, version TEXT NOT NULL, at TEXT NOT NULL, age_min REAL, late INTEGER,
+  class TEXT NOT NULL, cause TEXT, money_ratio REAL, price_ratio REAL, detail TEXT NOT NULL,
+  PRIMARY KEY(pool, horizon, version)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS ticks (
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, pages INTEGER, seen INTEGER, fresh INTEGER,
   admitted INTEGER, snapshots INTEGER, errors INTEGER, capped INTEGER, note TEXT
@@ -87,6 +92,24 @@ export function openDb(file) {
     makerPulls: db.prepare('SELECT COUNT(*) AS n, SUM(usd) AS usd FROM pulls WHERE wallet = ? AND pool <> ? AND recorded_at <= ?'),
     operators: db.prepare(`SELECT maker AS w FROM pool_makers WHERE maker IN (SELECT value FROM json_each(?1)) AND pool <> ?2 AND created_at < ?3
       UNION SELECT wallet AS w FROM pulls WHERE wallet IN (SELECT value FROM json_each(?1)) AND pool <> ?2 AND recorded_at <= ?4`),
+    outcomePut: db.prepare(`INSERT OR IGNORE INTO outcomes(pool, horizon, version, at, age_min, late, class, cause, money_ratio, price_ratio, detail)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    outcomesDue: db.prepare(`SELECT p.pool, p.mint, p.quote_mint, p.dex, p.name, p.created_at FROM pools p
+      WHERE p.admitted = 1 AND julianday(p.created_at) <= julianday(?1)
+        AND EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.stage = 't0')
+        AND NOT EXISTS (SELECT 1 FROM outcomes o WHERE o.pool = p.pool AND o.horizon = ?2 AND o.version = ?3)
+      ORDER BY p.created_at LIMIT ?4`),
+    outcomesFor: db.prepare('SELECT horizon, class, cause, money_ratio, price_ratio, detail FROM outcomes WHERE pool = ? AND version = ? ORDER BY at'),
+    coverPools: db.prepare("SELECT admitted, COALESCE(reason, '') AS reason, COUNT(*) AS n FROM pools GROUP BY 1, 2 ORDER BY 3 DESC"),
+    coverNoLook: db.prepare(`SELECT COUNT(*) AS n FROM pools p WHERE p.admitted = 1 AND p.first_seen_at < ?
+      AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.stage = 't0')`),
+    coverLooks: db.prepare("SELECT screener_version AS v, COUNT(*) AS n, MIN(at) AS first, MAX(at) AS last FROM screens WHERE stage = 't0' GROUP BY 1 ORDER BY 3"),
+    looksFor: db.prepare('SELECT stage, at, facts FROM screens WHERE pool = ? ORDER BY at'),
+    cardRows: db.prepare(`SELECT s.pool, s.screener_version AS v, s.status, s.reason, s.checks, s.facts, p.dex,
+        o.class, o.cause, o.money_ratio, o.price_ratio, o.late, o.detail
+      FROM screens s JOIN pools p ON p.pool = s.pool
+      LEFT JOIN outcomes o ON o.pool = s.pool AND o.horizon = ?1 AND o.version = ?2
+      WHERE s.stage = 't0' AND s.screener_version = ?3`),
     pendingT0: db.prepare(`SELECT pool, mint, quote_mint, dex, name, created_at FROM pools p
       WHERE admitted = 1 AND first_seen_at >= ?
         AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.stage = 't0')
@@ -155,6 +178,16 @@ export function openDb(file) {
     walletGet(wallet) { const r = q.walletGet.get(wallet); return r ? { at: r.at, profile: JSON.parse(r.profile) } : null; },
     walletPut: (wallet, at, profile) => { q.walletPut.run(wallet, at, JSON.stringify(profile)); },
     callsSince: (vendor, endpoint, iso) => q.callsSince.get(vendor, endpoint, iso).n,
+
+    // What became of a launch at each reading. Written once, never changed.
+    outcomePut: (x) => q.outcomePut.run(x.pool, x.horizon, x.version, x.at, x.age_min ?? null, x.late ? 1 : 0, x.class, x.cause ?? null,
+      x.money_ratio ?? null, x.price_ratio ?? null, JSON.stringify(x.detail ?? {})).changes === 1,
+    outcomesDue: (horizon, version, cutoffIso, limit) => q.outcomesDue.all(cutoffIso, horizon, version, Math.max(0, Math.floor(limit))),
+    outcomesFor: (pool, version) => q.outcomesFor.all(pool, version).map((r) => ({ ...r, detail: JSON.parse(r.detail) })),
+    // Everything the report card does not grade, so it can say so: pools kept out and why, and looks that never happened.
+    coverage: (olderThanIso) => ({ pools: q.coverPools.all(), admitted_without_first_look: q.coverNoLook.get(olderThanIso).n, first_looks: q.coverLooks.all() }),
+    looksFor: (pool) => q.looksFor.all(pool).map((r) => ({ stage: r.stage, at: r.at, facts: JSON.parse(r.facts) })),
+    cardRows: (horizon, version, screener) => q.cardRows.iterate(horizon, version, screener),
 
     // Our own record of who made which pool, and who took liquidity out of which pool.
     makerPut: (pool, maker, createdIso, at) => { q.makerPut.run(pool, maker, createdIso, at); },

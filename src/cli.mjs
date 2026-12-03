@@ -5,12 +5,15 @@
 //   tick [--max N]   one pass of the logger, at most N snapshots
 //   run              the loop, every two minutes. Only starts when LONGTAIL_HOST=remote
 //   report           what is in the local store. No network
+//   card [--horizon h1] [--version v0.6] [--json]   each check against what happened to the launches. No network
 import { fileURLToPath } from 'node:url';
 import { CONFIG, VERSION } from './config.mjs';
 import { openDb } from './db.mjs';
 import { createCoinGecko, BudgetError } from './coingecko.mjs';
 import { createSolana } from './solana.mjs';
 import { createLogger } from './logger.mjs';
+import { createGrader } from './outcomes.mjs';
+import { buildCard, cardText } from './card.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 try { process.loadEnvFile(root + '.env'); } catch { /* no .env: the environment must already hold the settings */ }
@@ -23,7 +26,8 @@ const db = openDb(process.env.LONGTAIL_DB ?? root + 'data/longtail.db');
 const net = () => {
   const cg = createCoinGecko({ apiKey: process.env.COINGECKO_API_KEY, db, budget: CONFIG.budget, onWarn: (m) => log('WARNING', m) });
   const sol = createSolana({ rpcUrl: process.env.SOLANA_RPC_URL ?? 'https://api.mainnet-beta.solana.com', db, minIntervalMs: CONFIG.budget.rpcMinIntervalMs });
-  return { cg, sol, logger: createLogger({ cg, sol, db, cfg: CONFIG, version: VERSION, log }) };
+  const grader = createGrader({ cg, db, cfg: CONFIG, log });
+  return { cg, sol, grader, logger: createLogger({ cg, sol, db, cfg: CONFIG, version: VERSION, log, grader }) };
 };
 
 try {
@@ -81,8 +85,13 @@ try {
       AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.stage = 't0')`).get(late).n);
     console.log('missed 30-minute looks:', db.raw.prepare(`SELECT COUNT(*) n FROM snapshots s WHERE s.stage = 't0' AND s.at < ?
       AND NOT EXISTS (SELECT 1 FROM snapshots x WHERE x.pool = s.pool AND x.stage = 't30')`).get(late).n);
+  } else if (cmd === 'card') {
+    const card = buildCard(db.cardRows(flag('--horizon', 'h1'), CONFIG.outcomes.version, flag('--version', VERSION.screener)),
+      { horizon: flag('--horizon', 'h1'), screener: flag('--version', VERSION.screener), cfg: CONFIG, at: new Date().toISOString(),
+        coverage: db.coverage(new Date(Date.now() - 15 * 60_000).toISOString()) });
+    console.log(args.includes('--json') ? JSON.stringify(card, null, 2) : cardText(card));
   } else {
-    console.log('commands: usage | dexes | tick [--max N] | run | report');
+    console.log('commands: usage | dexes | tick [--max N] | run | report | card [--horizon h1] [--version v0.6] [--json]');
   }
 } catch (e) {
   if (e instanceof BudgetError) { console.error(e.message); process.exitCode = 3; }

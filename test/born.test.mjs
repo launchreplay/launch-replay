@@ -203,9 +203,9 @@ test('liquidity that has been taken out is flagged with the amount, the minute a
   const p = packet({ first: crowd() });
   p.stage = 't30';
   p.liquidity_events = { ok: true, more: false, rows: [
-    { t: '2026-12-03T10:07:36Z', w: 'MakerWallet', kind: 'remove', usd: '0.1' },
-    { t: '2026-12-03T10:07:00Z', w: 'MakerWallet', kind: 'remove', usd: '102048.9' },
-    { t: '2026-12-03T10:01:00Z', w: 'Someone', kind: 'add', usd: '50' },
+    { t: '2026-12-03T10:07:36Z', w: 'MakerWallet', kind: 'remove', q: '0.0007', usd: '0.2' },
+    { t: '2026-12-03T10:07:00Z', w: 'MakerWallet', kind: 'remove', q: '680.326', usd: '204097.8' }, // CoinGecko's figure counts both sides; ours is the money side
+    { t: '2026-12-03T10:01:00Z', w: 'Someone', kind: 'add', q: '0.3', usd: '90' },
     null,
   ] };
   const { facts, result } = run(p);
@@ -253,25 +253,25 @@ test('no liquidity tokens: burned if the money is still in the pool, pulled if i
 test('liquidity events: the maker removing is a pull whatever the amount; a stranger taking a little is not', () => {
   const at = (rows, more = false) => { const p = packet({ first: crowd() }); p.stage = 't30'; p.liquidity_events = { ok: true, more, rows }; return run(p); };
 
-  const noUsd = at([{ t: '2026-12-03T10:07:00Z', w: 'MakerWallet', kind: 'remove', usd: null }]);
+  const noUsd = at([{ t: '2026-12-03T10:07:00Z', w: 'MakerWallet', kind: 'remove', q: null }]);
   assert.equal(noUsd.result.reason, 'liquidity-pulled');
   assert.equal(noUsd.result.checks.liquidity_pullable.value, null); // the amount is unread, and is not shown as zero
   assert.equal(reasonText(noUsd.result), 'The pool\'s liquidity has been taken out');
 
-  const stranger = at([{ t: '2026-12-03T10:07:00Z', w: 'Stranger', kind: 'remove', usd: '5' }]);
+  const stranger = at([{ t: '2026-12-03T10:07:00Z', w: 'Stranger', kind: 'remove', q: String(5 / 150) }]);
   assert.equal(stranger.result.checks.liquidity_pullable.state, 'pass'); // $5 out of $15,005: recorded, not a pull
   near(stranger.facts.liquidity.removed_share, 5 / 15_005);
   assert.equal(stranger.facts.liquidity.removed_by_maker, false);
 
-  const strangerBig = at([{ t: '2026-12-03T10:07:00Z', w: 'Stranger', kind: 'remove', usd: '40000' }]);
+  const strangerBig = at([{ t: '2026-12-03T10:07:00Z', w: 'Stranger', kind: 'remove', q: String(40_000 / 150) }]);
   assert.equal(strangerBig.result.reason, 'liquidity-pulled'); // most of the money that was there is gone
 
-  const strangerNoUsd = at([{ t: '2026-12-03T10:07:00Z', w: 'Stranger', kind: 'remove', usd: null }]);
+  const strangerNoUsd = at([{ t: '2026-12-03T10:07:00Z', w: 'Stranger', kind: 'remove', q: null }]);
   assert.equal(strangerNoUsd.result.checks.liquidity_pullable.state, 'pass'); // the pool's own balance still decides
   assert.equal(strangerNoUsd.facts.liquidity.removed_share, null);
 
   // Events unread, or more pages than we read: the pool's own balance still decides, so nothing is guessed.
-  const more = at([{ t: '2026-12-03T10:01:00Z', w: 'Someone', kind: 'add', usd: '50' }], true);
+  const more = at([{ t: '2026-12-03T10:01:00Z', w: 'Someone', kind: 'add', q: '0.3' }], true);
   assert.equal(more.facts.liquidity.events_more, true);
   assert.equal(more.result.checks.liquidity_pullable.state, 'pass');
 });
@@ -361,8 +361,11 @@ test('a wallet-made pool is flagged at the first look, and the pull is recorded 
 
   // Seven minutes in, the maker takes the money out. The 30-minute look sees it.
   state.lpHeld = false;
-  state.events.set('PoolA', [{ block_timestamp: new Date(T + 220_000).toISOString(), tx_from_address: 'MakerA', kind: 'remove', volume_in_usd: '95061.4', tx_hash: 'x', block_number: 9 },
-    { block_timestamp: new Date(T + 230_000).toISOString(), tx_from_address: 'Bystander', kind: 'remove', volume_in_usd: '12', tx_hash: 'y', block_number: 10 }]);
+  // The pool lists SOL first, as wallet-made pools do. 633.74 SOL at $150 is $95,061; CoinGecko's own figure counts both sides.
+  state.events.set('PoolA', [{ block_timestamp: new Date(T + 220_000).toISOString(), tx_from_address: 'MakerA', kind: 'remove', volume_in_usd: '190122', tx_hash: 'x', block_number: 9,
+      base_token_address: SOL, base_token_amount: '633.74', quote_token_address: 'MintA', quote_token_amount: '900000000' },
+    { block_timestamp: new Date(T + 230_000).toISOString(), tx_from_address: 'Bystander', kind: 'remove', volume_in_usd: '24', tx_hash: 'y', block_number: 10,
+      base_token_address: SOL, base_token_amount: '0.08', quote_token_address: 'MintA', quote_token_amount: '1000' }]);
   state.pools = [];
   clock.advance(31 * 60_000);
   await logger.tick();

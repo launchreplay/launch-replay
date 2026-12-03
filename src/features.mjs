@@ -302,8 +302,10 @@ function liquidity(packet, b, quotePriceUsd) {
 
   // The money in the pool, read from the pool's own token account at the same moment as the liquidity tokens.
   const moneyRow = lp && Array.isArray(lp.pool_balances) ? lp.pool_balances.find((x) => x && x.mint === packet.pool.quote_mint) ?? null : null;
-  const money = moneyRow && typeof moneyRow.amount === 'number' && Number.isFinite(moneyRow.amount) && quotePriceUsd !== null ? moneyRow.amount * quotePriceUsd : null;
+  const units = moneyRow && typeof moneyRow.amount === 'number' && Number.isFinite(moneyRow.amount) ? moneyRow.amount : null;
+  const money = units !== null && quotePriceUsd !== null ? units * quotePriceUsd : null;
 
+  // Liquidity taken out, in units of the pool's own money. CoinGecko's dollar figure counts both sides of the pool.
   let events = null;
   const ev = packet.liquidity_events;
   if (ev?.ok && Array.isArray(ev.rows)) {
@@ -311,21 +313,23 @@ function liquidity(packet, b, quotePriceUsd) {
     const removes = ev.rows.filter((r) => r && r.kind === 'remove' && typeof r.w === 'string');
     const by = new Map();
     for (const r of removes) {
-      const cur = by.get(r.w) ?? { w: r.w, usd: 0, event_at: r.t ?? null };
-      cur.usd += num(r.usd) ?? 0;
+      const cur = by.get(r.w) ?? { w: r.w, units: 0, event_at: r.t ?? null };
+      cur.units += num(r.q) ?? 0;
       if (r.t && (!cur.event_at || r.t < cur.event_at)) cur.event_at = r.t;
       by.set(r.w, cur);
     }
     const firstMs = removes.map((r) => Date.parse(r.t)).filter(Number.isFinite).sort((x, y) => x - y)[0];
-    const removedUsd = removes.reduce((s, r) => s + (num(r.usd) ?? 0), 0);
-    const usdRead = removes.every((r) => num(r.usd) !== null);
+    const unitsRead = removes.every((r) => num(r.q) !== null);
+    const removedUnits = removes.reduce((s, r) => s + (num(r.q) ?? 0), 0);
     events = {
-      more: ev.more === true, removes: removes.length, removed_usd: removedUsd, removed_usd_read: usdRead,
+      more: ev.more === true, removes: removes.length,
+      removed_quote_units: unitsRead ? removedUnits : null,
+      removed_usd: unitsRead && quotePriceUsd !== null ? removedUnits * quotePriceUsd : null, // the money side only, at today's price
       // How much of the money that was there has gone. Needs every amount and the money still in the pool.
-      removed_share: removes.length && usdRead && money !== null && removedUsd + money > 0 ? removedUsd / (removedUsd + money) : null,
+      removed_share: removes.length && unitsRead && units !== null && removedUnits + units > 0 ? removedUnits / (removedUnits + units) : null,
       first_remove_min: Number.isFinite(firstMs) && Number.isFinite(createdMs) ? (firstMs - createdMs) / 60_000 : null,
       removed_by_maker: b.maker ? by.has(b.maker) : null,
-      removers: [...by.values()],
+      removers: [...by.values()].map((x) => ({ w: x.w, event_at: x.event_at, usd: unitsRead && quotePriceUsd !== null ? x.units * quotePriceUsd : null })),
     };
   }
   return {
@@ -335,7 +339,7 @@ function liquidity(packet, b, quotePriceUsd) {
     maker_lp_share: minted !== null && minted > 0n && held !== null ? ratio(held, minted) : null,
     pool_money_onchain_usd: money,
     events_read: !!events, events_more: events?.more ?? null,
-    removes: events?.removes ?? null, removed_usd: events?.removed_usd ?? null, removed_usd_read: events?.removed_usd_read ?? null,
+    removes: events?.removes ?? null, removed_usd: events?.removed_usd ?? null, removed_quote_units: events?.removed_quote_units ?? null,
     removed_share: events?.removed_share ?? null, first_remove_min: events?.first_remove_min ?? null,
     removed_by_maker: events?.removed_by_maker ?? null,
     removers: events?.removers ?? [],
