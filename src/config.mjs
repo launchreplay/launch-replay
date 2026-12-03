@@ -11,13 +11,20 @@
 //       Early buyers now include the first minute of the bonding curve when the token came off one, and a pass is
 //       withheld when a curve stage existed but could not be read. The creator falls back to the pool's own record.
 //       Each look also records how the pool was born, the curve stage, and who added or removed liquidity.
-export const VERSION = { screener: 'v0.5', packet: 5 };
+// v0.6: every pool that came off a bonding curve is now in, whatever its size; the $10k floor is for wallet-made pools.
+//       A seventh check reads who held what at graduation, from every trade on the curve: one wallet leaving the
+//       curve with 30% or more of the supply fails. Wallet histories are no longer read for pools already flagged
+//       as pullable at the first look.
+export const VERSION = { screener: 'v0.6', packet: 6 };
 
 export const CONFIG = {
   network: 'solana',
 
-  // The floor: a pool is only checked if it holds at least this much real money (quote side).
+  // The floor: a pool a wallet made is only checked if it holds at least this much real money (quote side).
   floorUsd: 10_000,
+  // A pool that came off a bonding curve starts with whatever the launchpad put in (about 85 SOL on pump.fun),
+  // so it is judged on who holds the token, with only a small floor to leave out pools that are already empty.
+  graduateFloorUsd: 1_000,
 
   // "Real money" means one of these on the quote side. Anything else is not counted.
   knownQuotes: {
@@ -31,7 +38,7 @@ export const CONFIG = {
     maxPages: 5, // megafilter pages per tick; hitting the cap is logged as a coverage gap
     poolMaxAgeHours: 1,
     // CoinGecko's reserve figure counts both sides of the pool, so it is only a coarse pre-filter.
-    reserveUsdMin: 10_000,
+    reserveUsdMin: 5_000, // low enough to see a graduate, whose two sides add up to about $10k
     // The venues where a pool is an ordinary AMM pool (ids read from CoinGecko's venue list, 2026-12-03).
     dexes: ['pumpswap', 'meteora-damm-v2', 'meteora', 'raydium', 'raydium-clmm', 'orca'],
     // Bonding-curve launchpads are outside the universe; this catches them if the allow-list is ever emptied.
@@ -52,13 +59,23 @@ export const CONFIG = {
   },
 
   // The bonding-curve stage of a token that graduated from a launchpad.
-  curve: { firstWindowSec: 60, tradePages: 2 },
+  // maxWindowSec: CoinGecko takes at most 30 days of trades per request; a curve can run longer than that.
+  curve: {
+    firstWindowSec: 60, tradePages: 2, fullPages: 10, holdersKept: 300, holdersChecked: 100, maxWindowSec: 29 * 86_400,
+    pagesPerDay: 4000, // CoinGecko calls a day spent on whole-curve reads; past it the curve is marked unread
+    // How many tokens a launchpad's curve sells before the token graduates. A whole-curve read only counts as whole
+    // when what we read adds up to this. pump.fun: 793.1M, matched on live graduates on 2026-12-03 to within 0.2%.
+    // A venue with no figure here can be read and can fail the curve check, but cannot pass it.
+    soldByVenue: { 'pump-fun': 793_100_000 },
+    soldTolerance: 0.03,
+  },
 
   // Who put the money in and who took it out. CoinGecko lists these events for two Solana venues only.
   liquidity: { eventDexes: ['pumpswap', 'meteora-damm-v2'], eventsPerPage: 50 },
 
   screener: {
     lpHeldMaxShare: 0.5, // one wallet holding this much of the pool's liquidity tokens can pull the pool
+    curveWalletMaxShare: 0.30, // one wallet leaving the bonding curve with this much of the supply
     earlyBuyersMaxShare: 0.30,
     minCohortCoverage: 0.8, // a pass needs the checked wallets to cover this much of first-minute buying
     lotMinWallets: 5,
@@ -71,7 +88,8 @@ export const CONFIG = {
     profileTop: 5, // biggest first-minute buyers whose trading history is read from CoinGecko
     profileMaxAgeHours: 24, // a wallet's history is reused for this long before it is read again
     // CoinGecko calls a day spent on wallet histories; past it they are marked unread. The looks themselves cost
-    // roughly 8,000 to 10,000 calls a day, so 20 days of both is typically 240k to 300k, under the hard stop.
+    // roughly 8,000 to 10,000 calls a day and whole-curve reads up to 4,000 more, so 20 days is typically about 330k.
+    // A bad stretch could reach the hard stop a few days early; the stop holds and logging pauses.
     profilesPerDay: 4500,
     profilePerPage: 10,
     recordBuyers: 100, // first-minute buyers kept per pool for the repeat-buyer record, biggest first

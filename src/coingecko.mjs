@@ -71,11 +71,11 @@ export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fet
     liquidityEvents: (network, pool, params = {}) => get('liquidity_events', `${net(network)}/pools/${pool}/liquidity_events`, params),
 
     // All trades in [fromSec, toSec], newest or oldest first as the API returns them, up to maxPages pages.
-    async tradesRange(network, pool, fromSec, toSec, { perPage = 300, maxPages = 3 } = {}) {
+    async tradesRange(network, pool, fromSec, toSec, { perPage = 300, maxPages = 3, endpoint = 'trades_range' } = {}) {
       const rows = [];
       let cursor, pages = 0;
       for (;;) {
-        const r = await get('trades_range', `${net(network)}/pools/${pool}/trades/range`, { from: fromSec, to: toSec, per_page: perPage, cursor });
+        const r = await get(endpoint, `${net(network)}/pools/${pool}/trades/range`, { from: fromSec, to: toSec, per_page: perPage, cursor });
         if (!r.ok) return { rows, pages, truncated: true, error: r.status };
         pages++;
         if (!Array.isArray(r.body.data)) return { rows, pages, truncated: true, error: 'malformed' };

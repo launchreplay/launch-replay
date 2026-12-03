@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveFacts } from '../src/features.mjs';
+import { deriveFacts, curveWallets } from '../src/features.mjs';
 import { screen, reasonText } from '../src/screener.mjs';
 import { createLogger } from '../src/logger.mjs';
 import { createSolana, parsePumpswapPool, PUMPSWAP_PROGRAM } from '../src/solana.mjs';
 import { b58decode, tokenAccountAddress, TOKEN_2022_PROGRAM } from '../src/ata.mjs';
 import { openDb } from '../src/db.mjs';
-import { cfg, packet, buy, crowd, SOL, SUPPLY, POOL, MINT, CREATED, memoryDbClock } from './helpers.mjs';
+import { cfg, packet, buy, sell, crowd, SOL, SUPPLY, POOL, MINT, CREATED, memoryDbClock } from './helpers.mjs';
 
 const run = (p) => { const facts = deriveFacts(p, cfg); return { facts, result: screen(facts, cfg, 'test') }; };
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
@@ -69,6 +69,10 @@ const graduate = (p, over = {}) => {
   p.pumpswap = { ...p.pumpswap, creator: 'PumpAuthority', creator_keypair: false, coin_creator: 'CreatorWallet', index: 0 };
   p.token_pools = { ok: true, pools: [{ address: POOL, dex: 'pumpswap' }, curvePool()] };
   p.trades.curve_first = { pool: 'CurvePool', dex: 'pump-fun', from: 0, to: 60, pages: 1, truncated: false, error: null, rows: [], ...over };
+  // The whole curve, as each wallet's bought and sold. In these tests the curve's first minute is the whole curve.
+  const c = p.trades.curve_first, wallets = c.error ? [] : curveWallets(c.rows, MINT);
+  // net_all: by default the curve as a whole adds up to what a pump.fun curve sells, as if many small wallets bought the rest.
+  p.curve_holders = { pool: 'CurvePool', dex: 'pump-fun', truncated: c.truncated, error: c.error, trades: c.rows.length, traders: wallets.length, net_all: 793_100_000, wallets, ...(over.holders ?? {}) };
   return p;
 };
 
@@ -117,9 +121,13 @@ test('a creator who bought most of the curve and still holds it is flagged, thou
   near(facts.curve.creator_holds_share, 0.793);
   near(facts.curve.biggest_buyer.bought_share, 0.793);
   assert.equal(result.status, 'flagged');
-  assert.equal(result.reason, 'early-buyers');
+  assert.deepEqual(result.failed, ['curve_holders', 'early_buyers']);
+  assert.equal(result.reason, 'curve-creator');
   assert.equal(result.checks.creator_bought.state, 'pass'); // that check is about the pool's first minute only
-  assert.equal(reasonText(result), 'Early buyers hold 85.3% of the supply');
+  assert.equal(reasonText(result), 'The creator left the bonding curve with 79.3% of the supply');
+  near(result.checks.early_buyers.value, 0.853);
+  near(facts.graduation.creator_share, 0.793);
+  near(facts.graduation.creator_holds_now_share, 0.793);
 });
 
 test('a curve stage that existed but could not be read withholds the pass', () => {
@@ -145,14 +153,15 @@ test('a curve stage that existed but could not be read withholds the pass', () =
 });
 
 test('curve buyers who have sold out do not hold anything, and the launch can pass', () => {
-  const p = graduate(packet({ first: crowd() }), { rows: [buy('CurveBuyer', 0.5 * SUPPLY, 20, -5)] });
+  const p = graduate(packet({ first: crowd() }), { rows: [buy('CurveBuyer', 0.2 * SUPPLY, 20, -5)] });
   p.cohort_balances.wallets.push({ w: 'CurveBuyer', balance: 0 });
   const { facts, result } = run(p);
   assert.equal(result.checks.early_buyers.state, 'pass');
+  assert.equal(result.checks.curve_holders.state, 'pass');
   assert.equal(result.status, 'passed');
-  near(facts.curve.first_minute_bought_share, 0.5);
+  near(facts.curve.first_minute_bought_share, 0.2);
   near(facts.flow.early_buyers_out, 1 / 13);
-  assert.ok(facts.flow.early_tokens_gone > 0.89);
+  assert.ok(facts.flow.early_tokens_gone > 0.75);
 });
 
 // --- who can take the money out
@@ -292,7 +301,7 @@ const T = Date.parse('2026-12-03T10:05:00Z');
 function world() {
   const db = openDb(':memory:');
   const clock = memoryDbClock(T);
-  const state = { pools: [], calls: [], curve: new Set(), lpHeld: true, events: new Map(), makers: new Map() };
+  const state = { pools: [], calls: [], curve: new Set(), lpHeld: true, events: new Map(), makers: new Map(), pnlCalls: 0, cutCurve: false };
   const count = (name) => state.calls.filter((c) => c === name).length;
   const trade = (w, mint, i, t) => ({ block_timestamp: t, block_number: 500 + i, tx_from_address: w, kind: 'buy', from_token_address: SOL,
     to_token_address: mint, from_token_amount: String(0.3 + i * 0.1), to_token_amount: String(4_000_000 - i * 1000), volume_in_usd: '50', tx_hash: `${w}-${mint}-${t}` });
@@ -312,10 +321,10 @@ function world() {
     },
     tradesRange: async (_n, pool, from, to) => {
       state.calls.push(pool.startsWith('Curve-') ? 'curve_trades' : 'trades');
-      if (pool.startsWith('Curve-')) return { rows: [trade('CurveWhale', pool.slice(6), 0, new Date(from * 1000 + 2000).toISOString())], pages: 1, truncated: false, error: null };
+      if (pool.startsWith('Curve-')) return { rows: [trade('CurveWhale', pool.slice(6), 0, new Date(from * 1000 + 2000).toISOString())], pages: 1, truncated: state.cutCurve && to - from > 100, error: null };
       return { rows: Array.from({ length: 6 }, (_, i) => trade(`W${i}`, db.poolGet(pool).mint, i, new Date(from * 1000 + 5000).toISOString())), pages: 1, truncated: false, error: null };
     },
-    walletPnl: async () => ({ ok: true, status: 200, body: { data: { attributes: { total_realized_pnl_usd: '5', total_unrealized_pnl_usd: '0', total_tokens: 7, token_stats: [] } } } }),
+    walletPnl: async () => { state.pnlCalls++; return { ok: true, status: 200, body: { data: { attributes: { total_realized_pnl_usd: '5', total_unrealized_pnl_usd: '0', total_tokens: 7, token_stats: [] } } } }; },
     liquidityEvents: async (_n, pool) => { state.calls.push('events'); return { ok: true, status: 200, body: { data: (state.events.get(pool) ?? []).map((attributes) => ({ attributes })) } }; },
   };
   const sol = {
@@ -332,8 +341,10 @@ function world() {
       : state.lpHeld ? { ok: true, mint_supply: '1000', holder_balance: '1000', pool_balances: [{ mint: SOL, amount: 100 }] }
       : { ok: true, mint_supply: '0', holder_balance: '0', pool_balances: [{ mint: SOL, amount: 0.001 }] }),
   };
-  const logger = createLogger({ cg, sol, db, cfg: structuredClone(cfg), version: { screener: 'test', packet: 5 }, now: clock.now });
-  return { db, clock, state, logger, count };
+  const local = structuredClone(cfg);
+  local.curve.soldByVenue = { 'pump-fun': 4_000_000 }; // the one mock curve trade
+  const logger = createLogger({ cg, sol, db, cfg: local, version: { screener: 'test', packet: 6 }, now: clock.now });
+  return { db, clock, state, logger, count, cfg: local };
 }
 const screenOf = (db, pool, stage = 't0') => { const r = db.raw.prepare('SELECT status, reason, facts FROM screens WHERE pool = ? AND stage = ?').get(pool, stage); return { status: r.status, reason: r.reason, facts: JSON.parse(r.facts) }; };
 
@@ -415,4 +426,281 @@ test('newer pools by the same maker never count as its history', async () => {
   await logger.tick();
   assert.equal(screenOf(db, 'PoolOld').facts.maker_record.pools_before, 0);
   assert.equal(screenOf(db, 'PoolNew').facts.maker_record.pools_before, 0); // looked at first, so the older one was not on record yet
+});
+
+// --- who held what at graduation
+test('curve wallets: bought less sold is what a wallet left the curve with', () => {
+  const rows = [buy('A', 100, 1, -50), buy('A', 50, 1, -40), sell('A', 30, 0.2, -30), buy('B', 10, 1, -20), sell('B', 10, 1, -10), { w: 'C', from: 'Other', to: 'Thing', fa: '1', ta: '1' }, null];
+  const w = curveWallets(rows, MINT);
+  assert.deepEqual(w.map((x) => [x.w, x.bought, x.sold, x.net, x.buys, x.sells]), [['A', 150, 30, 120, 2, 1], ['B', 10, 10, 0, 1, 1]]);
+  assert.deepEqual(curveWallets('junk', MINT), []);
+});
+
+test('holders at graduation: the biggest wallet, the top ten, the creator, and what they hold now', () => {
+  const rows = [buy('CreatorWallet', 0.10 * SUPPLY, 5, -300), buy('Big', 0.25 * SUPPLY, 12, -200), sell('Big', 0.05 * SUPPLY, 3, -100),
+    ...Array.from({ length: 12 }, (_, i) => buy(`C${i}`, 0.04 * SUPPLY, 2, -90 + i))];
+  const p = graduate(packet({ first: crowd() }), { rows });
+  p.cohort_balances.wallets.push({ w: 'Big', balance: 0.2 * SUPPLY }, { w: 'CreatorWallet', balance: 0 }, { w: 'C0', balance: 0.04 * SUPPLY });
+  const { facts, result } = run(p);
+  const g = facts.graduation;
+  assert.deepEqual([g.read, g.complete, g.traders, g.holders], [true, true, 14, 14]);
+  near(g.biggest.share, 0.20);
+  assert.equal(g.biggest.is_creator, false);
+  near(g.biggest.holds_now_share, 0.20);
+  near(g.top10_share, 0.20 + 0.10 + 8 * 0.04);
+  near(g.left_curve_share, 0.20 + 0.10 + 12 * 0.04);
+  near(g.creator_share, 0.10);
+  assert.equal(g.creator_holds_now_share, 0);
+  assert.deepEqual([g.checked, g.checked_mostly_gone], [3, 1]);
+  near(g.checked_hold_now_share, 0.24);
+  assert.equal(result.checks.curve_holders.state, 'pass');
+  near(result.checks.curve_holders.value, 0.20);
+});
+
+test('one wallet leaving the curve with 30% or more fails, even if it has sold since, and even on a partial read', () => {
+  const sold = graduate(packet({ first: crowd() }), { rows: [buy('Whale', 0.5 * SUPPLY, 20, -5)] });
+  sold.cohort_balances.wallets.push({ w: 'Whale', balance: 0 });
+  const a = run(sold);
+  assert.equal(a.result.reason, 'curve-one-wallet');
+  assert.equal(a.result.checks.early_buyers.state, 'pass'); // it holds nothing now
+  assert.equal(a.result.checks.curve_holders.holds_now, 0);
+  assert.equal(reasonText(a.result), 'One wallet left the bonding curve with 50.0% of the supply');
+
+  const partial = graduate(packet({ first: crowd() }), { rows: [buy('Whale', 0.5 * SUPPLY, 20, -5)], truncated: true });
+  assert.equal(run(partial).result.checks.curve_holders.state, 'fail'); // over the line is over the line
+
+  const partialSmall = graduate(packet({ first: crowd() }), { rows: [buy('Minnow', 0.01 * SUPPLY, 1, -5)], truncated: true });
+  assert.equal(run(partialSmall).result.checks.curve_holders.state, 'unread'); // a bigger wallet may be in the part we did not read
+
+  // Only the biggest holders are kept one by one. The totals still cover everyone, and the check still reads.
+  const many = graduate(packet({ first: crowd() }), { rows: [buy('Minnow', 0.01 * SUPPLY, 1, -5)] });
+  many.cohort_balances.wallets.push({ w: 'Minnow', balance: 0 });
+  Object.assign(many.curve_holders, { traders: 900, holders: 640, net_total: 0.79 * SUPPLY });
+  const m = run(many);
+  assert.equal(m.result.checks.curve_holders.state, 'pass');
+  assert.deepEqual([m.facts.graduation.traders, m.facts.graduation.holders], [900, 640]);
+  near(m.facts.graduation.left_curve_share, 0.79);
+  assert.equal(m.facts.graduation.creator_share, null); // the creator is not among the wallets kept
+});
+
+test('the curve check does not apply without a curve, and is unread when we cannot tell', () => {
+  assert.equal(run(packet({ first: crowd() })).result.checks.curve_holders.state, 'na');
+  const blind = packet({ first: crowd() });
+  blind.pumpswap = { ok: false, error: 'timeout' }; blind.lp = null;
+  assert.equal(run(blind).result.checks.curve_holders.state, 'unread');
+  const unread = graduate(packet({ first: crowd() }), { error: 500 });
+  assert.equal(run(unread).result.checks.curve_holders.note, 'The bonding-curve stage could not be read in full.');
+  const noRead = graduate(packet({ first: crowd() }), { rows: [buy('X', 1_000_000, 1, -5)] });
+  noRead.curve_holders = null; // an older look that never read the whole curve
+  assert.equal(run(noRead).result.checks.curve_holders.state, 'unread');
+});
+
+test('real money: a graduate only needs the small floor; a wallet-made pool needs the full one', () => {
+  const small = (p) => { p.pool_data.quote_token_balance = '30'; return p; }; // 30 SOL at $150 is $4,500
+  const grad = small(graduate(packet({ first: crowd() }), { rows: [buy('CurveBuyer', 1_000_000, 1, -5)] }));
+  grad.cohort_balances.wallets.push({ w: 'CurveBuyer', balance: 0 });
+  assert.equal(run(grad).result.checks.real_money.state, 'pass');
+  assert.equal(run(grad).result.status, 'passed');
+  assert.equal(run(small(packet({ first: crowd() }))).result.reason, 'thin-pool');
+  const empty = graduate(packet({ first: crowd() }), { rows: [buy('CurveBuyer', 1_000_000, 1, -5)] });
+  empty.pool_data.quote_token_balance = '3';
+  assert.equal(run(empty).result.checks.real_money.state, 'fail');
+  const unplaced = small(packet({ first: crowd() }));
+  unplaced.pumpswap = { ok: false, error: 'timeout' };
+  assert.equal(run(unplaced).result.checks.real_money.state, 'unread'); // between the two floors and we could not place it: no verdict
+  unplaced.pool_data.quote_token_balance = '3';
+  assert.equal(run(unplaced).result.checks.real_money.state, 'fail'); // under both floors
+  unplaced.pool_data.quote_token_balance = '100';
+  assert.equal(run(unplaced).result.checks.real_money.state, 'pass'); // over both
+});
+
+// --- the logger: letting graduates in, and what it no longer pays for
+test('a graduate under the floor is let in; a wallet-made pool under the floor is not; an unread pool waits', async () => {
+  const db = openDb(':memory:');
+  const clock = memoryDbClock(T);
+  const state = { rows: [], fail: false, pnl: 0, tradeCalls: [] };
+  const mf = (pool, mint) => ({ attributes: { address: pool, name: `${mint} / SOL`, pool_created_at: new Date(clock.now() - 200_000).toISOString(), reserve_in_usd: '9000' },
+    relationships: { base_token: { data: { id: `solana_${mint}` } }, quote_token: { data: { id: `solana_${SOL}` } }, dex: { data: { id: 'pumpswap' } } } });
+  const curveRow = (w, amount, sec) => ({ block_timestamp: new Date(T - 3_600_000 + sec * 1000).toISOString(), block_number: sec, tx_from_address: w, kind: 'buy', from_token_address: SOL,
+    to_token_address: 'MintG', from_token_amount: '1', to_token_amount: String(amount), volume_in_usd: '70', tx_hash: `${w}-${sec}` });
+  const cg = {
+    calls: () => 0,
+    megafilter: async (p) => ({ ok: true, status: 200, body: { data: p.page === 1 ? state.rows : [] } }),
+    poolsMulti: async (_n, addrs) => ({ ok: true, status: 200, body: { data: addrs.map((a) => ({ attributes: { address: a, quote_token_balance: '30', quote_token_price_usd: '150' } })) } }), // $4,500
+    tokenInfo: async () => ({ ok: true, status: 200, body: { data: { attributes: { developer_address: null, mint_authority: 'no', freeze_authority: 'no' } } } }),
+    topHolders: async () => ({ ok: true, status: 200, body: { data: { attributes: { holders: [] } } } }),
+    tokenPools: async (_n, mint) => ({ ok: true, status: 200, body: { data: mint === 'MintG' ? [{ attributes: { address: 'CurveG', pool_created_at: new Date(T - 3_600_000).toISOString() }, relationships: { dex: { data: { id: 'pump-fun' } } } }] : [] } }),
+    tradesRange: async (_n, pool, from, to, opts) => {
+      state.tradeCalls.push([pool, to - from, opts.maxPages]);
+      if (pool === 'CurveG') {
+        if (to - from > 100) return { rows: [curveRow('Dev', 0.05 * SUPPLY, 1), curveRow('Late', 0.02 * SUPPLY, 900)], pages: 1, truncated: state.cut === true, error: null };
+        return { rows: [curveRow('Dev', 0.05 * SUPPLY, 1)], pages: 1, truncated: false, error: null };
+      }
+      return { rows: [{ ...curveRow('PoolBuyer', 1_000_000, 0), to_token_address: db.poolGet(pool).mint, block_timestamp: new Date(from * 1000 + 3000).toISOString() }], pages: 1, truncated: false, error: null };
+    },
+    walletPnl: async () => { state.pnl++; return { ok: true, status: 200, body: { data: { attributes: { total_realized_pnl_usd: '1', total_unrealized_pnl_usd: '0', total_tokens: 3, token_stats: [] } } } }; },
+    liquidityEvents: async () => ({ ok: true, status: 200, body: { data: [] } }),
+  };
+  const graduatePool = { ok: true, index: 0, creator: 'PumpAuthority', creator_keypair: false, lp_mint: 'Lp', lp_supply: '1000', coin_creator: 'Dev', pool_accounts: [] };
+  const walletPool = { ok: true, index: 1, creator: 'MakerW', creator_keypair: true, lp_mint: 'Lp', lp_supply: '1000', coin_creator: null, pool_accounts: [] };
+  const sol = {
+    mintAccount: async () => ({ ok: true, program: 'token', supply: SUPPLY, decimals: 6, mint_authority: null, freeze_authority: null, extensions: [], hostile_extensions: [] }),
+    tokenBalances: async (_m, _p, wallets) => ({ ok: true, wallets: wallets.map((w) => ({ w, balance: 0 })) }),
+    accountKinds: async (addrs) => ({ ok: true, accounts: addrs.map((a) => ({ a, keypair: true, exists: false, owner: null })) }),
+    pumpswapPool: async (pool) => { if (state.fail) throw new Error('rpc down'); return pool === 'PoolG' ? graduatePool : walletPool; },
+    lpState: async (_lp, holder) => (holder === 'PumpAuthority' ? { ok: true, mint_supply: '0', holder_balance: '0', pool_balances: [] } : { ok: true, mint_supply: '1000', holder_balance: '1000', pool_balances: [] }),
+  };
+  const local = structuredClone(cfg);
+  local.curve.soldByVenue = { 'pump-fun': 0.07 * SUPPLY }; // Dev and Late between them
+  const logger = createLogger({ cg, sol, db, cfg: local, version: { screener: 'test', packet: 6 }, now: clock.now });
+
+  state.rows = [mf('PoolG', 'MintG'), mf('PoolW', 'MintW')];
+  state.fail = true;
+  const s0 = await logger.tick();
+  assert.deepEqual([s0.admitted, s0.errors > 0, db.poolGet('PoolG'), db.poolGet('PoolW')], [0, true, null, null]); // nothing decided on a failed read
+  await logger.tick();
+  assert.equal(db.poolGet('PoolG'), null); // a second failure: still waiting
+
+  state.fail = false;
+  clock.advance(120_000);
+  const s1 = await logger.tick();
+  assert.deepEqual([s1.admitted, s1.snapshots], [1, 1]);
+  assert.deepEqual([db.poolGet('PoolG').admitted, db.poolGet('PoolG').reason], [1, 'graduate']);
+  assert.deepEqual([db.poolGet('PoolW').admitted, db.poolGet('PoolW').reason], [0, 'under-floor']);
+
+  const g = screenOf(db, 'PoolG');
+  assert.equal(g.status, 'passed'); // $4,500 is enough for a graduate
+  assert.deepEqual([g.facts.graduation.traders, g.facts.graduation.holders, g.facts.graduation.complete], [2, 2, true]);
+  near(g.facts.graduation.biggest.share, 0.05);
+  assert.equal(g.facts.graduation.biggest.is_creator, true);
+  assert.equal(g.facts.curve.first_minute_buyers, 1); // taken from the whole-curve read: one call for the curve, not two
+  assert.deepEqual(state.tradeCalls.filter((c) => c[0] === 'CurveG').map((c) => c[2]), [cfg.curve.fullPages]);
+  assert.equal(state.pnl, 2); // histories are read for the two first-minute buyers (Dev on the curve, one in the pool): this launch is not screened out
+});
+
+test('a whole-curve read that is cut short still gets the curve\'s first minute on its own', async () => {
+  const { db, state, logger } = world();
+  state.curve.add('MintG');
+  state.cutCurve = true;
+  state.pools = [['PoolG', 'MintG']];
+  await logger.tick();
+  const g = screenOf(db, 'PoolG');
+  assert.equal(g.facts.graduation.complete, false);
+  assert.equal(g.facts.curve.read, true);
+  assert.equal(g.status, 'unknown'); // the curve check cannot pass on a partial read
+});
+
+test('buyers\' histories are not read for a pool its maker can pull', async () => {
+  const { db, state, logger } = world();
+  state.pools = [['PoolA', 'MintA']];
+  await logger.tick();
+  assert.equal(state.pnlCalls, 0);
+  assert.deepEqual(screenOf(db, 'PoolA').facts.fingerprint.history, { skipped: 'pullable' }); // skipped, never shown as "no veterans"
+  assert.equal(db.snapshotGet('PoolA', 't0').packet.buyer_profiles.skipped, 'pullable');
+});
+
+test('a curve that ran longer than one request allows is read back in steps, and running out of pages is a cut-short read', async () => {
+  const mk = (ageDays, pagesAllowed) => {
+    const db = openDb(':memory:');
+    const clock = memoryDbClock(T);
+    const local = structuredClone(cfg);
+    local.curve.fullPages = pagesAllowed;
+    local.curve.soldByVenue = { 'pump-fun': 0.06 * SUPPLY }; // Dev in the oldest window, one late buyer in the newest
+    const windows = [];
+    const curveCreated = T - ageDays * 86_400_000;
+    const row = (w, t, amount) => ({ block_timestamp: new Date(t).toISOString(), block_number: 1, tx_from_address: w, kind: 'buy', from_token_address: SOL, to_token_address: 'MintG',
+      from_token_amount: '1', to_token_amount: String(amount), volume_in_usd: '70', tx_hash: `${w}-${t}` });
+    const cg = {
+      calls: () => 0,
+      megafilter: async (p) => ({ ok: true, status: 200, body: { data: p.page === 1 ? [{ attributes: { address: 'PoolG', name: 'G / SOL', pool_created_at: new Date(T - 200_000).toISOString(), reserve_in_usd: '40000' },
+        relationships: { base_token: { data: { id: 'solana_MintG' } }, quote_token: { data: { id: `solana_${SOL}` } }, dex: { data: { id: 'pumpswap' } } } }] : [] } }),
+      poolsMulti: async (_n, addrs) => ({ ok: true, status: 200, body: { data: addrs.map((a) => ({ attributes: { address: a, quote_token_balance: '100', quote_token_price_usd: '150' } })) } }),
+      tokenInfo: async () => ({ ok: true, status: 200, body: { data: { attributes: { developer_address: null, mint_authority: 'no', freeze_authority: 'no' } } } }),
+      tokenPools: async () => ({ ok: true, status: 200, body: { data: [{ attributes: { address: 'CurveG', pool_created_at: new Date(curveCreated).toISOString() }, relationships: { dex: { data: { id: 'pump-fun' } } } }] } }),
+      tradesRange: async (_n, pool, from, to) => {
+        if (pool !== 'CurveG') return { rows: [row('PoolBuyer', from * 1000 + 3000, 1_000_000)], pages: 1, truncated: false, error: null };
+        if (to - from > 30 * 86_400) return { rows: [], pages: 0, truncated: true, error: 400 }; // what the API does with a longer window
+        windows.push(Math.round((to - from) / 86_400));
+        const inFirstMinute = from * 1000 <= curveCreated + 1000;
+        return { rows: inFirstMinute ? [row('Dev', curveCreated + 1000, 0.05 * SUPPLY), row('Late', T - 300_000, 0.01 * SUPPLY)].filter((r) => Date.parse(r.block_timestamp) >= from * 1000 && Date.parse(r.block_timestamp) <= to * 1000)
+          : [row('Late', T - 300_000, 0.01 * SUPPLY)].filter((r) => Date.parse(r.block_timestamp) >= from * 1000 && Date.parse(r.block_timestamp) <= to * 1000), pages: 1, truncated: false, error: null };
+      },
+      walletPnl: async () => ({ ok: true, status: 200, body: { data: { attributes: { total_realized_pnl_usd: '1', total_unrealized_pnl_usd: '0', total_tokens: 3, token_stats: [] } } } }),
+    };
+    const sol = {
+      mintAccount: async () => ({ ok: true, program: 'token', supply: SUPPLY, decimals: 6, mint_authority: null, freeze_authority: null, extensions: [], hostile_extensions: [] }),
+      tokenBalances: async (_m, _p, wallets) => ({ ok: true, wallets: wallets.map((w) => ({ w, balance: 0 })) }),
+      pumpswapPool: async () => ({ ok: true, index: 0, creator: 'PumpAuthority', creator_keypair: false, lp_mint: 'Lp', lp_supply: '1000', coin_creator: 'Dev', pool_accounts: [] }),
+      lpState: async () => ({ ok: true, mint_supply: '0', holder_balance: '0', pool_balances: [] }),
+    };
+    return { db, windows, logger: createLogger({ cg, sol, db, cfg: local, version: { screener: 'test', packet: 6 }, now: clock.now }) };
+  };
+
+  const full = mk(55, 6);
+  await full.logger.tick();
+  const g = screenOf(full.db, 'PoolG').facts.graduation;
+  assert.deepEqual(full.windows, [29, 26]); // two steps back, each within what one request allows
+  assert.deepEqual([g.complete, g.traders], [true, 2]);
+  assert.equal(screenOf(full.db, 'PoolG').status, 'passed');
+
+  const short = mk(200, 3); // seven windows needed, three pages allowed
+  await short.logger.tick();
+  const s = screenOf(short.db, 'PoolG');
+  assert.equal(s.facts.graduation.complete, false);
+  assert.equal(s.facts.curve.read, true); // the curve's first minute is still read on its own
+  assert.equal(s.status, 'unknown');
+});
+
+test('a curve answer that comes back short is not a whole curve, even when nothing says it was cut', () => {
+  // 400 rows, no "more pages" marker, biggest wallet 12%: it looks clean, and only 20% of the supply is accounted for.
+  const short = graduate(packet({ first: crowd() }), { rows: [buy('Mid', 0.12 * SUPPLY, 5, -5), buy('Other', 0.08 * SUPPLY, 4, -4)], holders: { net_all: 0.2 * SUPPLY } });
+  short.cohort_balances.wallets.push({ w: 'Mid', balance: 0 }, { w: 'Other', balance: 0 });
+  const r = run(short);
+  assert.deepEqual([r.facts.graduation.read, r.facts.graduation.adds_up, r.facts.graduation.complete], [true, false, false]);
+  assert.equal(r.result.checks.curve_holders.state, 'unread');
+  assert.equal(r.result.status, 'unknown');
+
+  // A launchpad we have no figure for: readable, can fail, cannot pass.
+  const other = graduate(packet({ first: crowd() }), { rows: [buy('Mid', 0.12 * SUPPLY, 5, -5)] });
+  other.cohort_balances.wallets.push({ w: 'Mid', balance: 0 });
+  other.curve_holders.dex = 'meteora-dbc';
+  assert.equal(run(other).facts.graduation.adds_up, null);
+  assert.equal(run(other).result.checks.curve_holders.state, 'unread');
+  const otherWhale = graduate(packet({ first: crowd() }), { rows: [buy('Whale', 0.4 * SUPPLY, 5, -5)] });
+  otherWhale.curve_holders.dex = 'meteora-dbc';
+  assert.equal(run(otherWhale).result.checks.curve_holders.state, 'fail');
+
+  // On a partial read the creator's own figure is left empty: its first buy is the oldest trade, the first one lost.
+  const cut = graduate(packet({ first: crowd() }), { rows: [buy('Mid', 0.12 * SUPPLY, 5, -5)], truncated: true });
+  assert.equal(run(cut).facts.graduation.creator_share, null);
+});
+
+test('a pool account that will not read is given up on after three tries, and stored as unread', async () => {
+  const db = openDb(':memory:');
+  const clock = memoryDbClock(T);
+  let reads = 0;
+  const cg = {
+    calls: () => 0,
+    megafilter: async (p) => ({ ok: true, status: 200, body: { data: p.page === 1 ? [{ attributes: { address: 'PoolX', name: 'X / SOL', pool_created_at: new Date(clock.now() - 200_000).toISOString(), reserve_in_usd: '9000' },
+      relationships: { base_token: { data: { id: 'solana_MintX' } }, quote_token: { data: { id: `solana_${SOL}` } }, dex: { data: { id: 'pumpswap' } } } }] : [] } }),
+    poolsMulti: async (_n, addrs) => ({ ok: true, status: 200, body: { data: addrs.map((a) => ({ attributes: { address: a, quote_token_balance: '30', quote_token_price_usd: '150' } })) } }),
+  };
+  const sol = { pumpswapPool: async () => { reads++; return { ok: false, error: 'pool layout did not match' }; } };
+  const logger = createLogger({ cg, sol, db, cfg: structuredClone(cfg), version: { screener: 'test', packet: 6 }, now: clock.now });
+  for (let i = 0; i < 5; i++) { await logger.tick(); clock.advance(120_000); }
+  assert.equal(reads, 3);
+  assert.deepEqual([db.poolGet('PoolX').admitted, db.poolGet('PoolX').reason], [0, 'maker-unread']);
+});
+
+test('whole-curve reads stop at their daily allowance, and the curve is then unread', async () => {
+  const { db, state, logger, cfg: local } = world();
+  local.curve.pagesPerDay = 2;
+  for (let i = 0; i < 2; i++) db.logCall({ at: new Date(T).toISOString(), vendor: 'coingecko', endpoint: 'curve_trades', status: 200 });
+  state.curve.add('MintG');
+  state.pools = [['PoolG', 'MintG']];
+  await logger.tick();
+  const g = screenOf(db, 'PoolG');
+  assert.equal(g.facts.graduation.read, false);
+  assert.equal(g.facts.graduation.error, 'daily-cap');
+  assert.equal(g.status, 'unknown');
 });

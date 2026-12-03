@@ -1,7 +1,7 @@
 // The logger: find new pools, drop the ones with too little real money, take a snapshot of the rest,
-// run the six checks, and store everything. One pass is a "tick".
+// run the seven checks, and store everything. One pass is a "tick".
 import { BudgetError } from './coingecko.mjs';
-import { deriveFacts, earlyBuyers } from './features.mjs';
+import { deriveFacts, earlyBuyers, curveWallets } from './features.mjs';
 import { screen, reasonText } from './screener.mjs';
 
 const stripNet = (id, network) => (typeof id === 'string' && id.startsWith(network + '_') ? id.slice(network.length + 1) : id ?? null);
@@ -52,6 +52,13 @@ export function realMoneyUsd(attrs) {
 export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = () => {} }) {
   const network = cfg.network;
   const iso = () => new Date(now()).toISOString();
+  const makerFails = new Map(); // pools whose own account would not read, and how many times
+
+  // A read that fails becomes { ok: false }, never an exception: one bad read must not cost the rest of the look.
+  const guarded = async (fn) => {
+    try { return await fn(); }
+    catch (e) { if (e instanceof BudgetError) throw e; return { ok: false, error: e?.message ?? 'failed' }; }
+  };
 
   // 1. Find pools we have not seen. Newest first, page until a whole page is already known.
   async function discover() {
@@ -115,9 +122,23 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
         else if (attrs.launchpad_details && attrs.launchpad_details.completed === false) reason = 'bonding-curve';
         else if (!cfg.knownQuotes[ref.quote_mint]) reason = 'unknown-quote';
         else if (money === null) reason = 'balance-unread';
-        else if (money < cfg.floorUsd) reason = 'under-floor';
-        else if (room <= 0) reason = 'daily-cap';
-        const ok = reason === null;
+        else if (money < cfg.floorUsd) {
+          // Under the floor. A pool that came off a bonding curve is still in: it starts small by design.
+          // Only the pool's own account can say which it is. If that read fails, the pool waits for the next tick.
+          reason = 'under-floor';
+          if (ref.dex === 'pumpswap' && money >= cfg.graduateFloorUsd) {
+            const made = await guarded(() => sol.pumpswapPool(ref.pool, ref.mint));
+            if (!made.ok) {
+              // Tried again on the next ticks. After three failures it is stored as unread, so it stops costing reads.
+              errors++;
+              const tries = (makerFails.get(ref.pool) ?? 0) + 1;
+              if (tries < 3) { makerFails.set(ref.pool, tries); continue; }
+              reason = 'maker-unread';
+            } else if (made.creator_keypair === false) reason = room <= 0 ? 'daily-cap' : 'graduate';
+            makerFails.delete(ref.pool);
+          }
+        } else if (room <= 0) reason = 'daily-cap';
+        const ok = reason === null || reason === 'graduate';
         const stored = db.poolPut({ ...ref, first_seen_at: iso(), real_money_usd: money, admitted: ok, reason });
         if (ok && stored) { room--; admitted.push({ ref, attrs }); }
       }
@@ -151,11 +172,33 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     return { wallets, capped };
   }
 
-  // A read that fails becomes { ok: false }, never an exception: one bad read must not cost the rest of the look.
-  const guarded = async (fn) => {
-    try { return await fn(); }
-    catch (e) { if (e instanceof BudgetError) throw e; return { ok: false, error: e?.message ?? 'failed' }; }
-  };
+  // Trades over a stretch that may be longer than the 30 days one request allows. Read newest first, a window at a
+  // time, until the start is reached or the page allowance runs out. Running out is a cut-short read, never a full one.
+  // Rows come newest first inside a window, so a cut-short read is missing the oldest trades.
+  // Windows share their edge second, and a row seen twice is counted once.
+  async function longRange(pool, from, to, maxPages) {
+    const span = cfg.curve.maxWindowSec;
+    const dayStart = new Date(now()); dayStart.setUTCHours(0, 0, 0, 0);
+    const rows = [], seen = new Set();
+    let pages = 0, end = to;
+    while (end > from) {
+      if (pages >= maxPages) return { rows, pages, truncated: true, error: null };
+      const left = cfg.curve.pagesPerDay - db.callsSince('coingecko', 'curve_trades', dayStart.toISOString());
+      if (left <= 0) return { rows, pages, truncated: true, error: 'daily-cap' };
+      const start = Math.max(from, end - span);
+      const a = await cg.tradesRange(network, pool, start, end, { perPage: cfg.snapshot.perPage, maxPages: Math.min(maxPages - pages, left), endpoint: 'curve_trades' });
+      for (const r of a.rows) {
+        const key = `${r.tx_hash}|${r.tx_from_address}|${r.from_token_address}|${r.to_token_address}|${r.from_token_amount}|${r.to_token_amount}`;
+        if (!seen.has(key)) { seen.add(key); rows.push(r); }
+      }
+      pages += Math.max(a.pages, 1); // a window that came back empty still cost a call
+      if (a.error) return { rows, pages, truncated: true, error: a.error };
+      if (a.truncated) return { rows, pages, truncated: true, error: null };
+      end = start;
+      if (start === from) break;
+    }
+    return { rows, pages, truncated: false, error: null };
+  }
 
   // Every pool the token trades in, cut down. A launchpad's bonding curve shows up here as a pool of its own.
   async function tokenPools(mint) {
@@ -204,16 +247,43 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     else pools = await guarded(() => tokenPools(ref.mint));
     if (!pools.ok) errors.token_pools = pools.error;
     const curvePool = pools.ok ? pools.pools.find((p) => p.address !== ref.pool && cfg.discovery.excludeDexes.includes(p.dex)) ?? null : null;
-    let curveFirst = null;
+    // The whole curve is read as well, to see what each wallet left it with. When that read is complete, the
+    // curve's first minute is simply its earliest rows. When it is cut short, the first minute is read on its own.
+    let curveFirst = null, curveHolders = null;
+    const firstMinuteRead = async (from) => {
+      const to = Math.min(from + cfg.curve.firstWindowSec, until);
+      const a = await cg.tradesRange(network, curvePool.address, from, to, { perPage: w.perPage, maxPages: cfg.curve.tradePages });
+      return { pool: curvePool.address, dex: curvePool.dex, from, to, pages: a.pages, truncated: a.truncated, error: a.error, rows: a.rows.map(compactTrade) };
+    };
     if (t0?.trades?.curve_first && !t0.trades.curve_first.error) curveFirst = { ...t0.trades.curve_first, reused_from: 't0' };
-    else if (curvePool) {
+    if (t0?.curve_holders && !t0.curve_holders.error) curveHolders = { ...t0.curve_holders, reused_from: 't0' };
+    if (curvePool && (!curveFirst || !curveHolders)) {
       const from = sec(Date.parse(curvePool.created_at));
-      if (Number.isFinite(from)) {
-        const to = Math.min(from + cfg.curve.firstWindowSec, until);
-        const a = await cg.tradesRange(network, curvePool.address, from, to, { perPage: w.perPage, maxPages: cfg.curve.tradePages });
-        curveFirst = { pool: curvePool.address, dex: curvePool.dex, from, to, pages: a.pages, truncated: a.truncated, error: a.error, rows: a.rows.map(compactTrade) };
-      } else curveFirst = { pool: curvePool.address, dex: curvePool.dex, error: 'created-at-unread', rows: [] };
+      if (!Number.isFinite(from)) {
+        curveFirst ??= { pool: curvePool.address, dex: curvePool.dex, error: 'created-at-unread', rows: [] };
+        curveHolders ??= { pool: curvePool.address, dex: curvePool.dex, error: 'created-at-unread', wallets: [] };
+      } else {
+        if (!curveHolders) {
+          const to = Math.min(Math.max(created, from) + 5, until); // the curve stops trading when the pool is made
+          const a = await longRange(curvePool.address, from, to, cfg.curve.fullPages);
+          const rows = a.rows.map(compactTrade);
+          // Totals are worked out over every wallet; only the biggest holders are kept one by one.
+          const all = a.error ? [] : curveWallets(rows, ref.mint);
+          const holding = all.filter((x) => x.net > 0);
+          curveHolders = { pool: curvePool.address, dex: curvePool.dex, from, to, pages: a.pages, truncated: a.truncated, error: a.error,
+            trades: rows.length, traders: all.length, holders: holding.length, net_total: holding.reduce((sum, x) => sum + x.net, 0),
+            net_all: all.reduce((sum, x) => sum + x.net, 0), // everything bought on the curve less everything sold back to it
+            wallets: all.slice(0, cfg.curve.holdersKept) };
+          if (!curveFirst && !a.error && !a.truncated) {
+            const end = from + cfg.curve.firstWindowSec;
+            curveFirst = { pool: curvePool.address, dex: curvePool.dex, from, to: Math.min(end, to), pages: 0, truncated: false, error: null, from_full_read: true,
+              rows: rows.filter((r) => sec(Date.parse(r.t)) <= end) };
+          }
+        }
+        curveFirst ??= await firstMinuteRead(from);
+      }
       if (curveFirst.error) errors.trades_curve = curveFirst.error;
+      if (curveHolders.error) errors.curve_holders = curveHolders.error;
     }
 
     const mint = await sol.mintAccount(ref.mint);
@@ -232,8 +302,17 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     const buyers = first.error ? [] : earlyBuyers(first.rows, curveFirst && !curveFirst.error ? curveFirst.rows : [], ref.mint);
     let balances = { ok: false, error: 'not read' };
     if (!first.error && mint.ok) {
-      const wallets = buyers.slice(0, w.cohortMax).map((b) => b.w);
-      balances = wallets.length ? await sol.tokenBalances(ref.mint, mint.program, wallets) : { ok: true, wallets: [] };
+      const early = buyers.slice(0, w.cohortMax).map((b) => b.w);
+      balances = early.length ? await sol.tokenBalances(ref.mint, mint.program, early) : { ok: true, wallets: [] };
+      // The biggest holders at graduation that are not among the early buyers are read on their own,
+      // so a failure there cannot cost the early-buyers reading.
+      const known = new Set(early);
+      const extra = curveHolders && !curveHolders.error ? curveHolders.wallets.filter((x) => x.net > 0).slice(0, cfg.curve.holdersChecked).map((x) => x.w).filter((x) => !known.has(x)) : [];
+      if (balances.ok && extra.length) {
+        const more = await guarded(() => sol.tokenBalances(ref.mint, mint.program, extra));
+        if (more.ok && Array.isArray(more.wallets)) balances = { ...balances, wallets: [...balances.wallets, ...more.wallets] };
+        else errors.graduation_balances = more.error ?? 'malformed';
+      }
     }
     if (!balances.ok) errors.cohort_balances = balances.error;
 
@@ -252,8 +331,15 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       if (!first.error) {
         const rec = db.buyersSeenBefore(checked, ref.pool, createdIso);
         repeat = { pools: rec.pools, since: rec.since, checked: checked.length, wallets: checked.filter((x) => rec.seen.has(x)).map((x) => ({ w: x, n: rec.seen.get(x) })) };
-        try { profiles = await buyerProfiles(buyers); }
-        catch (e) { if (e instanceof BudgetError) throw e; errors.buyer_profiles = e.message; }
+        // A pool its maker can pull is already screened out, so its buyers' histories are not paid for.
+        const digits = (v) => typeof v === 'string' && /^\d+$/.test(v);
+        const pullable = pumpswap?.ok && pumpswap.creator_keypair === true && lp?.ok && digits(lp.mint_supply) && digits(lp.holder_balance)
+          && BigInt(lp.mint_supply) > 0n && Number(BigInt(lp.holder_balance)) / Number(BigInt(lp.mint_supply)) >= cfg.screener.lpHeldMaxShare;
+        if (pullable) profiles = { wallets: [], skipped: 'pullable' };
+        else {
+          try { profiles = await buyerProfiles(buyers); }
+          catch (e) { if (e instanceof BudgetError) throw e; errors.buyer_profiles = e.message; }
+        }
       }
     }
 
@@ -289,6 +375,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       top_holders: th ? { last_updated_at: th.last_updated_at ?? null,
         holders: list(th.holders).map((h) => ({ rank: h.rank, address: h.address, label: h.label ?? null, amount: h.amount, percentage: h.percentage })) } : null,
       trades: { first, curve_first: curveFirst },
+      curve_holders: curveHolders,
       mint_account: mint,
       pumpswap, lp,
       liquidity_events: events,
@@ -314,6 +401,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       toStore = { ...packet, trades: tr };
       for (const k of ['buyer_profiles', 'repeat_buyers']) if (packet[k]?.reused_from) toStore[k] = { ...packet[k], wallets: [] };
       if (packet.token_pools?.reused_from) toStore.token_pools = { ...packet.token_pools, pools: [] };
+      if (packet.curve_holders?.reused_from) toStore.curve_holders = { ...packet.curve_holders, wallets: [] };
     }
     // Our own records, written only together with a stored look:
     // this pool's biggest early buyers and its maker (first look), and anyone seen taking liquidity out (later looks).

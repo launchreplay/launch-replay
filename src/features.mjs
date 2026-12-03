@@ -171,6 +171,7 @@ export function deriveFacts(packet, cfg) {
       creator_bought_share: curveRead && creator ? share(curveCreator?.bought ?? 0) : null,
       creator_holds_share: curveCreator && balanceOf.has(creator) ? share(balanceOf.get(creator)) : null,
     },
+    graduation: graduation(packet, cfg, b, supply, creator),
     liquidity: liquidity(packet, b, num(pd?.quote_token_price_usd)),
     maker_record: makerRecord(packet),
     flow: {
@@ -189,6 +190,65 @@ export function deriveFacts(packet, cfg) {
     cohort: buyers.slice(0, 20).map((x) => ({ w: x.w, bought: x.bought, balance: balanceOf.has(x.w) ? balanceOf.get(x.w) : null })),
     // Recorded, not judged: none of this changes the result of a look.
     fingerprint: safeFingerprint(packet, cfg, { buyers, boughtBy, firstBase, balanceOf, supply, rows: firstRead ? firstRows : null, creator }),
+  };
+}
+
+// Every wallet that traded on a bonding curve, with what it bought and sold there. Every token in circulation when a
+// token graduates was bought from the curve, so bought minus sold is what the wallet left the curve with.
+// (Tokens passed on to another wallet still count against the wallet that bought them.)
+export function curveWallets(rows, mint) {
+  const by = new Map();
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const s = r ? tradeSide(r, mint) : null;
+    if (!s || !(s.base > 0) || typeof r.w !== 'string') continue;
+    const cur = by.get(r.w) ?? { w: r.w, bought: 0, sold: 0, buys: 0, sells: 0, first: r.t ?? null };
+    if (s.side === 'buy') { cur.bought += s.base; cur.buys++; } else { cur.sold += s.base; cur.sells++; }
+    if (r.t && (!cur.first || r.t < cur.first)) cur.first = r.t;
+    by.set(r.w, cur);
+  }
+  return [...by.values()].map((x) => ({ ...x, net: x.bought - x.sold })).sort((p, q) => q.net - p.net);
+}
+
+// Who held what when the token left its bonding curve, and what those wallets hold now.
+function graduation(packet, cfg, b, supply, creator) {
+  const ch = packet.curve_holders;
+  if (!ch || typeof ch !== 'object') return { read: false, complete: false, error: null };
+  const wallets = Array.isArray(ch.wallets) ? ch.wallets.filter((x) => x && typeof x.w === 'string' && Number.isFinite(x.net)) : [];
+  const read = !ch.error && wallets.length > 0;
+  if (!read) return { read: false, complete: false, error: ch.error ?? null };
+  // An answer can come back short without saying so. The read only counts as whole when everything bought on the
+  // curve, less everything sold back to it, adds up to what that launchpad's curve sells before a token graduates.
+  const sold = num(ch.net_all) ?? wallets.reduce((s, x) => s + x.net, 0);
+  const expected = num(cfg.curve.soldByVenue?.[ch.dex]);
+  const addsUp = expected !== null && expected > 0 ? Math.abs(sold - expected) / expected <= cfg.curve.soldTolerance : null;
+  const complete = !ch.truncated && addsUp === true;
+  const share = (x) => (supply && Number.isFinite(x) ? x / supply : null);
+  const holders = wallets.filter((x) => x.net > 0).sort((p, q) => q.net - p.net);
+  const bal = packet.cohort_balances?.ok && Array.isArray(packet.cohort_balances.wallets)
+    ? new Map(packet.cohort_balances.wallets.filter((x) => x && typeof x.balance === 'number' && Number.isFinite(x.balance)).map((x) => [x.w, x.balance])) : new Map();
+  let checked = 0, leftWith = 0, heldNow = 0, gone = 0;
+  for (const h of holders) {
+    if (!bal.has(h.w)) continue;
+    checked++; leftWith += h.net; heldNow += bal.get(h.w);
+    if (bal.get(h.w) < h.net * 0.5) gone++;
+  }
+  const top = holders[0] ?? null;
+  const mine = creator ? wallets.find((x) => x.w === creator) ?? null : null;
+  return {
+    read, complete, error: null, truncated: ch.truncated === true,
+    sold_on_curve: sold, sold_expected: expected, adds_up: addsUp, // adds_up null: no figure for this launchpad, so never "complete"
+    // Counts and the total cover every wallet on the curve. The list itself holds the biggest holders only.
+    trades: num(ch.trades), traders: num(ch.traders) ?? wallets.length, holders: num(ch.holders) ?? holders.length,
+    left_curve_share: share(num(ch.net_total) ?? holders.reduce((s, x) => s + x.net, 0)), // about 0.79 on pump.fun when the whole curve was read
+    biggest: top ? { w: top.w, share: share(top.net), is_creator: creator ? top.w === creator : null, holds_now_share: bal.has(top.w) ? share(bal.get(top.w)) : null } : null,
+    top10_share: share(holders.slice(0, 10).reduce((s, x) => s + x.net, 0)),
+    // A creator missing from a list that was cut to the biggest holders left with less than any of them: unknown, and small.
+    // On a partial read the oldest trades are missing, and the creator's first buy is the oldest of all: no figure then.
+    creator_share: !creator ? null : mine && mine.net > 0 ? share(mine.net) : (complete && wallets.length >= (num(ch.traders) ?? 0) ? 0 : null),
+    creator_holds_now_share: creator && bal.has(creator) ? share(bal.get(creator)) : null,
+    // The biggest holders at graduation whose wallets we read: what they left the curve with, and what is still there.
+    checked, checked_left_curve_share: share(leftWith), checked_hold_now_share: checked ? share(heldNow) : null, checked_mostly_gone: checked ? gone : null,
+    minutes_on_curve: b.minutes_on_curve,
   };
 }
 
@@ -311,7 +371,8 @@ export function fingerprint(packet, cfg, { buyers, boughtBy, firstBase, balanceO
   // 1. What the biggest early buyers have done before, from CoinGecko's wallet history.
   let history = null;
   const bp = packet.buyer_profiles;
-  if (bp && Array.isArray(bp.wallets)) {
+  if (bp?.skipped) history = { skipped: bp.skipped }; // not read on purpose: no counts, and never zeros
+  else if (bp && Array.isArray(bp.wallets)) {
     const wallets = bp.wallets.filter((p) => p && boughtBy.has(p.w)).map((p) => {
       const read = !p.error && num(p.tokens) !== null;
       // CoinGecko counts SOL and stablecoins as traded tokens too. The figure we use has that profit taken out.

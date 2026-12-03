@@ -1,4 +1,4 @@
-// The six checks. No AI and no network: facts in, a result out.
+// The seven checks. No AI and no network: facts in, a result out.
 //
 // Each check ends in one of four states:
 //   pass    we read it and it is fine
@@ -13,21 +13,25 @@
 
 const pct = (x) => `${(x * 100).toFixed(1)}%`;
 
-export const CHECK_ORDER = ['liquidity_pullable', 'early_buyers', 'creator_bought', 'copy_paste_buyers', 'mint_freeze', 'real_money'];
+export const CHECK_ORDER = ['liquidity_pullable', 'curve_holders', 'early_buyers', 'creator_bought', 'copy_paste_buyers', 'mint_freeze', 'real_money'];
 
 export function screen(facts, cfg, version) {
   const s = cfg.screener;
   const checks = {};
 
-  // 1. Is there real money in the pool?
+  // 1. Is there real money in the pool? A pool that came off a bonding curve starts with what the launchpad put in,
+  //    so it only has to clear the small floor. A pool a wallet made, or one we could not place, needs the full one.
+  const floor = facts.born?.maker_is_wallet === false ? cfg.graduateFloorUsd : cfg.floorUsd;
   if (!facts.quote) {
     checks.real_money = { state: 'fail', reason: 'unknown-quote', note: 'The pool is not priced in SOL, USDC or USDT.' };
   } else if (facts.real_money_usd === null) {
     checks.real_money = { state: 'unread', note: 'The pool balance could not be read.' };
-  } else if (facts.real_money_usd < cfg.floorUsd) {
-    checks.real_money = { state: 'fail', reason: 'thin-pool', value: facts.real_money_usd, limit: cfg.floorUsd };
+  } else if (facts.born?.maker_is_wallet !== true && facts.born?.maker_is_wallet !== false && facts.real_money_usd >= cfg.graduateFloorUsd && facts.real_money_usd < cfg.floorUsd) {
+    checks.real_money = { state: 'unread', value: facts.real_money_usd, note: 'Enough for a pool that came off a curve, too little for one a wallet made, and we could not tell which this is.' };
+  } else if (facts.real_money_usd < floor) {
+    checks.real_money = { state: 'fail', reason: 'thin-pool', value: facts.real_money_usd, limit: floor };
   } else {
-    checks.real_money = { state: 'pass', value: facts.real_money_usd, limit: cfg.floorUsd };
+    checks.real_money = { state: 'pass', value: facts.real_money_usd, limit: floor };
   }
 
   // 2. Do the first-minute buyers still hold too much?
@@ -117,6 +121,23 @@ export function screen(facts, cfg, version) {
     checks.liquidity_pullable = { state: 'unread', value: L.maker_lp_share, note: 'Liquidity tokens exist, but we could not see who holds most of them.' };
   }
 
+  // 7. Did one wallet buy up the bonding curve?
+  //    Read from every trade on the curve: what each wallet bought there, less what it sold there.
+  //    A partial read can still show a wallet over the line, so it can fail. It cannot pass.
+  const G = facts.graduation, top = G?.biggest ?? null;
+  const cap = s.curveWalletMaxShare;
+  if (facts.curve?.expected === false) {
+    checks.curve_holders = { state: 'na', note: 'No bonding-curve stage.' };
+  } else if (G?.read && top && top.share !== null && top.share >= cap) {
+    checks.curve_holders = { state: 'fail', reason: top.is_creator ? 'curve-creator' : 'curve-one-wallet', value: top.share, limit: cap, holds_now: top.holds_now_share };
+  } else if (facts.curve?.expected !== true) {
+    checks.curve_holders = { state: 'unread', note: 'We could not tell whether there was a bonding-curve stage.' };
+  } else if (!G?.complete || top?.share === null || top?.share === undefined) {
+    checks.curve_holders = { state: 'unread', value: top?.share ?? null, note: 'The bonding-curve stage could not be read in full.' };
+  } else {
+    checks.curve_holders = { state: 'pass', value: top.share, limit: cap, top10: G.top10_share };
+  }
+
   const failed = CHECK_ORDER.filter((id) => checks[id].state === 'fail');
   const unread = CHECK_ORDER.filter((id) => checks[id].state === 'unread');
   const status = failed.length ? 'flagged' : unread.length ? 'unknown' : 'passed';
@@ -131,6 +152,8 @@ export function reasonText(result) {
   switch (result.reason) {
     case 'liquidity-pullable': return `One wallet holds ${pct(c.liquidity_pullable.value)} of the pool's liquidity and can take it out`;
     case 'liquidity-pulled': return c.liquidity_pullable.value > 0 ? `$${Math.round(c.liquidity_pullable.value).toLocaleString('en-US')} of liquidity was taken out` : 'The pool\'s liquidity has been taken out';
+    case 'curve-creator': return `The creator left the bonding curve with ${pct(c.curve_holders.value)} of the supply`;
+    case 'curve-one-wallet': return `One wallet left the bonding curve with ${pct(c.curve_holders.value)} of the supply`;
     case 'early-buyers': return `Early buyers hold ${pct(c.early_buyers.value)} of the supply`;
     case 'creator-bought': return 'The creator bought their own launch';
     case 'copy-paste-buyers': return `${c.copy_paste_buyers.value} wallets bought the same amount in the first minute`;
@@ -139,6 +162,6 @@ export function reasonText(result) {
     case 'token-rules': return 'The token has transfer rules that can be used against holders';
     case 'thin-pool': return 'Too little real money in the pool';
     case 'unknown-quote': return 'Not priced in SOL, USDC or USDT';
-    default: return result.status === 'passed' ? 'Passed all six checks' : 'Could not read everything, so no call';
+    default: return result.status === 'passed' ? 'Passed all seven checks' : 'Could not read everything, so no call';
   }
 }

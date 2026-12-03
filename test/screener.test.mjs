@@ -7,14 +7,14 @@ import { cfg, packet, buy, sell, crowd, holding, SUPPLY } from './helpers.mjs';
 const run = (p) => { const facts = deriveFacts(p, cfg); return { facts, result: screen(facts, cfg, 'test') }; };
 const nine = () => Array.from({ length: 9 }, (_, i) => buy(i + 1, (0.41 * SUPPLY) / 9, 1 + i * 0.3, 5 + i * 5));
 
-test('an ordinary launch passes all six checks', () => {
+test('an ordinary launch passes all seven checks', () => {
   const { facts, result } = run(packet({ first: crowd() }));
   assert.equal(result.status, 'passed');
   assert.equal(facts.early_buyers, 12);
   assert.ok(Math.abs(facts.held_onchain - 0.06) < 1e-9);
   assert.equal(facts.checked_bought_share, 1);
   assert.equal(facts.real_money_usd, 15000);
-  assert.equal(reasonText(result), 'Passed all six checks');
+  assert.equal(reasonText(result), 'Passed all seven checks');
 });
 
 test('nine wallets holding 41% is flagged, with the number in the reason', () => {

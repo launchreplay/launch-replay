@@ -2,30 +2,31 @@
 
 Who bought a new Solana token first, and are they still holding?
 
-Launch Replay watches new Solana pools from their first trade. A pool with at least $10k of real money in it gets six checks within a few minutes. If a check fails, the launch is flagged. Every result is stored, and later compared with what actually happened to the pool, including the pools that died.
+Launch Replay watches new Solana pools from their first trade. Every PumpSwap pool that came off a bonding curve, and every other pool with at least $10k of real money in it, gets seven checks within a few minutes. If a check fails, the launch is flagged. Every result is stored, and later compared with what actually happened to the pool, including the pools that died.
 
 This repository is the logger and the checks. The site, the AI judge and the report card are built on top of what this stores.
 
 Status: early. Built from 1 December 2026 for the CoinGecko × Superteam "Long Tail" hackathon. Nothing here is financial advice.
 
-## The six checks
+## The seven checks
 
 Each check ends as pass, fail, unread or not applicable. An unread check is never treated as a pass.
 
 | Check | What we read | Fails when |
 |---|---|---|
 | Someone can pull the liquidity | The pool's own account on Solana, which names the wallet that made the pool, and that wallet's share of the pool's liquidity tokens. Later looks also read who has taken liquidity out | One wallet holds half or more of the liquidity tokens, or liquidity has already been taken out |
+| One wallet bought up the bonding curve | Every trade on the token's bonding curve. What each wallet bought there, less what it sold there, is what it held when the token graduated | One wallet left the curve with 30% or more of the supply. It still fails if that wallet has sold since |
 | Early buyers hold too much | Every wallet that bought in the pool's first minute, and in the first minute of the bonding curve if the token came off one. Then what those wallets hold on Solana right now | They hold more than 30% of the supply |
 | The creator bought their own launch | The creator wallet, against the pool's first-minute buyers | The creator is one of them |
 | Copy-paste buyers | The sizes of first-minute buys | Five or more wallets bought the same amount, for 30% or more of the buying |
 | More tokens can be minted, or wallets frozen | The token's own account on Solana | A mint or freeze authority is live, or the token has transfer rules that can be used against holders |
-| Real money in the pool | The pool's SOL, USDC or USDT balance, in dollars | Under $10k, or priced in something else |
+| Real money in the pool | The pool's SOL, USDC or USDT balance, in dollars | Under $10k for a wallet-made pool, under $1k for a pool that came off a curve, or priced in something else |
 
 A launch is **flagged** if any check fails, **passed** if every check passes, and **unknown** if nothing failed but something could not be read.
 
 Most new pools in this universe are made by a wallet that keeps the liquidity, so most launches are flagged by the first check. That is what the data says, and it matches how most of them end. What separates the rest is the job of the report card.
 
-The numbers above are version `v0.5`, set by hand. They live in [`src/config.mjs`](src/config.mjs). A version is frozen once it has made calls on live data; changing a number means a new version, graded on its own.
+The numbers above are version `v0.6`, set by hand. They live in [`src/config.mjs`](src/config.mjs). A version is frozen once it has made calls on live data; changing a number means a new version, graded on its own.
 
 ## How a pool was born
 
@@ -36,7 +37,9 @@ How a pool can die depends on how it was made, so every look records it.
 | Made by a wallet | Somebody created the pool and put the money in themselves. They hold the liquidity tokens and can take the money back out | The PumpSwap pool account names its maker, and the maker is an ordinary wallet |
 | Off a bonding curve | The token was sold on a launchpad's curve first, then moved to a pool by the launchpad's program. The liquidity tokens are burned, so the pool can't be pulled. It can still be dumped | The pool was made by a program and records a coin creator, or CoinGecko lists the curve as one of the token's pools |
 
-For a token that came off a curve, people bought before the pool existed. We read the curve's first minute from CoinGecko and count those buyers as early buyers. If we know there was a curve and can't read it, the launch can't pass.
+A pool that came off a curve starts with whatever the launchpad put in. On pump.fun that is about 85 SOL, roughly $6k today. So a dollar floor would keep out exactly the pools that can't be pulled. They are all let in, and judged on who holds the token.
+
+For a token that came off a curve, people bought before the pool existed. We read every trade on the curve from CoinGecko. That gives who held what at graduation: the biggest wallet, the ten biggest, the creator. Then we read what those wallets hold on Solana now. The curve's first-minute buyers also count as early buyers. If we know there was a curve and can't read all of it, the launch can't pass. "All of it" is checked: what we read has to add up to the 793.1M tokens a pump.fun curve sells.
 
 We also keep our own record of who made each pool and who took liquidity out of each pool, so a new launch can be checked against what its maker did before.
 
@@ -57,6 +60,11 @@ A wallet's history is read once, at the launch. Nothing it does afterwards is ad
 ## Known limits
 
 - "Early buyers" means buyers in the first minute of the pool and of the bonding curve. People who bought later on the curve, before the pool existed, are not in that group.
+- Only PumpSwap graduates are let in under $10k. A graduate on another venue still needs $10k.
+- We only know how many tokens a curve sells for pump.fun. A curve on another launchpad can fail the curve check and can't pass it.
+- We read at most 3,000 trades of a bonding curve. A busier curve is a partial read: it can fail the curve check and can't pass it.
+- Holdings at graduation come from trades on the curve. Tokens a buyer passed to another wallet still count against the buyer.
+- Wallet histories are not read for a pool its maker can pull.
 - Who made a pool and who holds its liquidity tokens is read on PumpSwap only. On other venues that check is unread, so those launches can't pass yet.
 - CoinGecko lists liquidity being added or removed for PumpSwap and Meteora DAMM v2 pools only.
 - A maker who uses a fresh wallet for every pool has no history in our record.
