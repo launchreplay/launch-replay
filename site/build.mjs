@@ -59,7 +59,9 @@ function summary(pool) {
   const mine = looks.filter((l) => l.version === version);
   const first = mine.find((l) => l.stage === 't0') ?? mine[0], last = mine[mine.length - 1];
   const flaggedAt = mine.find((l) => l.status === 'flagged') ?? null;
-  const said = flaggedAt ?? last; // once flagged, a launch stays flagged
+  // What we said is what the first look said, which is also what the report card grades. A later look can add a flag.
+  // It never turns "couldn't read everything" into a pass.
+  const said = flaggedAt ?? first;
   let why = null;
   if (said.status === 'flagged') { try { why = reasonText({ status: said.status, reason: said.reason, checks: said.checks }); } catch { why = null; } }
   const graded = (outcomesBy.get(pool) ?? []).filter((o) => o.class !== 'missed');
@@ -70,6 +72,8 @@ function summary(pool) {
     status: said.status, reason: said.status === 'flagged' ? said.reason : null, why, unread,
     flagged_min: flaggedAt ? minutesIn(p, flaggedAt.at) : null, first_look_min: minutesIn(p, first.at),
     money: num(first.facts?.real_money_usd), held: num(first.facts?.held_onchain), bought: num(first.facts?.first_minute_bought_share),
+    // The share the early buyers hold is only a finding when that check came back as a pass or a fail. Unread, it can be an undercount.
+    held_read: ['pass', 'fail'].includes(first.checks?.early_buyers?.state),
     born: first.facts?.born?.route ?? null,
     outcome: latest ? { horizon: latest.horizon, class: latest.class, cause: latest.cause, money_ratio: latest.money_ratio } : null,
     looks: mine, first, last, said,
@@ -92,7 +96,7 @@ const board = {
   no_look: Math.max(0, count(seenDay, (r) => !!r.admitted) - day.length),
   passed: day.filter((s) => s.status === 'passed').length, unknown: day.filter((s) => s.status === 'unknown').length, flagged: day.filter((s) => s.status === 'flagged').length,
 };
-const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, m: s.money, h: s.held, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min,
+const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min,
   o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
 const SHOWN_FLAGGED = 300;
 const boardRows = [...day.filter((s) => s.status !== 'flagged'), ...day.filter((s) => s.status === 'flagged').slice(0, SHOWN_FLAGGED)].map(row);
@@ -105,8 +109,10 @@ const hero = emptied.sort((a, b) => b.money - a.money)[0] ?? null;
 const tailStart = since(3);
 const statusOf = new Map(all.map((s) => [s.pool, s.status]));
 const tail = q('SELECT pool, real_money_usd, reserve_usd, admitted FROM pools WHERE created_at >= ?', tailStart)
-  .map((p) => ({ usd: num(p.real_money_usd) ?? (num(p.reserve_usd) !== null ? p.reserve_usd / 2 : null), k: p.admitted ? statusOf.get(p.pool) ?? 'small' : 'small' }))
-  .filter((p) => p.usd !== null).sort((a, b) => b.usd - a.usd);
+  .map((p) => ({ usd: num(p.real_money_usd), k: p.admitted ? statusOf.get(p.pool) ?? 'small' : 'small' }));
+// A pool whose money we could not read has no bar. It is counted under the chart.
+const tailUnsized = tail.filter((p) => p.usd === null).length;
+const tailBars = tail.filter((p) => p.usd !== null).sort((a, b) => b.usd - a.usd);
 
 // ---------- the report card, one per version of the checks that has anything graded
 const versions = [...new Set(q('SELECT DISTINCT screener_version AS v FROM screens').map((r) => r.v))].sort(byVersion).reverse();
@@ -118,11 +124,14 @@ for (const v of versions) {
     if (card.all.n > 0) perHorizon[h] = card;
   }
   const span = q("SELECT MIN(at) AS a, MAX(at) AS b, COUNT(*) AS n FROM screens WHERE screener_version = ? AND stage = 't0'", v)[0];
-  // The newest version always has a card. An older one needs at least twenty launches, or it says nothing.
-  if (Object.keys(perHorizon).length && (v === versions[0] || span.n >= 20)) cards.push({ version: v, from: span.a, to: span.b, looks: span.n, horizons: perHorizon });
+  const graded = Math.max(0, ...Object.values(perHorizon).map((c) => c.all.graded));
+  if (Object.keys(perHorizon).length) cards.push({ version: v, from: span.a, to: span.b, looks: span.n, graded, horizons: perHorizon });
 }
-// Recently graded launches for the report card: what we said, and what happened.
-const gradedRecent = all.filter((s) => s.outcome).slice(0, 40).map(row);
+// The page "Report card" opens on is the newest version of the checks that has anything graded.
+const mainCard = cards.find((c) => c.graded > 0) ?? cards[0] ?? null;
+const cardFile = (c) => (c === mainCard ? 'report-card.html' : `report-card-${c.version}.html`);
+// Recently graded launches for a version's card: what that version said, and what happened.
+const gradedRecent = (version) => all.filter((s) => s.outcome && s.version === version).slice(0, 40).map(row);
 
 // ---------- one file per launch that has a page
 const cutoff = since(48);
@@ -155,6 +164,7 @@ function launchFile(s) {
       pulls: o.detail?.pulls ? { removes: num(o.detail.pulls.removes), removed_usd: num(o.detail.pulls.removed_usd), first_remove_min: num(o.detail.pulls.first_remove_min), by_maker: o.detail.pulls.by_maker ?? null } : null })),
     tape, tape_whole: t0?.trades?.first ? !t0.trades.first.truncated && !t0.trades.first.error : null,
     candles: candlesFor(s.pool),
+    limit_early: CONFIG.screener.earlyBuyersMaxShare,
   };
 }
 
@@ -170,15 +180,14 @@ for (const s of withPage) {
 }
 writeFileSync(join(out, 'data', 'index.json'), JSON.stringify(index));
 const heroData = hero ? launchFile(hero) : null;
-const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, versions: cards.map((c) => c.version), current: versions[0] };
+const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, versions: cards.map((c) => c.version), current: versions[0] ?? 'not set' };
 writeFileSync(join(out, 'index.html'), layout({ page: 'launches', title: 'Launch Replay: who bought first, and are they still holding?', ctx,
-  body: launchesPage({ board, rows: boardRows, hero: heroData, tail, shownFlagged: SHOWN_FLAGGED, checks: aboutChecks(CONFIG), ctx }) }));
+  body: launchesPage({ board, rows: boardRows, hero: heroData, tail: tailBars, tailUnsized, shownFlagged: SHOWN_FLAGGED, checks: aboutChecks(CONFIG), ctx }) }));
 writeFileSync(join(out, 'launch.html'), layout({ page: 'launch', title: 'One launch | Launch Replay', ctx, body: launchShell() }));
-cards.forEach((c, i) => {
-  const file = i === 0 ? 'report-card.html' : `report-card-${c.version}.html`;
-  writeFileSync(join(out, file), layout({ page: 'report', title: `Report card ${c.version} | Launch Replay`, ctx,
-    body: reportPage({ card: c, others: cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cards.indexOf(x) === 0 ? 'report-card.html' : `report-card-${x.version}.html` })), recent: i === 0 ? gradedRecent : [], ctx }) }));
-});
+for (const c of cards) {
+  writeFileSync(join(out, cardFile(c)), layout({ page: 'report', title: `Report card ${c.version} | Launch Replay`, ctx,
+    body: reportPage({ card: c, newest: cards[0], others: cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx }) }));
+}
 if (!cards.length) writeFileSync(join(out, 'report-card.html'), layout({ page: 'report', title: 'Report card | Launch Replay', ctx, body: reportPage({ card: null, others: [], recent: [], ctx }) }));
 console.log(`site built in ${out}`);
 console.log(`  store ${storePath}, last written ${lastTick}`);

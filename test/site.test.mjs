@@ -62,7 +62,7 @@ test('the site builds from a store, counts what is there, and never prints a hol
 
     const index = readFileSync(join(out, 'index.html'), 'utf8');
     // the sentence over the board is the count of what is in the store
-    assert.match(index, /we saw <b>4<\/b> new pools\. <b>3<\/b> had enough real money in them to check\. We screened out <b>1<\/b> of those\. <b>1<\/b> passed every check, and <b>1<\/b> had something we couldn't read/);
+    assert.match(index, /we saw <b>4<\/b> new pools with about \$5k or more in them\. <b>3<\/b> had enough real money in them to check\. We screened out <b>1<\/b> of those\. <b>1<\/b> passed every check, and <b>1<\/b> had something we couldn't read/);
     // a hostile token name is text on the page, never markup
     for (const [file, html] of pages(out)) {
       assert.ok(!html.includes('<img src=x'), `${file} carries the name as markup`);
@@ -80,7 +80,7 @@ test('the site builds from a store, counts what is there, and never prints a hol
     const card = readFileSync(join(out, 'report-card.html'), 'utf8');
     assert.match(card, /0 of 1 still standing/); // screened out
     assert.match(card, /1 of 1 still standing/); // passed
-    assert.match(card, /1 of 2 still standing, 1 more waiting for a grade/); // all of them
+    assert.match(card, /1 of 2 still standing. Not in that count: 1 waiting for a grade/); // all of them
 
     // one file per launch, and the hostile name is plain data in it
     const one = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));
