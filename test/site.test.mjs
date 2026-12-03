@@ -85,37 +85,49 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.equal(r.status, 0, r.stderr);
 
     const index = readFileSync(join(out, 'index.html'), 'utf8');
-    // the sentence over the board is the count of what is in the store
+    const board = readFileSync(join(out, 'launches.html'), 'utf8');
+    const rowOf = (html, pool) => html.split(`launch.html?p=${pool}`)[1]?.split('</a>')[0] ?? null;
+    const placeOf = (pool) => new RegExp(`class="lrow" href="launch\\.html\\?p=${pool}[A]+" data-s="(\\w+)"( hidden)?>`).exec(board)?.slice(1) ?? null;
+
+    // the landing page shows only launches that got through, never more than ten, and says how many there were
     assert.match(index, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours\./);
-    // the bar under it puts every checked launch in exactly one group
-    for (const part of ['Screened out <b>2</b>', 'Lost its money <b>2</b>', 'Second look missed <b>1</b>', 'Too new <b>1</b>', 'Got through <b>2</b>']) assert.ok(index.includes(part), part);
-    assert.match(index, /We saw 9 new pools with about \$5k or more in them and checked 8\. Not checked: 1 too small\./);
-    assert.match(index, / 1 of them passed all nine checks\. 1 had checks we couldn't read\./);
-    assert.match(index, /It isn't a buy signal/);
+    assert.equal(index.split('class="lrow"').length - 1, 2);
+    assert.ok(!/class="lrow"[^>]*data-s="(flagged|gone|wait|unjudged)"/.test(index));
+    assert.match(index, /href="launches\.html">See all 8 launches</);
+
+    // the full list puts every checked launch in exactly one group
+    assert.match(board, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours\./);
+    for (const part of ['Flagged <b>2</b>', 'Lost its money <b>2</b>', 'Second look missed <b>1</b>', 'Too new <b>1</b>', 'Got through <b>2</b>']) assert.ok(board.includes(part), part);
+    assert.match(board, /9 new pools with about \$5k or more in them, 8 checked\. Not checked: 1 too small\./);
+    assert.match(board, / 1 had no red flags\. 1 couldn't be fully checked\./);
+    assert.equal(board.split('class="lrow"').length - 1, 8);
+    // only launches that got through both looks are shown to begin with; each of the others sits behind its own chip
+    assert.deepEqual(placeOf('PoolPassed'), ['through', undefined]);
+    assert.deepEqual(placeOf('PoolDrained'), ['gone', ' hidden']);
+    assert.deepEqual(placeOf('PoolUnknown'), ['wait', ' hidden']);
+    assert.deepEqual(placeOf('PoolFlagged'), ['flagged', ' hidden']);
     // two looks by different versions of the checks are still compared: a hair under half is gone, and reads "49%", never "50%"
-    assert.match(index, /class="lrow" href="launch\.html\?p=PoolMixed[A]+" data-s="gone" hidden>/);
-    assert.ok(index.split('PoolMixed')[1].split('</a>')[0].includes('49% left at our second look. No check failed.'));
+    assert.deepEqual(placeOf('PoolMixed'), ['gone', ' hidden']);
+    assert.ok(rowOf(board, 'PoolMixedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('>49% left'));
+    assert.ok(rowOf(board, 'PoolDrainedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('>33% left'));
     // exactly half is through, and the unread check at its second look shows on its row
-    assert.match(index, /class="lrow" href="launch\.html\?p=PoolHalf[A]+" data-s="through">/);
-    assert.ok(index.split('PoolHalf')[1].split('</a>')[0].includes('Not fully read'));
-    // flagged only at the second look: screened out, with the minute of that look
-    assert.match(index, /class="lrow" href="launch\.html\?p=PoolLateFlag[A]+" data-s="flagged" hidden>/);
-    assert.ok(index.split('PoolLateFlag')[1].split('</a>')[0].includes('Screened out at minute 31'));
-    // a second look that never came is said as missed, and the launch is not listed as through or as waiting
-    assert.match(index, /class="lrow" href="launch\.html\?p=PoolMissed[A]+" data-s="unjudged" hidden>/);
-    assert.ok(index.split('PoolMissed')[1].split('</a>')[0].includes('We missed its second look.'));
-    // only the launch that got through both looks is shown to begin with; each of the others sits behind its own chip
-    assert.match(index, /class="lrow" href="launch\.html\?p=PoolPassed[A]+" data-s="through">/);
-    assert.match(index, /class="lrow" href="launch\.html\?p=PoolDrained[A]+" data-s="gone" hidden>/);
-    assert.match(index, /class="lrow" href="launch\.html\?p=PoolUnknown[A]+" data-s="wait" hidden>/);
-    assert.match(index, />33% left at our second look\. No check failed\./);
-    assert.match(index, /Second look still to come\./);
-    // with candles on record the opening frame draws the price: a peak of three times the first trade, a tenth at the end
+    assert.deepEqual(placeOf('PoolHalf'), ['through', undefined]);
+    assert.ok(rowOf(board, 'PoolHalfAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('pill fence'));
+    // flagged only at the second look: flagged, with the minute of that look
+    assert.deepEqual(placeOf('PoolLateFlag'), ['flagged', ' hidden']);
+    assert.ok(rowOf(board, 'PoolLateFlagAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('at minute 31'));
+    // a second look that never came is its own group: not through, and not waiting
+    assert.deepEqual(placeOf('PoolMissed'), ['unjudged', ' hidden']);
+    // a launch that could not be fully read is never shown with the clean call
+    assert.ok(!rowOf(board, 'PoolUnknownAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('pill solid'));
+    // every number on a row carries its own label
+    assert.ok(rowOf(board, 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('<small class="lbl">In the pool</small>$15k'));
+
+    // with candles on record the example card draws the price: a peak of three times the first trade, a tenth at the end
     assert.match(index, /its price, first hour/);
     // 1x is the first trade (the first minute's opening price of 1), so the peak is 3x even though that minute closed at 2
     assert.match(index, />Peak, 3\.0x</);
     assert.match(index, />under 0\.01x at minute 59</); // never "0.00x"
-    assert.match(index, /1x is its first trade\./);
     assert.ok(!index.includes('0.00x'));
     const pulled = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));
     assert.deepEqual([pulled.candles.length, pulled.candles[0].series, pulled.candles[0].rows.length], [1, 'm1', 4]);
@@ -127,10 +139,12 @@ test('the site builds from a store, counts what is there, and never prints a hol
       assert.ok(!/\bundefined\b|\bNaN\b|>null</.test(html), `${file} prints a hole`);
     }
     assert.ok(index.includes('&lt;img src=x onerror=alert(1)&gt;'));
-    // the flagged launch is on the page but hidden behind "Screened out"; the other two are shown
-    assert.match(index, /class="lrow" href="launch\.html\?p=PoolFlagged[A]+" data-s="flagged" hidden/);
-    // a launch that could not be fully read is never shown as a pass
-    assert.ok(!index.split('PoolUnknown')[1].split('</a>')[0].includes('pill solid'));
+
+    // the site speaks about the product, never as "we": no page and no script text says we, our or us
+    const said = (html) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'");
+    for (const [file, html] of pages(out)) assert.equal(/\b(we|our|ours|us)\b/i.exec(said(html))?.[0] ?? null, null, `${file} says "we"`);
+    const script = readFileSync(new URL('../site/assets/app.js', import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n').replace(/\/\/ [^\n]*/g, '');
+    assert.equal(/\b(we|our|ours|us)\b/i.exec(script)?.[0] ?? null, null, 'the page script says "we"');
 
     // the report card counts the two graded launches and leaves the third as waiting
     const card = readFileSync(join(out, 'report-card.html'), 'utf8');

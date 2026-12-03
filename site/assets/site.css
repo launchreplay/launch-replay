@@ -124,3 +124,20 @@ a.srow:hover { background: var(--surface-2); }
   .cmp-fill, .cmp-val, .cmp-ci, .rc-dot, .rc-link, .tailbar { transition: none !important; }
   .play .stage svg.draw, .play .ebrow .fill, .play .tape-buy, .play .tape-sell, .play .proof li { animation: none !important; }
 }
+
+/* rows: every number carries its own small label, so there is no header row to line up with */
+.lbl { display: block; font-size: 12px; font-weight: 400; color: var(--muted); line-height: 1.3; }
+.lrow .money { text-align: left; }
+.ebw { min-width: 0; }
+.eb::before { content: none !important; }
+.out small { margin-top: 1px; }
+.callkey { display: grid; gap: 6px; margin-top: 14px; font-size: 14.5px; color: var(--ink-2); }
+.callkey .pill { color: var(--ink); margin-right: 8px; }
+.more { margin-top: 16px; }
+.teaser .lede { margin-top: 6px; }
+.f-key { font-size: 13px; color: var(--muted); }
+.f-say { font-size: 15.5px; color: var(--ink); }
+@media (max-width: 760px) {
+  .lrow .ebw { grid-column: 1 / -1; grid-row: 4; }
+  .lrow .money { grid-column: 2; grid-row: 1; text-align: right; }
+}

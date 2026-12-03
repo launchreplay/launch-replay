@@ -16,9 +16,9 @@
   .replace(/The pool's liquidity has been taken out/, 'The money has been taken out of the pool')
   .replace(/left the bonding curve with/, 'came out of the launchpad sale holding')
   .replace(/A program made the pool and every liquidity token is burned\./, 'The launchpad made the pool, and nobody holds a key to take the money out.')
-  .replace(/No liquidity tokens exist and the money is still in the pool\./, 'Nobody holds a key to take the money out, and it is still there.')
+  .replace(/No liquidity tokens exist and the money is still in the pool\./, 'Nobody holds a key to take the money out, and it\'s still there.')
   .replace(/More than half of the pool's liquidity is locked for good, so nobody can take out half of it\./, 'More than half of the money is locked in for good.')
-  .replace(/No bonding-curve stage\./, 'It was not sold on a launchpad first.');
+  .replace(/No bonding-curve stage\./, 'It wasn\'t sold on a launchpad first.');
   const VENUES = { pumpswap: 'PumpSwap', 'meteora-damm-v2': 'Meteora DAMM v2', meteora: 'Meteora', raydium: 'Raydium', 'raydium-clmm': 'Raydium CLMM', orca: 'Orca' };
   const CG = '<a href="https://www.coingecko.com/en/api" rel="noopener">Powered by CoinGecko API</a>';
   const H_MIN = { h1: 60, h6: 360, h24: 1440, d3: 4320, d7: 10080 };
@@ -74,7 +74,7 @@
     try {
       const index = await loadIndex();
       if (Object.hasOwn(index, v)) { note.hidden = true; goLaunch(index[v]); return; }
-      note.textContent = 'No page for that address. We keep the last two days, plus older launches that weren\'t screened out.';
+      note.textContent = 'No page for that address. Pages stay up for two days, or longer if the launch wasn\'t flagged.';
     } catch { note.textContent = 'Couldn\'t load the launches. Try again in a moment.'; }
     note.hidden = false;
   });
@@ -83,7 +83,7 @@
   const filters = $('#filters');
   if (filters) {
     const rows = [...document.querySelectorAll('#rows .lrow')], empty = $('#empty'), note = $('#boardnote');
-    const EMPTY = { through: 'Nothing got through in the last 24 hours.', wait: 'Nothing is waiting on its second look.', gone: 'Nothing here.', unjudged: 'Nothing here.', flagged: 'Nothing was screened out in the last 24 hours.' };
+    const EMPTY = { through: 'Nothing got through in the last 24 hours.', wait: 'Nothing is waiting on its second look.', gone: 'Nothing here.', unjudged: 'Nothing here.', flagged: 'Nothing was flagged in the last 24 hours.' };
     const show = (f) => {
       let shown = 0;
       for (const r of rows) { const on = r.dataset.s === f; r.hidden = !on; if (on) shown++; }
@@ -99,16 +99,16 @@
   const POOL = /^[1-9A-HJ-NP-Za-km-z]{20,60}$/;
   function openLaunch(pool) {
     if (!root) return;
-    root.innerHTML = `<a class="back" href="index.html">← Back to launches</a><p class="lede" id="launch-wait" role="status">Loading this launch…</p>`;
+    root.innerHTML = `<a class="back" href="launches.html">← All launches</a><p class="lede" id="launch-wait" role="status">Loading this launch…</p>`;
     const fail = (msg) => { $('#launch-wait').textContent = msg; };
     if (!pool || !POOL.test(pool)) { fail('This link doesn\'t name a launch.'); return; }
-    loadLaunch(pool).then(render).catch(() => fail(SINGLE ? 'This preview has no page for that launch.' : 'No page for this launch. We keep the last two days, plus older launches that weren\'t screened out.'));
+    loadLaunch(pool).then(render).catch(() => fail(SINGLE ? 'This preview has no page for that launch.' : 'No page for this launch. Pages stay up for two days, or longer if the launch wasn\'t flagged.'));
   }
   if (SINGLE) {
-    const views = { home: $('#home'), report: $('#report'), agents: $('#agents'), launch: root };
+    const views = { home: $('#home'), board: $('#board-page'), report: $('#report'), agents: $('#agents'), launch: root };
     const show = (name) => {
       for (const [k, el] of Object.entries(views)) if (el) el.hidden = k !== name;
-      const NAV = { 'index.html': 'home', 'report-card.html': 'report', 'agents.html': 'agents' };
+      const NAV = { 'launches.html': 'board', 'report-card.html': 'report', 'agents.html': 'agents' };
       for (const a of document.querySelectorAll('.nav a')) { if (NAV[a.getAttribute('href')] === name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
     };
     const route = () => {
@@ -116,7 +116,8 @@
       if (h.startsWith('launch-')) { show('launch'); openLaunch(h.slice(7)); window.scrollTo(0, 0); }
       else if (h === 'report-card') { show('report'); window.scrollTo(0, 0); }
       else if (h === 'for-agents') { show('agents'); window.scrollTo(0, 0); }
-      else { show('home'); if (h && h !== 'launches') document.getElementById(h)?.scrollIntoView(); else window.scrollTo(0, 0); }
+      else if (h === 'all-launches') { show('board'); window.scrollTo(0, 0); }
+      else { show('home'); if (h && h !== 'home') document.getElementById(h)?.scrollIntoView(); else window.scrollTo(0, 0); }
     };
     // A link to another page of the site is turned into a view of this one.
     document.addEventListener('click', (e) => {
@@ -124,7 +125,7 @@
       if (!a) return;
       const href = a.getAttribute('href');
       const m = /^launch\.html\?p=([1-9A-HJ-NP-Za-km-z]{20,60})$/.exec(href);
-      const to = m ? `launch-${m[1]}` : href === 'index.html' ? 'launches' : /^report-card.*\.html$/.test(href) ? 'report-card' : href === 'agents.html' ? 'for-agents' : null;
+      const to = m ? `launch-${m[1]}` : href === 'index.html' ? 'home' : href === 'launches.html' ? 'all-launches' : /^report-card.*\.html$/.test(href) ? 'report-card' : href === 'agents.html' ? 'for-agents' : null;
       if (to === null) return;
       e.preventDefault();
       if (location.hash.slice(1) === to) route(); else location.hash = to;
@@ -137,12 +138,12 @@
     ['liquidity_pullable', 'Nobody can take the money out of the pool', (c) => (c.reason === 'liquidity-pulled' ? 'Money has been taken out of the pool' : `One wallet can take ${pct(c.value)} of the money out of the pool`)],
     ['curve_holders', 'No one wallet bought up the launchpad sale', (c) => `One wallet came out of the launchpad sale with ${pct(c.value)} of all the tokens`],
     ['linked_buyers', 'The first buyers weren\'t paid for by one wallet', (c) => `${c.value ?? 'Several'} of the first buyers were paid for by the same wallet`],
-    ['copy', 'No earlier launch under this name in our record', (c) => (c.value === 1 ? 'This name was launched once already in the day before' : `This name was launched ${c.value} times already in the day before`)],
-    ['early_buyers', (c) => `First buyers still hold ${pct(c.value)} of all the tokens`, (c) => `First buyers still hold ${pct(c.value)} of all the tokens, over our ${pct(c.limit)} limit`],
+    ['copy', 'No earlier launch under this name on record', (c) => (c.value === 1 ? 'This name was launched once already in the day before' : `This name was launched ${c.value} times already in the day before`)],
+    ['early_buyers', (c) => `First buyers still hold ${pct(c.value)} of all the tokens`, (c) => `First buyers still hold ${pct(c.value)} of all the tokens, over the ${pct(c.limit)} limit`],
     ['creator_bought', 'The creator didn\'t buy in the first minute', () => 'The creator bought their own launch'],
     ['copy_paste_buyers', 'No batch of same-size buys', (c) => `${c.value ?? 'Several'} wallets bought exactly the same amount`],
     ['mint_freeze', 'No new tokens can be minted, and no wallet can be frozen', () => 'More tokens can be minted, or wallets can be frozen'],
-    ['real_money', (c) => `${usd(c.value)} in the pool${c.limit ? `, over our ${usd(c.limit)} floor` : ''}`, (c) => `Only ${usd(c.value)} of real money in the pool`],
+    ['real_money', (c) => `${usd(c.value)} in the pool${c.limit ? `, over the ${usd(c.limit)} floor` : ''}`, (c) => `Only ${usd(c.value)} of real money in the pool`],
   ];
   const UNREAD = { liquidity_pullable: 'Who can take the money out', curve_holders: 'Who held what after the launchpad sale', linked_buyers: 'Whether the first buyers are one group', copy: 'Whether it copies an earlier name',
     early_buyers: 'What the early buyers hold', creator_bought: 'Whether the creator bought', copy_paste_buyers: 'Whether wallets bought the same amount', mint_freeze: 'Whether more can be minted', real_money: 'The money in the pool' };
@@ -151,31 +152,31 @@
   function ending(o) {
     if (!o) return null;
     const c = o.class;
-    if (c === 'emptied') return { cls: 'dead', head: o.cause === 'pulled' ? 'The liquidity was pulled.' : o.cause === 'sold-out' ? 'The pool was sold down to nothing.' : 'The pool was emptied.' };
-    if (c === 'pulled') return { cls: 'dead', head: 'Half the liquidity was pulled.' };
+    if (c === 'emptied') return { cls: 'dead', head: o.cause === 'pulled' ? 'The money was pulled out.' : o.cause === 'sold-out' ? 'The pool was sold down to nothing.' : 'The pool was emptied.' };
+    if (c === 'pulled') return { cls: 'dead', head: 'Half the money was pulled out.' };
     if (c === 'dumped') return { cls: 'dead', head: 'The price fell 80% or more.' };
     if (c === 'delisted') return { cls: '', head: 'CoinGecko dropped the pool.' };
     if (c === 'quiet') return { cls: '', head: 'It had gone quiet.' };
     if (c === 'standing') return { cls: 'alive', head: 'It was still standing.' };
-    if (c === 'missed') return { cls: 'pending', head: 'We missed this look.' };
-    if (c === 'unknown') return { cls: 'pending', head: 'We couldn\'t grade this look.' };
+    if (c === 'missed') return { cls: 'pending', head: 'This look was missed.' };
+    if (c === 'unknown') return { cls: 'pending', head: 'This look couldn\'t be graded.' };
     return { cls: '', head: 'Not graded.' };
   }
 
   // What happened, for the headline. Each ending gets its own words: losing the money is not the same as a fallen price.
   function after(last) {
     const at = H_AFTER[last.horizon];
-    if (last.class === 'emptied') return last.cause === 'pulled' ? 'the liquidity was pulled' : 'the pool was emptied';
-    if (last.class === 'pulled') return 'half the liquidity was pulled';
+    if (last.class === 'emptied') return last.cause === 'pulled' ? 'the money was pulled out' : 'the pool was emptied';
+    if (last.class === 'pulled') return 'half the money was pulled out';
     if (last.class === 'dumped') return 'the price fell 80% or more';
     if (last.class === 'delisted') return `CoinGecko had dropped the pool ${at}`;
     if (last.class === 'standing') return `it was still standing ${at}`;
     if (last.class === 'quiet') return 'it has gone quiet';
-    return `we couldn't grade it ${at}`;
+    return `it couldn't be graded ${at}`;
   }
   function headline(d, last) {
-    const said = d.status === 'flagged' ? 'We screened it out' : d.status === 'passed' ? 'It passed our checks' : 'We couldn\'t read everything';
-    if (!last) return d.status === 'flagged' ? `We screened it out at minute ${minute(d.flagged_min)}. It's too new to grade.` : d.status === 'passed' ? 'It passed our checks. It\'s too new to grade.' : 'We couldn\'t read everything, so this isn\'t a pass.';
+    const said = d.status === 'flagged' ? 'Flagged' : d.status === 'passed' ? 'No red flags' : 'Not every check could be read';
+    if (!last) return d.status === 'flagged' ? `Flagged at minute ${minute(d.flagged_min)}. Too new to grade.` : d.status === 'passed' ? 'No red flags. Too new to grade.' : 'Some checks couldn\'t be read, so this isn\'t a pass.';
     return `${said}, and ${after(last)}.`;
   }
 
@@ -207,7 +208,7 @@
     for (let i = 1; i < pts.length; i++) line += ` L${x(pts[i].m).toFixed(1)} ${y(pts[i - 1].c).toFixed(1)} L${x(pts[i].m).toFixed(1)} ${y(pts[i].c).toFixed(1)}`;
     const peak = pts.reduce((a, b) => (b.c > a.c ? b : a)), end = pts[pts.length - 1];
     const times = (v) => { const k = v / base; return k < 0.01 ? 'under 0.01x' : `${k.toFixed(k >= 10 ? 0 : k >= 1 ? 1 : 2)}x`; };
-    const baseSay = pts[0].m <= 1.5 ? '1x is its first trade' : `1x is its price at minute ${Math.round(pts[0].m)}, the first we have`;
+    const baseSay = pts[0].m <= 1.5 ? '1x is its first trade' : `1x is its price at minute ${Math.round(pts[0].m)}, the first on record`;
     const marks = looks.filter((l) => l.min !== null && l.min <= 60).map((l) => `<line class="head-l" x1="${x(l.min).toFixed(1)}" x2="${x(l.min).toFixed(1)}" y1="${top}" y2="${H - bottom}"></line>`).join('');
     return `<div><div class="strip-head"><span class="lab" style="--k: var(--s-price)">Price in its first hour <span class="hint">${baseSay}</span></span><span class="val">${times(end.c)}</span></div>
       <svg class="draw" viewBox="0 0 ${W} ${H}" role="img" aria-label="Price over the first hour. It peaked at ${times(peak.c)} at minute ${Math.round(peak.m)} and was at ${times(end.c)} at minute ${Math.round(end.m)}. ${baseSay}.">
@@ -216,7 +217,7 @@
         <path d="${line}" class="ln price"></path>
         <text class="vlabel" x="${Math.min(W - 60, Math.max(40, x(peak.m))).toFixed(1)}" y="${Math.max(11, y(peak.c) - 6).toFixed(1)}" text-anchor="middle">Peak, ${times(peak.c)}</text>
         ${[0, 15, 30, 45, 60].map((m) => `<text class="xlabel" x="${x(m).toFixed(1)}" y="${H - 6}" text-anchor="${m === 0 ? 'start' : m === 60 ? 'end' : 'middle'}">${m === 0 ? 'launch' : `${m} min`}</text>`).join('')}
-      </svg><p class="strip-note">Vertical lines: when we looked. Price data: ${CG}.</p></div>`;
+      </svg><p class="strip-note">Vertical lines: each look. Price data: ${CG}.</p></div>`;
   }
 
   function tapeChart(tape, whole) {
@@ -245,10 +246,10 @@
     const t30 = d.looks.find((l) => l.stage === 't30') ?? null;
     document.title = `${d.name} | Launch Replay`;
 
-    const pill = d.status === 'flagged' ? `<span class="pill flag">Screened out at minute ${minute(d.flagged_min)}</span>` : d.status === 'passed' ? '<span class="pill solid">Passed</span>' : '<span class="pill fence">Not fully read</span>';
+    const pill = d.status === 'flagged' ? `<span class="pill flag">Flagged at minute ${minute(d.flagged_min)}</span>` : d.status === 'passed' ? '<span class="pill solid">No red flags</span>' : '<span class="pill fence">Couldn\'t check everything</span>';
     const onPad = d.born?.minutes_on_curve ?? null;
     const born = d.born?.route === 'curve' ? `It was sold on a launchpad first${onPad !== null && onPad >= 1 ? `, for ${onPad >= 90 ? `${Math.round(onPad / 60)} hours` : `${Math.round(onPad)} minutes`}` : ''}.` : d.born?.route === 'direct' ? 'A wallet made the pool.' : '';
-    const lede = [d.why ? `${esc(tidy(d.why))}.` : '', first.money !== null ? `<b>${usd(first.money)}</b> in the pool at our first look, ${mins(first.min)} in.` : '', born].filter(Boolean).join(' ');
+    const lede = [d.why ? `${esc(tidy(d.why))}.` : '', first.money !== null ? `<b>${usd(first.money)}</b> in the pool at the first look, ${mins(first.min)} in.` : '', born].filter(Boolean).join(' ');
 
     // money in the pool at each time we looked
     const money = [];
@@ -262,7 +263,7 @@
     const proof = [];
     proof.push(`<li><p class="when">Minute ${minute(first.min)}</p><p class="head">First look.</p><p class="body">${first.early_buyers !== null ? `${first.early_buyers} wallets bought in the first minute.` : 'Couldn\'t read the first minute\'s trades.'}</p></li>`);
     for (const l of d.looks) {
-      if (l.status === 'flagged') { proof.push(`<li class="flagged"><p class="when">Minute ${minute(l.min)}</p><p class="head">Screened out.</p><p class="body">${esc(tidy(l.why ?? 'It failed a check'))}.</p></li>`); break; }
+      if (l.status === 'flagged') { proof.push(`<li class="flagged"><p class="when">Minute ${minute(l.min)}</p><p class="head">Flagged.</p><p class="body">${esc(tidy(l.why ?? 'It failed a check'))}.</p></li>`); break; }
     }
     if (t30 && t30 !== first) proof.push(`<li><p class="when">Minute ${minute(t30.min)}</p><p class="head">Second look.</p><p class="body">${t30.money !== null && first.money ? `${usd(t30.money)} in the pool${t30.money < first.money * 0.5 ? ', under half of what it had' : ''}.` : ''}${t30.held !== null && heldRead(t30) ? ` The first buyers still held ${pct(t30.held)} of all the tokens.` : ''}</p></li>`);
     for (const o of d.outcomes) {
@@ -279,29 +280,29 @@
       const c = latest.checks[key];
       if (!c) return '';
       if (c.state === 'fail') return `<li class="bad"><span class="mkc">!</span><span>${esc(tidy(failText(c)))}</span></li>`;
-      if (c.state === 'pass') return `<li><span class="mkc">✓</span><span>${esc(typeof passText === 'function' ? passText(c) : passText)}${c.note ? `<small>${esc(tidy(c.note))}</small>` : ''}</span></li>`;
-      if (c.state === 'unread') return `<li class="unk"><span class="mkc">?</span><span>${esc(UNREAD[key])}: not read<small>${esc(c.note ?? 'A read failed, so this is not a pass.')}</small></span></li>`;
-      return `<li class="na"><span class="mkc">–</span><span>${esc(UNREAD[key])}: doesn't apply${c.note ? `<small>${esc(c.note)}</small>` : ''}</span></li>`;
+      if (c.state === 'pass') return `<li><span class="mkc">✓</span><span>${esc(typeof passText === 'function' ? passText(c) : passText)}${c.note && tidy(c.note) !== c.note ? `<small>${esc(tidy(c.note))}</small>` : ''}</span></li>`;
+      if (c.state === 'unread') return `<li class="unk"><span class="mkc">?</span><span>${esc(UNREAD[key])}: couldn't be read<small>A read failed, so this doesn't count as clean.</small></span></li>`;
+      return `<li class="na"><span class="mkc">–</span><span>${esc(UNREAD[key])}: doesn't apply</span></li>`;
     }).join('');
 
-    root.innerHTML = `<a class="back" href="index.html">← Back to launches</a>
+    root.innerHTML = `<a class="back" href="launches.html">← All launches</a>
       <div class="t-head"><span class="av">${esc(d.name.charAt(0).toUpperCase())}</span>
         <div><h2>${esc(d.name)}</h2><p class="meta">Trading on ${esc(VENUES[d.dex] ?? d.dex)} since ${when(d.created_at)}</p></div>${pill}</div>
       <div class="say-wrap"><p class="say">${esc(headline(d, last))}</p><p class="lede">${lede}</p></div>
       <div class="t-grid">
         <section class="stage">
-          <div class="stage-head"><span class="strip-note">Its first hour, as we saw it</span><button class="linkbtn" type="button" id="replay">Play it again</button></div>
+          <div class="stage-head"><span class="strip-note">Its first hour, as recorded</span><button class="linkbtn" type="button" id="replay">Play it again</button></div>
           ${candles ? priceChart(candles.rows, d.created_at, d.looks) : ''}
-          ${money.length ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-pool)">Money in the pool <span class="hint">each time we looked</span></span><span class="val">${money[money.length - 1].short ?? money[money.length - 1].say}</span></div>
-            ${looksChart(money, { color: 'var(--s-pool)', label: 'Money in the pool each time we looked' })}
-            <p class="strip-note">The SOL or dollars in the pool. Dotted where we didn't look. Pool data: ${CG}.</p></div>` : ''}
-          ${heldRead(first) ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">What the first buyers still hold <span class="hint">share of all the tokens · our limit ${pct(limit)}</span></span><span class="val">${first.early_buyers ?? ''}${first.early_buyers !== null ? ' wallets' : ''}</span></div>
+          ${money.length ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-pool)">Money in the pool <span class="hint">at each look</span></span><span class="val">${money[money.length - 1].short ?? money[money.length - 1].say}</span></div>
+            ${looksChart(money, { color: 'var(--s-pool)', label: 'Money in the pool at each look' })}
+            <p class="strip-note">The SOL or dollars in the pool. Dotted between looks. Pool data: ${CG}.</p></div>` : ''}
+          ${heldRead(first) ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">What the first buyers still hold <span class="hint">share of all the tokens · limit ${pct(limit)}</span></span><span class="val">${first.early_buyers ?? ''}${first.early_buyers !== null ? ' wallets' : ''}</span></div>
             ${heldRead(first) ? ebBar(`At minute ${minute(first.min)}`, first.held, limit) : ''}${t30 && t30 !== first && heldRead(t30) ? ebBar(`At minute ${minute(t30.min)}`, t30.held, limit) : ''}
-            <p class="strip-note">${heldRead(first) ? 'Holdings read from Solana.' : 'We couldn\'t read what they still hold.'} The mark is our ${pct(limit)} limit.</p></div>` : ''}
+            <p class="strip-note">${heldRead(first) ? 'Holdings read from Solana.' : 'Couldn\'t read what they still hold.'} The mark is the ${pct(limit)} limit.</p></div>` : ''}
           ${tapeChart(d.tape ?? [], d.tape_whole)}
         </section>
         <div class="side">
-          <section class="card"><h3>What we said, what happened</h3><ol class="proof">${proof.map((li, i) => li.replace('<li', `<li style="--i:${i}"`)).join('')}</ol></section>
+          <section class="card"><h3>The call, then what happened</h3><ol class="proof">${proof.map((li, i) => li.replace('<li', `<li style="--i:${i}"`)).join('')}</ol></section>
           <section class="card"><h3>The checks${latest !== first ? `, at minute ${minute(latest.min)}` : ''}</h3><ul class="checklist">${checks}</ul>${/class="na"/.test(checks) ? '<p class="strip-note">A check that doesn\'t apply counts neither for nor against.</p>' : ''}</section>
         </div>
       </div>
@@ -309,9 +310,9 @@
         <dl class="facts">
           <div><dt>Token address</dt><dd><span class="addr">${esc(d.mint ?? '')}</span></dd></div>
           <div><dt>Pool address</dt><dd><span class="addr">${esc(d.pool)}</span></dd></div>
-          <div><dt>Checked with</dt><dd>Checks version ${esc(d.version)}<small>${d.looks.length} look${d.looks.length === 1 ? '' : 's'}, ${graded.length} grade${graded.length === 1 ? '' : 's'} so far</small></dd></div>
+
         </dl>
-        <p class="claim">Not advice: a launch that passes can still go to zero. Market data: ${CG}. Balances from Solana. The call and grades are ours.</p>
+        <p class="claim">Not advice: a launch that passes can still go to zero. Market data: ${CG}. Balances from Solana. Call and grades by Launch Replay.</p>
       </section>`;
     // Play it: the charts draw in, the bars grow, and the timeline arrives in order. Afterwards the class comes off,
     // so nothing is ever left part-drawn.

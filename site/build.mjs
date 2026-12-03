@@ -9,7 +9,7 @@ import { openDb } from '../src/db.mjs';
 import { CONFIG } from '../src/config.mjs';
 import { buildCard } from '../src/card.mjs';
 import { reasonText, CHECK_ORDER } from '../src/screener.mjs';
-import { layout, launchesPage, reportPage, launchShell, aboutChecks, agentsPage } from './pages.mjs';
+import { layout, landingPage, boardPage, reportPage, launchShell, aboutChecks, agentsPage } from './pages.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -198,8 +198,8 @@ function launchFile(s) {
 
 // ---------- the feed for other agents: what we said about each launch of the last day, and how we graded it.
 // Our calls only. No price, pool size or holder figure goes in: those are CoinGecko's data, not ours to pass on.
-const CALL = { flagged: 'screened_out', unknown: 'not_fully_read', passed: 'passed' };
-const PLACE = { through: 'got_through', wait: 'too_new', gone: 'lost_its_money', unjudged: 'second_look_missed', flagged: 'screened_out' };
+const CALL = { flagged: 'flagged', unknown: 'could_not_check_everything', passed: 'no_red_flags' };
+const PLACE = { through: 'got_through', wait: 'too_new', gone: 'lost_its_money', unjudged: 'second_look_missed', flagged: 'flagged' };
 const feed = {
   about: 'Launch Replay: our calls on new Solana launches, last 24 hours, newest first. Our calls and grades only. Not financial advice.',
   updated_at: lastTick,
@@ -214,7 +214,12 @@ const feed = {
 rmSync(out, { recursive: true, force: true });
 const heroData = hero ? launchFile(hero) : null;
 const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, versions: cards.map((c) => c.version), current: versions[0] ?? 'not set' };
-const home = launchesPage({ board, rows: boardRows, hero: heroData, tail: tailBars, tailUnsized, shownFlagged: SHOWN_FLAGGED, checks: aboutChecks(CONFIG), ctx });
+// The landing page shows the ten newest launches that got through. The full list has its own page.
+const LANDING_ROWS = 10;
+const t1 = mainCard?.horizons?.h1 ?? null, tf = t1?.by_result?.flagged?.standing, tp = t1?.by_result?.passed?.standing;
+const teaser = tf?.n && tp?.n ? { verdict: tp.lo > tf.hi ? 'So far, yes.' : tp.hi < tf.lo ? 'So far, no.' : 'Too early to say.', fl: tf, ps: tp } : null;
+const home = landingPage({ board, rows: boardRows.filter((r) => r.g === 'through').slice(0, LANDING_ROWS), hero: heroData, tail: tailBars, tailUnsized, checks: aboutChecks(CONFIG), teaser, ctx });
+const boardHtml = boardPage({ board, rows: boardRows, shownFlagged: SHOWN_FLAGGED, ctx });
 const cardBody = (c) => reportPage({ card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
 if (SINGLE) {
   // Every view in one page. Only launches that have a row on it get their data, in one file beside the page.
@@ -228,8 +233,8 @@ if (SINGLE) {
   const css = ['style.css', 'site.css'].map((f) => readFileSync(join(here, 'assets', f), 'utf8')).join('\n');
   const js = readFileSync(join(here, 'assets', 'app.js'), 'utf8').replace(/<\/script/gi, '<\\/script');
   const hide = (html, id) => html.replace('<main class="view"', `<main class="view" id="${id}" hidden`);
-  const body = [home, hide(mainCard ? cardBody(mainCard) : reportPage({ card: null, others: [], recent: [], ctx }), 'report'), launchShell().replace('<main class="view" id="launch"', '<main class="view" id="launch" hidden'), agentsPage({ feed, ctx }).replace('<main class="view" id="agents"', '<main class="view" id="agents" hidden')].join('\n');
-  writeFileSync(join(out, 'index.html'), layout({ page: 'launches', title: 'Launch Replay: who bought first, and are they still holding?', ctx, body, single: { css, js } }));
+  const body = [home, boardHtml.replace('<main class="view" id="board-page"', '<main class="view" id="board-page" hidden'), hide(mainCard ? cardBody(mainCard) : reportPage({ card: null, others: [], recent: [], ctx }), 'report'), launchShell().replace('<main class="view" id="launch"', '<main class="view" id="launch" hidden'), agentsPage({ feed, ctx }).replace('<main class="view" id="agents"', '<main class="view" id="agents" hidden')].join('\n');
+  writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: who bought first, and are they still holding?', ctx, body, single: { css, js } }));
   console.log(`  one-page preview: ${Object.keys(launches).length} launches carried in launches.json`);
 } else {
   mkdirSync(join(out, 'data', 'launch'), { recursive: true });
@@ -241,7 +246,8 @@ if (SINGLE) {
     index[s.pool] = s.pool; if (s.mint) index[s.mint] = s.pool;
   }
   writeFileSync(join(out, 'data', 'index.json'), JSON.stringify(index));
-  writeFileSync(join(out, 'index.html'), layout({ page: 'launches', title: 'Launch Replay: who bought first, and are they still holding?', ctx, body: home }));
+  writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: who bought first, and are they still holding?', ctx, body: home }));
+  writeFileSync(join(out, 'launches.html'), layout({ page: 'launches', title: 'Launches | Launch Replay', ctx, body: boardHtml }));
   writeFileSync(join(out, 'launch.html'), layout({ page: 'launch', title: 'One launch | Launch Replay', ctx, body: launchShell() }));
   writeFileSync(join(out, 'feed.json'), JSON.stringify(feed));
   writeFileSync(join(out, 'agents.html'), layout({ page: 'agents', title: 'For agents | Launch Replay', ctx, body: agentsPage({ feed, ctx }) }));
