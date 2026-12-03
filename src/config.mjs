@@ -7,7 +7,11 @@
 // v0.4: the five checks are unchanged. Each look now also records a wider fingerprint: what the biggest
 //       early buyers have done before, who has bought into earlier launches we logged, buys that share a block,
 //       and what kind of account each top holder is. These are recorded facts. They do not flag a launch.
-export const VERSION = { screener: 'v0.4', packet: 4 };
+// v0.5: a sixth check, "can someone pull the liquidity", read from the pool's own account on Solana (PumpSwap only so far).
+//       Early buyers now include the first minute of the bonding curve when the token came off one, and a pass is
+//       withheld when a curve stage existed but could not be read. The creator falls back to the pool's own record.
+//       Each look also records how the pool was born, the curve stage, and who added or removed liquidity.
+export const VERSION = { screener: 'v0.5', packet: 5 };
 
 export const CONFIG = {
   network: 'solana',
@@ -42,11 +46,19 @@ export const CONFIG = {
     cohortMax: 200, // early buyers whose real balances are read, biggest first (100 per Solana read)
     retryT0Min: 10, // a first look that failed is retried for this long, then counted as missed
     holders: 'max',
+    holdersAtFirstLook: false, // CoinGecko's holder list is empty two minutes in; it is read from the later look on
     laterStages: [{ stage: 't30', afterMin: 30 }],
     maxPerDay: 1500,
   },
 
+  // The bonding-curve stage of a token that graduated from a launchpad.
+  curve: { firstWindowSec: 60, tradePages: 2 },
+
+  // Who put the money in and who took it out. CoinGecko lists these events for two Solana venues only.
+  liquidity: { eventDexes: ['pumpswap', 'meteora-damm-v2'], eventsPerPage: 50 },
+
   screener: {
+    lpHeldMaxShare: 0.5, // one wallet holding this much of the pool's liquidity tokens can pull the pool
     earlyBuyersMaxShare: 0.30,
     minCohortCoverage: 0.8, // a pass needs the checked wallets to cover this much of first-minute buying
     lotMinWallets: 5,
@@ -59,7 +71,7 @@ export const CONFIG = {
     profileTop: 5, // biggest first-minute buyers whose trading history is read from CoinGecko
     profileMaxAgeHours: 24, // a wallet's history is reused for this long before it is read again
     // CoinGecko calls a day spent on wallet histories; past it they are marked unread. The looks themselves cost
-    // about 8,600 calls a day, so 20 days of both stays near 260k, under the hard stop.
+    // roughly 8,000 to 10,000 calls a day, so 20 days of both is typically 240k to 300k, under the hard stop.
     profilesPerDay: 4500,
     profilePerPage: 10,
     recordBuyers: 100, // first-minute buyers kept per pool for the repeat-buyer record, biggest first
@@ -69,9 +81,10 @@ export const CONFIG = {
   },
 
   budget: {
-    coingeckoHardStop: 350_000, // of the 500k on the key; the client refuses to call past this
-    coingeckoWarn: 250_000,
+    coingeckoHardStop: 420_000, // of the 500k on the key; the client refuses to call past this
+    coingeckoWarn: 320_000,
     minIntervalMs: 260, // about 230 calls a minute, under half the plan's limit
+    rpcMinIntervalMs: 300, // public Solana endpoint: at most about 33 reads per 10 seconds from us
     maxRetries: 2,
     timeoutMs: 15_000,
   },

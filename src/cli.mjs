@@ -22,7 +22,7 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const db = openDb(process.env.LONGTAIL_DB ?? root + 'data/longtail.db');
 const net = () => {
   const cg = createCoinGecko({ apiKey: process.env.COINGECKO_API_KEY, db, budget: CONFIG.budget, onWarn: (m) => log('WARNING', m) });
-  const sol = createSolana({ rpcUrl: process.env.SOLANA_RPC_URL ?? 'https://api.mainnet-beta.solana.com', db });
+  const sol = createSolana({ rpcUrl: process.env.SOLANA_RPC_URL ?? 'https://api.mainnet-beta.solana.com', db, minIntervalMs: CONFIG.budget.rpcMinIntervalMs });
   return { cg, sol, logger: createLogger({ cg, sol, db, cfg: CONFIG, version: VERSION, log }) };
 };
 

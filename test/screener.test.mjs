@@ -7,14 +7,14 @@ import { cfg, packet, buy, sell, crowd, holding, SUPPLY } from './helpers.mjs';
 const run = (p) => { const facts = deriveFacts(p, cfg); return { facts, result: screen(facts, cfg, 'test') }; };
 const nine = () => Array.from({ length: 9 }, (_, i) => buy(i + 1, (0.41 * SUPPLY) / 9, 1 + i * 0.3, 5 + i * 5));
 
-test('an ordinary launch passes all five checks', () => {
+test('an ordinary launch passes all six checks', () => {
   const { facts, result } = run(packet({ first: crowd() }));
   assert.equal(result.status, 'passed');
   assert.equal(facts.early_buyers, 12);
   assert.ok(Math.abs(facts.held_onchain - 0.06) < 1e-9);
   assert.equal(facts.checked_bought_share, 1);
   assert.equal(facts.real_money_usd, 15000);
-  assert.equal(reasonText(result), 'Passed all five checks');
+  assert.equal(reasonText(result), 'Passed all six checks');
 });
 
 test('nine wallets holding 41% is flagged, with the number in the reason', () => {
@@ -99,9 +99,17 @@ test('the creator buying their own launch in the first minute is flagged', () =>
 test('no creator on record does not block a pass', () => {
   const p = packet({ first: crowd() });
   p.token_info.developer_address = null;
+  p.pumpswap = { ...p.pumpswap, creator: 'SomeProgramAddress', creator_keypair: false }; // a program made the pool: no wallet to fall back on
   const { result } = run(p);
   assert.equal(result.checks.creator_bought.state, 'na');
   assert.equal(result.status, 'passed');
+
+  // With no creator from CoinGecko, the wallet that made the pool stands in, and its own buy counts.
+  const q = packet({ first: [...crowd(), buy('MakerWallet', 1_000_000, 0.2)] });
+  q.token_info.developer_address = null;
+  const r = run(q);
+  assert.equal(r.facts.creator_source, 'pool-maker');
+  assert.equal(r.result.reason, 'creator-bought');
 });
 
 test('six wallets buying the same amount for most of the volume is flagged', () => {

@@ -144,7 +144,7 @@ test('address kinds: a made-up string is not an address, and a short answer is a
   assert.deepEqual(odd.accounts.map((a) => a.exists), [null, null]); // rows without an owner are unread, never "exists"
 });
 
-test('odd inputs are unread, and never cost the five checks', () => {
+test('odd inputs are unread, and never cost the checks', () => {
   const first = crowd().map((b, i) => ({ ...b, b: i < 5 ? '1000' : 'not-a-block' }));
   const p = packet({ first });
   const facts = deriveFacts(p, cfg);
@@ -189,6 +189,8 @@ function world(over = {}) {
     poolsMulti: async (_n, addrs) => ({ ok: true, status: 200, body: { data: addrs.map((a) => ({ attributes: { address: a, quote_token_balance: '100', quote_token_price_usd: '150' } })) } }),
     tokenInfo: async () => ({ ok: true, status: 200, body: { data: { attributes: { developer_address: null, mint_authority: 'no', freeze_authority: 'no' } } } }),
     topHolders: async () => ({ ok: true, status: 200, body: { data: { attributes: { holders: state.holders } } } }),
+    tokenPools: async () => ({ ok: true, status: 200, body: { data: [] } }),
+    liquidityEvents: async () => ({ ok: true, status: 200, body: { data: [] } }),
     tradesRange: async (_n, pool) => ({ rows: Array.from({ length: 6 }, (_, i) => trade(`W${i}`, db.poolGet(pool).mint, i)), pages: 1, truncated: false, error: null }),
     walletPnl: async (w) => {
       state.pnlCalls.push(w);
@@ -200,6 +202,8 @@ function world(over = {}) {
   const sol = {
     mintAccount: async () => ({ ok: true, program: 'token', supply: SUPPLY, decimals: 6, mint_authority: null, freeze_authority: null, extensions: [], hostile_extensions: [] }),
     tokenBalances: async (_m, _p, wallets) => ({ ok: true, wallets: wallets.map((w) => ({ w, balance: 1 })) }),
+    pumpswapPool: async () => ({ ok: true, index: 1, creator: 'Maker', creator_keypair: true, lp_mint: 'Lp', lp_supply: '1000', coin_creator: null }),
+    lpState: async () => ({ ok: true, mint_supply: '0', holder_balance: '0', pool_balances: [{ mint: SOL, amount: 100 }] }),
     accountKinds: async (addrs) => ({ ok: true, accounts: addrs.map((a) => ({ a, keypair: false, exists: false, owner: null })) }),
   };
   const logger = createLogger({ cg, sol, db, cfg: local, version: { screener: 'test', packet: 4 }, now: clock.now });

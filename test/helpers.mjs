@@ -37,6 +37,10 @@ export function packet({ first = [], sold = [], over = {} } = {}) {
     token_info: { developer_address: 'CreatorWallet', developer_holding_percentage: '0', mint_authority: 'no', freeze_authority: 'no',
       gt_score: 40, holders: { count: 300, distribution_percentage: { top_10: '45.0' } } },
     top_holders: { holders: [] },
+    // By default: a wallet made the pool, no bonding curve is listed, and every liquidity token is burned.
+    token_pools: { ok: true, pools: [{ address: POOL, dex: 'pumpswap', created_at: CREATED }] },
+    pumpswap: { ok: true, index: 1, creator: 'MakerWallet', creator_keypair: true, lp_mint: 'LpMint', lp_supply: '1000000', coin_creator: null },
+    lp: { ok: true, mint_supply: '0', holder: 'MakerWallet', holder_balance: '0', pool_balances: [{ mint: SOL, amount: 100 }, { mint: MINT, amount: 900_000_000 }] },
     trades: { first: { from: 0, to: 60, pages: 1, truncated: false, error: null, rows: first } },
     // By default every early buyer still holds exactly what they bought.
     cohort_balances: { ok: true, wallets: holding(first, sold) },

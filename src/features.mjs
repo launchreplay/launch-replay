@@ -56,35 +56,50 @@ export function deriveFacts(packet, cfg) {
     if (fdv > 0 && px > 0) { supply = fdv / px; supplySource = 'fdv-over-price'; }
   }
 
-  // Early buyers: every wallet that bought in the pool's first minute.
+  // How the pool was born decides how it can die, so it is worked out first.
+  const b = born(packet, cfg);
+
+  // Early buyers: every wallet that bought in the pool's first minute, and, when the token came off a bonding
+  // curve, every wallet that bought in the curve's first minute too.
   // An answer with no usable rows is treated as unread: we cannot tell an empty first minute from a late index.
+  const usable = (rows) => rows.filter((r) => r && tradeSide(r, pool.mint)?.base > 0).length;
   const firstRows = Array.isArray(first?.rows) ? first.rows : [];
-  const usableRows = firstRows.filter((r) => r && tradeSide(r, pool.mint)?.base > 0).length;
+  const usableRows = usable(firstRows);
   const firstAnswered = !!first && !first.error;
   const firstRead = firstAnswered && usableRows > 0;
   const firstComplete = firstRead && !first.truncated;
-  const buyers = firstRead ? firstMinuteBuyers(firstRows, pool.mint) : [];
-  const boughtBy = new Map(buyers.map((b) => [b.w, b.bought]));
-  const firstBase = buyers.reduce((s, b) => s + b.bought, 0);
+  const poolBuyers = firstRead ? firstMinuteBuyers(firstRows, pool.mint) : [];
+  const poolBought = new Map(poolBuyers.map((x) => [x.w, x.bought]));
+  const poolBase = poolBuyers.reduce((s, x) => s + x.bought, 0);
+
+  const curve = packet.trades?.curve_first ?? null;
+  const curveRows = Array.isArray(curve?.rows) ? curve.rows : [];
+  const curveRead = !!curve && !curve.error && usable(curveRows) > 0;
+  const curveComplete = curveRead && !curve.truncated;
+  const curveBuyers = curveRead ? firstMinuteBuyers(curveRows, pool.mint) : [];
+  const curveBase = curveBuyers.reduce((s, x) => s + x.bought, 0);
+
+  const buyers = firstRead ? earlyBuyers(firstRows, curveRead ? curveRows : [], pool.mint) : [];
+  const boughtBy = new Map(buyers.map((x) => [x.w, x.bought]));
+  const firstBase = poolBase + (firstRead ? curveBase : 0);
 
   // What those wallets hold right now, read from their token accounts on Solana.
   // Trade arithmetic is not used for this: tokens get moved between wallets and sold from elsewhere.
-  let heldOnchain = null, checked = 0, stillHolding = 0, checkedBought = 0;
+  let heldOnchain = null, checked = 0, stillHolding = 0, checkedBought = 0, heldTokens = 0;
   const balanceOf = new Map();
   if (bal && supply) {
-    let held = 0;
     for (const w of Array.isArray(bal.wallets) ? bal.wallets : []) {
       if (!w || !boughtBy.has(w.w) || typeof w.balance !== 'number' || !Number.isFinite(w.balance)) continue;
       checked++;
       checkedBought += boughtBy.get(w.w);
       balanceOf.set(w.w, w.balance);
       if (w.balance > 0) stillHolding++;
-      held += w.balance;
+      heldTokens += w.balance;
     }
-    heldOnchain = held / supply;
+    heldOnchain = heldTokens / supply;
   }
 
-  // Copy-paste buyers: several wallets buying exactly the same amount.
+  // Copy-paste buyers: several wallets buying exactly the same amount. Pool trades only.
   const lots = new Map();
   for (const r of firstRead ? firstRows : []) {
     const s = r ? tradeSide(r, pool.mint) : null;
@@ -101,15 +116,23 @@ export function deriveFacts(packet, cfg) {
     }
   }
 
-  const creator = ti?.developer_address ?? null;
+  // The creator: CoinGecko's field first, then the coin's creator from the pool's own record, then the wallet that made the pool.
+  let creator = null, creatorSource = null;
+  if (typeof ti?.developer_address === 'string' && ti.developer_address) { creator = ti.developer_address; creatorSource = 'coingecko-token-info'; }
+  else if (b.coin_creator) { creator = b.coin_creator; creatorSource = 'pool-record'; }
+  else if (b.maker_is_wallet === true && b.maker) { creator = b.maker; creatorSource = 'pool-maker'; }
+  // "Bought their own launch" means in the pool's first minute. A creator's buy on the curve is recorded with the curve.
   let creatorBought = null;
-  if (creator && firstRead) creatorBought = boughtBy.has(creator) ? true : (firstComplete ? false : null);
+  if (creator && firstRead) creatorBought = poolBought.has(creator) ? true : (firstComplete ? false : null);
 
   const mintLive = ma ? ma.mint_authority !== null : authorityFromInfo(ti?.mint_authority);
   const freezeLive = ma ? ma.freeze_authority !== null : authorityFromInfo(ti?.freeze_authority);
 
   const createdMs = Date.parse(pool.created_at);
   const atMs = Date.parse(packet.at);
+  const share = (x) => (supply && Number.isFinite(x) ? x / supply : null);
+  const biggestCurve = curveBuyers[0] ?? null;
+  const curveCreator = creator ? curveBuyers.find((x) => x.w === creator) ?? null : null;
 
   return {
     stage: packet.stage,
@@ -123,19 +146,39 @@ export function deriveFacts(packet, cfg) {
     first_minute_complete: firstComplete,
     first_minute_trades: firstRead ? usableRows : null,
     early_buyers: firstRead ? buyers.length : null,
+    pool_first_minute_buyers: firstRead ? poolBuyers.length : null,
     first_minute_bought_share: firstRead && supply ? firstBase / supply : null, // gross: the same tokens can be bought twice
     early_buyers_checked: bal ? checked : null,
     early_buyers_still_holding: bal ? stillHolding : null,
     checked_bought_share: bal && firstBase > 0 ? checkedBought / firstBase : null,
     held_onchain: heldOnchain,
-    lot: bestLot ? { size: bestLot.size, wallets: bestLot.wallets, volume_share: firstBase > 0 ? bestLot.base / firstBase : null } : null,
-    creator,
+    lot: bestLot ? { size: bestLot.size, wallets: bestLot.wallets, volume_share: poolBase > 0 ? bestLot.base / poolBase : null } : null,
+    creator, creator_source: creatorSource,
     creator_bought: creatorBought,
     creator_holding_pct: num(ti?.developer_holding_percentage),
     mint_live: mintLive,
     freeze_live: freezeLive,
     authority_source: ma ? 'solana-rpc' : (ti ? 'coingecko-token-info' : null),
     hostile_extensions: ma ? ma.hostile_extensions : null,
+
+    // How the pool was born, the stage before it, and who can take the money out.
+    born: b,
+    curve: {
+      expected: b.curve_expected, read: curveRead, complete: curveComplete, error: curve?.error ?? null,
+      first_minute_buyers: curveRead ? curveBuyers.length : null,
+      first_minute_bought_share: curveRead ? share(curveBase) : null,
+      biggest_buyer: biggestCurve ? { w: biggestCurve.w, bought_share: share(biggestCurve.bought), holds_share: balanceOf.has(biggestCurve.w) ? share(balanceOf.get(biggestCurve.w)) : null } : null,
+      creator_bought_share: curveRead && creator ? share(curveCreator?.bought ?? 0) : null,
+      creator_holds_share: curveCreator && balanceOf.has(creator) ? share(balanceOf.get(creator)) : null,
+    },
+    liquidity: liquidity(packet, b, num(pd?.quote_token_price_usd)),
+    maker_record: makerRecord(packet),
+    flow: {
+      pool_supply_share: share(num(pd?.base_token_balance)), // how much of the supply sits in the pool; the rest is in somebody's hands
+      early_buyers_out: checked > 0 ? (checked - stillHolding) / checked : null, // share of checked early buyers holding nothing now
+      early_tokens_gone: checkedBought > 0 ? Math.max(0, 1 - heldTokens / checkedBought) : null, // share of what they bought that they no longer hold
+    },
+
     // Not checks of ours. Kept so the report card can grade the checks other tools print.
     baseline: {
       top10_pct: num(ti?.holders?.distribution_percentage?.top_10),
@@ -143,13 +186,113 @@ export function deriveFacts(packet, cfg) {
       gt_score: num(ti?.gt_score),
       top_holders_listed: packet.top_holders?.holders?.length ?? null,
     },
-    cohort: buyers.slice(0, 20).map((b) => ({ w: b.w, bought: b.bought, balance: balanceOf.has(b.w) ? balanceOf.get(b.w) : null })),
+    cohort: buyers.slice(0, 20).map((x) => ({ w: x.w, bought: x.bought, balance: balanceOf.has(x.w) ? balanceOf.get(x.w) : null })),
     // Recorded, not judged: none of this changes the result of a look.
     fingerprint: safeFingerprint(packet, cfg, { buyers, boughtBy, firstBase, balanceOf, supply, rows: firstRead ? firstRows : null, creator }),
   };
 }
 
-// The fingerprint is recorded, never judged, so a surprise in its inputs must not cost the five checks.
+// Pool buyers and curve buyers as one list, biggest first. A wallet in both is counted once, with both amounts.
+export function earlyBuyers(poolRows, curveRows, mint) {
+  const bought = new Map();
+  for (const x of [...firstMinuteBuyers(poolRows, mint), ...firstMinuteBuyers(curveRows, mint)]) bought.set(x.w, (bought.get(x.w) ?? 0) + x.bought);
+  return [...bought.entries()].sort((p, q) => q[1] - p[1]).map(([w, amount]) => ({ w, bought: amount }));
+}
+
+// How the pool was born.
+//   direct   a wallet made the pool itself, so that wallet put the money in
+//   curve    the token came off a launchpad's bonding curve
+//   program  a program made the pool and we saw no curve
+//   no-curve-seen / unread  we could not tell
+export function born(packet, cfg) {
+  const ps = packet.pumpswap?.ok ? packet.pumpswap : null;
+  const tp = packet.token_pools?.ok && Array.isArray(packet.token_pools.pools) ? packet.token_pools : null;
+  const lpd = packet.token_info?.launchpad_details ?? packet.pool_data?.launchpad_details ?? null;
+  const curvePool = tp ? tp.pools.find((p) => p && p.address !== packet.pool.address && cfg.discovery.excludeDexes.includes(p.dex)) ?? null : null;
+  const makerIsWallet = ps ? (typeof ps.creator_keypair === 'boolean' ? ps.creator_keypair : null) : null;
+  const curveEvidence = !!curvePool || (!!lpd && typeof lpd === 'object') || (makerIsWallet === false && !!ps.coin_creator);
+  let route = 'unread';
+  if (makerIsWallet === true) route = 'direct';
+  else if (curveEvidence) route = 'curve';
+  else if (makerIsWallet === false) route = 'program';
+  else if (tp) route = 'no-curve-seen';
+  // Was there a curve stage to read? Yes with any sign of one. No only when the pool's own account was read and
+  // shows none. CoinGecko listing no curve is not enough: its list can be late or cut short.
+  const poolMs = Date.parse(packet.pool.created_at), curveMs = Date.parse(curvePool?.created_at);
+  return {
+    route, venue: packet.pool.dex ?? null,
+    maker: ps?.creator ?? null, maker_is_wallet: makerIsWallet, coin_creator: ps?.coin_creator ?? null, pool_index: ps?.index ?? null,
+    curve_expected: curveEvidence ? true : (ps ? false : null),
+    curve_pool: curvePool?.address ?? null, curve_venue: curvePool?.dex ?? null,
+    minutes_on_curve: Number.isFinite(poolMs) && Number.isFinite(curveMs) ? (poolMs - curveMs) / 60_000 : null,
+    curve_trades: curvePool?.tx_h24 ?? null, // CoinGecko's 24-hour counts for the curve: a floor when the curve ran longer
+    graduated_at: lpd?.completed_at ?? null,
+    pools_listed: tp ? tp.pools.length : null,
+    sus_report: tp ? tp.pools.find((p) => p && p.address === packet.pool.address)?.sus_report ?? null : null,
+  };
+}
+
+// Who can take the money out, and whether anyone has.
+function liquidity(packet, b, quotePriceUsd) {
+  const ps = packet.pumpswap?.ok ? packet.pumpswap : null;
+  const lp = packet.lp?.ok ? packet.lp : null;
+  const big = (v) => { try { return /^\d+$/.test(String(v)) ? BigInt(v) : null; } catch { return null; } };
+  const ratio = (x, y) => (x !== null && y !== null && y > 0n ? Number(x) / Number(y) : null);
+  const counted = ps ? big(ps.lp_supply) : null, minted = lp ? big(lp.mint_supply) : null, held = lp ? big(lp.holder_balance) : null;
+
+  // The money in the pool, read from the pool's own token account at the same moment as the liquidity tokens.
+  const moneyRow = lp && Array.isArray(lp.pool_balances) ? lp.pool_balances.find((x) => x && x.mint === packet.pool.quote_mint) ?? null : null;
+  const money = moneyRow && typeof moneyRow.amount === 'number' && Number.isFinite(moneyRow.amount) && quotePriceUsd !== null ? moneyRow.amount * quotePriceUsd : null;
+
+  let events = null;
+  const ev = packet.liquidity_events;
+  if (ev?.ok && Array.isArray(ev.rows)) {
+    const createdMs = Date.parse(packet.pool.created_at);
+    const removes = ev.rows.filter((r) => r && r.kind === 'remove' && typeof r.w === 'string');
+    const by = new Map();
+    for (const r of removes) {
+      const cur = by.get(r.w) ?? { w: r.w, usd: 0, event_at: r.t ?? null };
+      cur.usd += num(r.usd) ?? 0;
+      if (r.t && (!cur.event_at || r.t < cur.event_at)) cur.event_at = r.t;
+      by.set(r.w, cur);
+    }
+    const firstMs = removes.map((r) => Date.parse(r.t)).filter(Number.isFinite).sort((x, y) => x - y)[0];
+    const removedUsd = removes.reduce((s, r) => s + (num(r.usd) ?? 0), 0);
+    const usdRead = removes.every((r) => num(r.usd) !== null);
+    events = {
+      more: ev.more === true, removes: removes.length, removed_usd: removedUsd, removed_usd_read: usdRead,
+      // How much of the money that was there has gone. Needs every amount and the money still in the pool.
+      removed_share: removes.length && usdRead && money !== null && removedUsd + money > 0 ? removedUsd / (removedUsd + money) : null,
+      first_remove_min: Number.isFinite(firstMs) && Number.isFinite(createdMs) ? (firstMs - createdMs) / 60_000 : null,
+      removed_by_maker: b.maker ? by.has(b.maker) : null,
+      removers: [...by.values()],
+    };
+  }
+  return {
+    read: !!(ps && lp && minted !== null), // do we know who holds the pool's liquidity tokens
+    lp_outstanding: minted !== null ? minted > 0n : null, // false: no liquidity tokens exist, so nobody can redeem any
+    lp_redeemable_share: ratio(minted, counted),
+    maker_lp_share: minted !== null && minted > 0n && held !== null ? ratio(held, minted) : null,
+    pool_money_onchain_usd: money,
+    events_read: !!events, events_more: events?.more ?? null,
+    removes: events?.removes ?? null, removed_usd: events?.removed_usd ?? null, removed_usd_read: events?.removed_usd_read ?? null,
+    removed_share: events?.removed_share ?? null, first_remove_min: events?.first_remove_min ?? null,
+    removed_by_maker: events?.removed_by_maker ?? null,
+    removers: events?.removers ?? [],
+  };
+}
+
+// What our own record already said about the wallet that made this pool, at the moment we looked.
+function makerRecord(packet) {
+  const m = packet.maker_record;
+  if (!m || typeof m !== 'object') return null;
+  return {
+    maker: m.maker ?? null, pools_before: num(m.pools_before), pulls_before: num(m.pulls_before), pulled_usd_before: num(m.pulled_usd_before),
+    buyers_checked: num(m.buyers_checked), operators_among_buyers: Array.isArray(m.operators_among_buyers) ? m.operators_among_buyers.length : null,
+  };
+}
+
+// The fingerprint is recorded, never judged, so a surprise in its inputs must not cost the checks.
 function safeFingerprint(packet, cfg, parts) {
   try { return fingerprint(packet, cfg, parts); }
   catch (e) { return { error: String(e?.message ?? e) }; }

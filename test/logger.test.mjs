@@ -27,6 +27,8 @@ function world() {
     poolsMulti: async (_net, addrs) => { n++; calls.push(['multi', addrs.length]); return { ok: true, status: 200, body: { data: addrs.filter((a) => state.multi.has(a)).map((a) => state.multi.get(a)) } }; },
     tokenInfo: async () => { n++; return { ok: true, status: 200, body: { data: { attributes: { developer_address: 'Creator', mint_authority: 'no', freeze_authority: 'no', image: { thumb: 'x' } } } } }; },
     topHolders: async () => { n++; return { ok: true, status: 200, body: { data: { attributes: { holders: [] } } } }; },
+    tokenPools: async () => { n++; return { ok: true, status: 200, body: { data: [] } }; },
+    liquidityEvents: async () => { n++; return { ok: true, status: 200, body: { data: [] } }; },
     tradesRange: async (_net, pool, from, to) => {
       n++; calls.push(['trades', pool, from, to]);
       const rows = Array.from({ length: 9 }, (_, i) => trade(`W${i}`, pool === 'PoolBig' ? (0.4 * SUPPLY) / 9 : 4_000_000, 0.3 + i * 0.11, db.poolGet(pool).mint, ago(170)));
@@ -35,6 +37,9 @@ function world() {
   };
   const sol = {
     mintAccount: async () => ({ ok: true, source: 'solana-rpc', program: 'token', supply: SUPPLY, decimals: 6, mint_authority: null, freeze_authority: null, extensions: [], hostile_extensions: [] }),
+    // A wallet made each PumpSwap pool and burned its liquidity tokens.
+    pumpswapPool: async () => ({ ok: true, index: 1, creator: 'Maker', creator_keypair: true, lp_mint: 'Lp', lp_supply: '1000', coin_creator: null }),
+    lpState: async () => ({ ok: true, mint_supply: '0', holder_balance: '0', pool_balances: [{ mint: SOL, amount: 100 }] }),
     // Every early buyer still holds what they bought: 4M each in the ordinary pool, 40% between them in the big one.
     tokenBalances: async (mint, _program, wallets) => {
       state.balanceReads++;

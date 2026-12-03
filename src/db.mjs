@@ -35,6 +35,12 @@ CREATE TABLE IF NOT EXISTS first_buyers (
   wallet TEXT NOT NULL, pool TEXT NOT NULL, at TEXT NOT NULL, share REAL, created_at TEXT, PRIMARY KEY(wallet, pool)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS buyer_pools (pool TEXT PRIMARY KEY, created_at TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pool_makers (pool TEXT PRIMARY KEY, maker TEXT NOT NULL, created_at TEXT NOT NULL, at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS pool_makers_maker ON pool_makers(maker);
+CREATE TABLE IF NOT EXISTS pulls (
+  pool TEXT NOT NULL, wallet TEXT NOT NULL, event_at TEXT, usd REAL, recorded_at TEXT NOT NULL, PRIMARY KEY(pool, wallet)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS pulls_wallet ON pulls(wallet);
 CREATE TABLE IF NOT EXISTS ticks (
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, pages INTEGER, seen INTEGER, fresh INTEGER,
   admitted INTEGER, snapshots INTEGER, errors INTEGER, capped INTEGER, note TEXT
@@ -66,7 +72,7 @@ export function openDb(file) {
       WHERE p.admitted = 1 AND s.at <= ? AND s.at >= ?
         AND NOT EXISTS (SELECT 1 FROM snapshots x WHERE x.pool = p.pool AND x.stage = ?)
       ORDER BY s.at LIMIT ?`),
-    snapsSince: db.prepare('SELECT COUNT(*) AS n FROM snapshots WHERE at >= ?'),
+    snapsSince: db.prepare("SELECT COUNT(*) AS n FROM snapshots WHERE stage = 't0' AND at >= ?"),
     walletGet: db.prepare('SELECT at, profile FROM wallets WHERE wallet = ?'),
     walletPut: db.prepare('INSERT INTO wallets(wallet, at, profile) VALUES(?, ?, ?) ON CONFLICT(wallet) DO UPDATE SET at = excluded.at, profile = excluded.profile'),
     buyerPut: db.prepare('INSERT OR IGNORE INTO first_buyers(wallet, pool, at, share, created_at) VALUES(?, ?, ?, ?, ?)'),
@@ -75,6 +81,12 @@ export function openDb(file) {
       WHERE wallet IN (SELECT value FROM json_each(?)) AND pool <> ? AND created_at < ? GROUP BY wallet`),
     buyersRecord: db.prepare('SELECT COUNT(*) AS pools, MIN(created_at) AS since FROM buyer_pools WHERE pool <> ? AND created_at < ?'),
     callsSince: db.prepare('SELECT COUNT(*) AS n FROM api_calls WHERE vendor = ? AND endpoint = ? AND at >= ?'),
+    makerPut: db.prepare('INSERT OR IGNORE INTO pool_makers(pool, maker, created_at, at) VALUES(?, ?, ?, ?)'),
+    pullPut: db.prepare('INSERT OR IGNORE INTO pulls(pool, wallet, event_at, usd, recorded_at) VALUES(?, ?, ?, ?, ?)'),
+    makerPools: db.prepare('SELECT COUNT(*) AS n FROM pool_makers WHERE maker = ? AND pool <> ? AND created_at < ?'),
+    makerPulls: db.prepare('SELECT COUNT(*) AS n, SUM(usd) AS usd FROM pulls WHERE wallet = ? AND pool <> ? AND recorded_at <= ?'),
+    operators: db.prepare(`SELECT maker AS w FROM pool_makers WHERE maker IN (SELECT value FROM json_each(?1)) AND pool <> ?2 AND created_at < ?3
+      UNION SELECT wallet AS w FROM pulls WHERE wallet IN (SELECT value FROM json_each(?1)) AND pool <> ?2 AND recorded_at <= ?4`),
     pendingT0: db.prepare(`SELECT pool, mint, quote_mint, dex, name, created_at FROM pools p
       WHERE admitted = 1 AND first_seen_at >= ?
         AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.stage = 't0')
@@ -143,6 +155,17 @@ export function openDb(file) {
     walletGet(wallet) { const r = q.walletGet.get(wallet); return r ? { at: r.at, profile: JSON.parse(r.profile) } : null; },
     walletPut: (wallet, at, profile) => { q.walletPut.run(wallet, at, JSON.stringify(profile)); },
     callsSince: (vendor, endpoint, iso) => q.callsSince.get(vendor, endpoint, iso).n,
+
+    // Our own record of who made which pool, and who took liquidity out of which pool.
+    makerPut: (pool, maker, createdIso, at) => { q.makerPut.run(pool, maker, createdIso, at); },
+    pullsPut: (pool, at, pulls) => { for (const p of pulls) q.pullPut.run(pool, p.w, p.event_at ?? null, p.usd ?? null, at); },
+    // What we already knew about this wallet when we looked: earlier pools it made, and pulls we had recorded by then.
+    makerRecord(maker, pool, createdIso, at) {
+      const pulls = q.makerPulls.get(maker, pool, at);
+      return { pools_before: q.makerPools.get(maker, pool, createdIso).n, pulls_before: pulls.n, pulled_usd_before: pulls.usd ?? 0 };
+    },
+    // Which of these wallets made an earlier pool or are on record pulling one.
+    operatorsAmong: (wallets, pool, createdIso, at) => q.operators.all(JSON.stringify(wallets), pool, createdIso, at).map((r) => r.w),
 
     // Our own record of who bought in the first minute of which pool. It only ever grows.
     buyersPut(pool, createdIso, at, buyers) {

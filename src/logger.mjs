@@ -1,7 +1,7 @@
 // The logger: find new pools, drop the ones with too little real money, take a snapshot of the rest,
-// run the five checks, and store everything. One pass is a "tick".
+// run the six checks, and store everything. One pass is a "tick".
 import { BudgetError } from './coingecko.mjs';
-import { deriveFacts, firstMinuteBuyers } from './features.mjs';
+import { deriveFacts, earlyBuyers } from './features.mjs';
 import { screen, reasonText } from './screener.mjs';
 
 const stripNet = (id, network) => (typeof id === 'string' && id.startsWith(network + '_') ? id.slice(network.length + 1) : id ?? null);
@@ -151,21 +151,43 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     return { wallets, capped };
   }
 
+  // A read that fails becomes { ok: false }, never an exception: one bad read must not cost the rest of the look.
+  const guarded = async (fn) => {
+    try { return await fn(); }
+    catch (e) { if (e instanceof BudgetError) throw e; return { ok: false, error: e?.message ?? 'failed' }; }
+  };
+
+  // Every pool the token trades in, cut down. A launchpad's bonding curve shows up here as a pool of its own.
+  async function tokenPools(mint) {
+    const r = await cg.tokenPools(network, mint);
+    if (!r.ok) return { ok: false, error: r.status || 'network' };
+    if (!Array.isArray(r.body?.data)) return { ok: false, error: 'malformed' };
+    return { ok: true, pools: r.body.data.filter((d) => typeof d?.attributes?.address === 'string').map((d) => {
+      const a = d.attributes;
+      return { address: a.address, dex: d.relationships?.dex?.data?.id ?? null, created_at: a.pool_created_at ?? null, reserve_usd: num(a.reserve_in_usd),
+        tx_h24: a.transactions?.h24 ?? null, sus_report: a.community_sus_report ?? null,
+        sentiment_up_pct: num(a.sentiment_vote_positive_percentage), sentiment_down_pct: num(a.sentiment_vote_negative_percentage) };
+    }) };
+  }
+
   // 3. Everything we know about one pool at one moment, stored exactly as read.
   async function snapshot(ref, stage, attrs) {
     const w = cfg.snapshot;
     const at = iso();
     const created = sec(Date.parse(ref.created_at));
+    const createdIso = new Date(created * 1000).toISOString();
     const until = sec(now()) - 5; // the API rejects a window that ends in the future
     const errors = {};
+    const firstLook = stage === 't0';
 
-    const [info, holders] = [await cg.tokenInfo(network, ref.mint), await cg.topHolders(network, ref.mint, w.holders)];
+    const info = await cg.tokenInfo(network, ref.mint);
     if (!info.ok) errors.token_info = info.status;
-    if (!holders.ok) errors.top_holders = holders.status;
+    const holders = firstLook && !w.holdersAtFirstLook ? null : await cg.topHolders(network, ref.mint, w.holders);
+    if (holders && !holders.ok) errors.top_holders = holders.status;
 
     // The first minute of trading never changes, so a later look reuses what the first look read.
     let first;
-    const t0row = stage === 't0' ? null : db.snapshotGet(ref.pool, 't0');
+    const t0row = firstLook ? null : db.snapshotGet(ref.pool, 't0');
     const t0 = t0row?.packet ?? null;
     if (t0?.trades?.first && !t0.trades.first.error) first = { ...t0.trades.first, reused_from: 't0', t0_hash: t0row?.packet_hash ?? null };
     else {
@@ -175,42 +197,86 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     }
     if (first.error) errors.trades_first = first.error;
 
+    // How the pool was born. A bonding curve in the token's list of pools means people bought before this pool
+    // existed, so the curve's own first minute is read too. Neither changes later, so both are read once.
+    let pools;
+    if (t0?.token_pools?.ok) pools = { ...t0.token_pools, reused_from: 't0' };
+    else pools = await guarded(() => tokenPools(ref.mint));
+    if (!pools.ok) errors.token_pools = pools.error;
+    const curvePool = pools.ok ? pools.pools.find((p) => p.address !== ref.pool && cfg.discovery.excludeDexes.includes(p.dex)) ?? null : null;
+    let curveFirst = null;
+    if (t0?.trades?.curve_first && !t0.trades.curve_first.error) curveFirst = { ...t0.trades.curve_first, reused_from: 't0' };
+    else if (curvePool) {
+      const from = sec(Date.parse(curvePool.created_at));
+      if (Number.isFinite(from)) {
+        const to = Math.min(from + cfg.curve.firstWindowSec, until);
+        const a = await cg.tradesRange(network, curvePool.address, from, to, { perPage: w.perPage, maxPages: cfg.curve.tradePages });
+        curveFirst = { pool: curvePool.address, dex: curvePool.dex, from, to, pages: a.pages, truncated: a.truncated, error: a.error, rows: a.rows.map(compactTrade) };
+      } else curveFirst = { pool: curvePool.address, dex: curvePool.dex, error: 'created-at-unread', rows: [] };
+      if (curveFirst.error) errors.trades_curve = curveFirst.error;
+    }
+
     const mint = await sol.mintAccount(ref.mint);
     if (!mint.ok) errors.mint_account = mint.error;
 
-    // What the biggest first-minute buyers hold right now, straight from Solana.
+    // On PumpSwap the pool's own account names who made it, and its liquidity token shows whether the money can
+    // be taken out. Read at every look, because that is exactly what changes.
+    let pumpswap = null, lp = null;
+    if (ref.dex === 'pumpswap') {
+      pumpswap = await guarded(() => sol.pumpswapPool(ref.pool, ref.mint));
+      if (!pumpswap.ok) errors.pumpswap = pumpswap.error;
+      else { lp = await guarded(() => sol.lpState(pumpswap.lp_mint, pumpswap.creator, pumpswap.pool_accounts ?? [])); if (!lp.ok) errors.lp = lp.error; }
+    }
+
+    // What the biggest early buyers hold right now, straight from Solana. Curve buyers count as early buyers.
+    const buyers = first.error ? [] : earlyBuyers(first.rows, curveFirst && !curveFirst.error ? curveFirst.rows : [], ref.mint);
     let balances = { ok: false, error: 'not read' };
     if (!first.error && mint.ok) {
-      const wallets = firstMinuteBuyers(first.rows, ref.mint).slice(0, w.cohortMax).map((b) => b.w);
+      const wallets = buyers.slice(0, w.cohortMax).map((b) => b.w);
       balances = wallets.length ? await sol.tokenBalances(ref.mint, mint.program, wallets) : { ok: true, wallets: [] };
     }
     if (!balances.ok) errors.cohort_balances = balances.error;
 
-    // The wider fingerprint. Who the early buyers are is read once, with the first look, so that nothing
+    // Who the early buyers and the pool's maker are is read once, with the first look, so that nothing
     // a wallet does after the launch can leak into what we say about it at the launch.
-    let profiles = null, repeat = null;
-    if (t0 && stage !== 't0') {
+    let profiles = null, repeat = null, makerRecord = null;
+    if (t0 && !firstLook) {
       profiles = t0.buyer_profiles ? { ...t0.buyer_profiles, reused_from: 't0' } : null;
       repeat = t0.repeat_buyers ? { ...t0.repeat_buyers, reused_from: 't0' } : null;
-    } else if (!first.error) {
-      const buyers = firstMinuteBuyers(first.rows, ref.mint);
+      makerRecord = t0.maker_record ? { ...t0.maker_record, reused_from: 't0' } : null;
+    } else {
       const checked = buyers.slice(0, cfg.fingerprint.recordBuyers).map((b) => b.w);
-      const rec = db.buyersSeenBefore(checked, ref.pool, new Date(created * 1000).toISOString());
-      repeat = { pools: rec.pools, since: rec.since, checked: checked.length, wallets: checked.filter((x) => rec.seen.has(x)).map((x) => ({ w: x, n: rec.seen.get(x) })) };
-      try { profiles = await buyerProfiles(buyers); }
-      catch (e) { if (e instanceof BudgetError) throw e; errors.buyer_profiles = e.message; }
+      const maker = pumpswap?.ok && pumpswap.creator_keypair === true ? pumpswap.creator : null;
+      makerRecord = { maker, ...(maker ? db.makerRecord(maker, ref.pool, createdIso, at) : {}),
+        buyers_checked: checked.length, operators_among_buyers: checked.length ? db.operatorsAmong(checked, ref.pool, createdIso, at) : [] };
+      if (!first.error) {
+        const rec = db.buyersSeenBefore(checked, ref.pool, createdIso);
+        repeat = { pools: rec.pools, since: rec.since, checked: checked.length, wallets: checked.filter((x) => rec.seen.has(x)).map((x) => ({ w: x, n: rec.seen.get(x) })) };
+        try { profiles = await buyerProfiles(buyers); }
+        catch (e) { if (e instanceof BudgetError) throw e; errors.buyer_profiles = e.message; }
+      }
+    }
+
+    // Who added and removed liquidity. Nothing is listed for the pool's creation itself, so this is read from the later looks.
+    let events = null;
+    if (!firstLook && cfg.liquidity.eventDexes.includes(ref.dex)) {
+      const r = await cg.liquidityEvents(network, ref.pool, { per_page: cfg.liquidity.eventsPerPage });
+      if (!r.ok || !Array.isArray(r.body?.data)) { events = { ok: false, error: r.ok ? 'malformed' : (r.status || 'network') }; errors.liquidity_events = events.error; }
+      else events = { ok: true, more: !!r.body.meta?.next_cursor, rows: r.body.data.filter((d) => d?.attributes).map((d) => {
+        const a = d.attributes;
+        return { t: a.block_timestamp, w: a.tx_from_address, kind: a.kind, usd: a.volume_in_usd, base: a.base_token_amount, quote: a.quote_token_amount, tx: a.tx_hash, b: num(a.block_number) };
+      }) };
     }
 
     const ti = info.ok ? { ...info.body.data?.attributes } : null;
     if (ti) { delete ti.image; delete ti.banner_image_url; }
-    const th = holders.ok ? holders.body.data?.attributes : null;
+    const th = holders?.ok ? holders.body.data?.attributes : null;
 
     // What kind of account each listed holder is: somebody's wallet, or something only a program can move.
     const holderList = list(th?.holders).filter((h) => typeof h.address === 'string').slice(0, cfg.fingerprint.holderKindsMax);
     let kinds = { ok: true, accounts: [] };
     if (holderList.length) {
-      try { kinds = await sol.accountKinds(holderList.map((h) => h.address)); }
-      catch (e) { kinds = { ok: false, error: e.message }; }
+      kinds = await guarded(() => sol.accountKinds(holderList.map((h) => h.address)));
       if (!kinds.ok) errors.holder_kinds = kinds.error;
     }
 
@@ -219,13 +285,17 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       pool: { address: ref.pool, mint: ref.mint, quote_mint: ref.quote_mint, dex: ref.dex, name: ref.name, created_at: ref.created_at },
       pool_data: attrs ?? null,
       token_info: ti,
+      token_pools: pools,
       top_holders: th ? { last_updated_at: th.last_updated_at ?? null,
         holders: list(th.holders).map((h) => ({ rank: h.rank, address: h.address, label: h.label ?? null, amount: h.amount, percentage: h.percentage })) } : null,
-      trades: { first },
+      trades: { first, curve_first: curveFirst },
       mint_account: mint,
+      pumpswap, lp,
+      liquidity_events: events,
       cohort_balances: balances,
       buyer_profiles: profiles,
       repeat_buyers: repeat,
+      maker_record: makerRecord,
       holder_kinds: kinds,
       errors,
     };
@@ -237,19 +307,32 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     const result = screen(facts, cfg, version.screener);
     // The first minute of trading is stored once, with the first look. Later looks point back to it.
     let toStore = packet;
-    if (packet.stage !== 't0' && packet.trades?.first?.reused_from) {
-      toStore = { ...packet, trades: { first: { ...packet.trades.first, rows: [] } } };
-      if (packet.buyer_profiles?.reused_from) toStore.buyer_profiles = { ...packet.buyer_profiles, wallets: [] };
-      if (packet.repeat_buyers?.reused_from) toStore.repeat_buyers = { ...packet.repeat_buyers, wallets: [] };
+    if (packet.stage !== 't0') {
+      const tr = { ...packet.trades };
+      if (tr.first?.reused_from) tr.first = { ...tr.first, rows: [] };
+      if (tr.curve_first?.reused_from) tr.curve_first = { ...tr.curve_first, rows: [] };
+      toStore = { ...packet, trades: tr };
+      for (const k of ['buyer_profiles', 'repeat_buyers']) if (packet[k]?.reused_from) toStore[k] = { ...packet[k], wallets: [] };
+      if (packet.token_pools?.reused_from) toStore.token_pools = { ...packet.token_pools, pools: [] };
     }
-    // The repeat-buyer record: this pool's biggest first-minute buyers, written with the first look only.
+    // Our own records, written only together with a stored look:
+    // this pool's biggest early buyers and its maker (first look), and anyone seen taking liquidity out (later looks).
+    const createdMs = Date.parse(ref.created_at);
+    const createdIso = Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : null;
+    const curveRows = packet.trades?.curve_first && !packet.trades.curve_first.error ? packet.trades.curve_first.rows : [];
     const record = packet.stage === 't0' && facts.first_minute_read
-      ? firstMinuteBuyers(packet.trades.first.rows, ref.mint).slice(0, cfg.fingerprint.recordBuyers).map((b) => ({ w: b.w, share: facts.supply ? b.bought / facts.supply : null }))
+      ? earlyBuyers(packet.trades.first.rows, curveRows, ref.mint).slice(0, cfg.fingerprint.recordBuyers).map((b) => ({ w: b.w, share: facts.supply ? b.bought / facts.supply : null }))
       : [];
+    const maker = packet.stage === 't0' && facts.born?.maker_is_wallet === true ? facts.born.maker : null;
+    // Only the maker, or a wallet that took out at least the floor, goes on record as having pulled a pool.
+    const pulls = (Array.isArray(facts.liquidity?.removers) ? facts.liquidity.removers : []).filter((p) => p.w === facts.born?.maker || p.usd >= cfg.floorUsd);
     db.tx(() => {
       const stored = db.snapshotPut(ref.pool, packet.stage, packet.at, toStore);
-      const createdMs = Date.parse(ref.created_at);
-      if (stored.stored && record.length && Number.isFinite(createdMs)) db.buyersPut(ref.pool, new Date(createdMs).toISOString(), packet.at, record);
+      if (stored.stored && createdIso) {
+        if (record.length) db.buyersPut(ref.pool, createdIso, packet.at, record);
+        if (maker) db.makerPut(ref.pool, maker, createdIso, packet.at);
+        if (pulls.length) db.pullsPut(ref.pool, packet.at, pulls);
+      }
       db.screenPut({ pool: ref.pool, stage: packet.stage, at: packet.at, version: result.version, status: result.status,
         reason: result.reason, checks: result.checks, facts, packet_hash: stored.hash });
     });

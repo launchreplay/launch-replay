@@ -1,4 +1,4 @@
-// The five checks. No AI and no network: facts in, a result out.
+// The six checks. No AI and no network: facts in, a result out.
 //
 // Each check ends in one of four states:
 //   pass    we read it and it is fine
@@ -13,7 +13,7 @@
 
 const pct = (x) => `${(x * 100).toFixed(1)}%`;
 
-export const CHECK_ORDER = ['early_buyers', 'creator_bought', 'copy_paste_buyers', 'mint_freeze', 'real_money'];
+export const CHECK_ORDER = ['liquidity_pullable', 'early_buyers', 'creator_bought', 'copy_paste_buyers', 'mint_freeze', 'real_money'];
 
 export function screen(facts, cfg, version) {
   const s = cfg.screener;
@@ -46,6 +46,9 @@ export function screen(facts, cfg, version) {
     checks.early_buyers = { state: 'fail', reason: 'early-buyers', value: facts.held_onchain, limit, ...seen };
   } else if (!facts.first_minute_complete) {
     checks.early_buyers = { state: 'unread', value: facts.held_onchain, note: 'Too many first-minute trades to read in full.' };
+  } else if (facts.curve?.expected !== false && !facts.curve?.complete) {
+    // People bought on a bonding curve before this pool existed, or we could not rule that out. No pass without them.
+    checks.early_buyers = { state: 'unread', value: facts.held_onchain, note: facts.curve?.expected ? 'The bonding-curve stage could not be read in full.' : 'We could not tell whether there was a bonding-curve stage.' };
   } else if (facts.checked_bought_share < s.minCohortCoverage) {
     checks.early_buyers = { state: 'unread', value: facts.held_onchain, ...seen, note: 'Too many early buyers to check enough of them.' };
   } else {
@@ -89,6 +92,31 @@ export function screen(facts, cfg, version) {
     checks.mint_freeze = { state: 'pass' };
   }
 
+  // 6. Can someone pull the liquidity?
+  //    A fact about who holds the pool's liquidity tokens, in the way a live mint authority is a fact.
+  //    What the pool holds on Solana decides; the list of liquidity events only adds who did it and when.
+  const L = facts.liquidity;
+  const makerIsWallet = facts.born?.maker_is_wallet;
+  const pulled = L?.events_read && L.removes > 0 && (L.removed_by_maker === true || (L.removed_share !== null && L.removed_share >= s.lpHeldMaxShare));
+  const pulledFact = { value: L?.removed_usd_read ? L.removed_usd : null, minutes: L?.first_remove_min ?? null, by_maker: L?.removed_by_maker ?? null };
+  if (pulled) {
+    checks.liquidity_pullable = { state: 'fail', reason: 'liquidity-pulled', ...pulledFact };
+  } else if (!L?.read) {
+    checks.liquidity_pullable = { state: 'unread', note: facts.born?.venue === 'pumpswap' ? 'Who holds the pool\'s liquidity could not be read.' : 'Not read on this venue yet.' };
+  } else if (L.lp_outstanding === false && makerIsWallet === false) {
+    checks.liquidity_pullable = { state: 'pass', note: 'A program made the pool and every liquidity token is burned.' };
+  } else if (L.lp_outstanding === false) {
+    // A wallet made the pool and no liquidity tokens exist. Burned and withdrawn look the same from the token alone,
+    // so the pool's own balance decides: the money is either still there or it is not.
+    if (L.pool_money_onchain_usd === null) checks.liquidity_pullable = { state: 'unread', note: 'No liquidity tokens exist, but we could not read whether the money is still in the pool.' };
+    else if (L.pool_money_onchain_usd >= cfg.floorUsd) checks.liquidity_pullable = { state: 'pass', value: L.pool_money_onchain_usd, note: 'No liquidity tokens exist and the money is still in the pool.' };
+    else checks.liquidity_pullable = { state: 'fail', reason: 'liquidity-pulled', ...pulledFact, left_usd: L.pool_money_onchain_usd };
+  } else if (makerIsWallet === true && L.maker_lp_share !== null && L.maker_lp_share >= s.lpHeldMaxShare) {
+    checks.liquidity_pullable = { state: 'fail', reason: 'liquidity-pullable', value: L.maker_lp_share, limit: s.lpHeldMaxShare };
+  } else {
+    checks.liquidity_pullable = { state: 'unread', value: L.maker_lp_share, note: 'Liquidity tokens exist, but we could not see who holds most of them.' };
+  }
+
   const failed = CHECK_ORDER.filter((id) => checks[id].state === 'fail');
   const unread = CHECK_ORDER.filter((id) => checks[id].state === 'unread');
   const status = failed.length ? 'flagged' : unread.length ? 'unknown' : 'passed';
@@ -101,6 +129,8 @@ export function screen(facts, cfg, version) {
 export function reasonText(result) {
   const c = result.checks;
   switch (result.reason) {
+    case 'liquidity-pullable': return `One wallet holds ${pct(c.liquidity_pullable.value)} of the pool's liquidity and can take it out`;
+    case 'liquidity-pulled': return c.liquidity_pullable.value > 0 ? `$${Math.round(c.liquidity_pullable.value).toLocaleString('en-US')} of liquidity was taken out` : 'The pool\'s liquidity has been taken out';
     case 'early-buyers': return `Early buyers hold ${pct(c.early_buyers.value)} of the supply`;
     case 'creator-bought': return 'The creator bought their own launch';
     case 'copy-paste-buyers': return `${c.copy_paste_buyers.value} wallets bought the same amount in the first minute`;
@@ -109,6 +139,6 @@ export function reasonText(result) {
     case 'token-rules': return 'The token has transfer rules that can be used against holders';
     case 'thin-pool': return 'Too little real money in the pool';
     case 'unknown-quote': return 'Not priced in SOL, USDC or USDT';
-    default: return result.status === 'passed' ? 'Passed all five checks' : 'Could not read everything, so no call';
+    default: return result.status === 'passed' ? 'Passed all six checks' : 'Could not read everything, so no call';
   }
 }
