@@ -53,7 +53,7 @@ ${single ? `<style>${single.css}</style>` : '<link rel="stylesheet" href="assets
 <div class="page">
   <header class="mast">
     <a class="brand" href="index.html">Launch Replay</a>
-    <nav class="nav" aria-label="Pages">${nav('launches', 'index.html', 'Launches')}${nav('report', 'report-card.html', 'Report card')}</nav>
+    <nav class="nav" aria-label="Pages">${nav('launches', 'index.html', 'Launches')}${nav('report', 'report-card.html', 'Report card')}${nav('agents', 'agents.html', 'For agents')}</nav>
     <form class="search" id="search"><input id="searchinput" type="text" aria-label="Find a token" autocomplete="off" spellcheck="false" placeholder="Paste a token address"></form>
     <button class="themebtn" type="button" id="themebtn" aria-label="Switch between light and dark">Light / dark</button>
   </header>
@@ -180,7 +180,7 @@ function tailFigure(tail, floor, unsized = 0) {
   const cls = { passed: 'bar-pass', flagged: 'bar-stop', unknown: 'bar-unk', small: 'bar-small' };
   // Colour is not the only thing telling the groups apart: a launch that passed carries a dot above its bar,
   // and one we could not fully read is drawn as an outline.
-  const bars = tail.map((t, i) => `<rect class="${cls[t.k] ?? 'bar-small'}" x="${(pad + i * bw).toFixed(2)}" y="${(H - Math.max(1, y(t.usd))).toFixed(1)}" width="${Math.max(0.6, bw - (bw > 3 ? 1 : 0.2)).toFixed(2)}" height="${Math.max(1, y(t.usd)).toFixed(1)}"></rect>${t.k === 'passed' ? `<circle class="bar-pass" cx="${(pad + i * bw + bw / 2).toFixed(2)}" cy="${Math.max(5, H - Math.max(1, y(t.usd)) - 7).toFixed(1)}" r="3.2"></circle>` : ''}`).join('');
+  const bars = tail.map((t, i) => `<rect class="tailbar ${cls[t.k] ?? 'bar-small'}" style="transition-delay: ${Math.min(900, i * 3)}ms" x="${(pad + i * bw).toFixed(2)}" y="${(H - Math.max(1, y(t.usd))).toFixed(1)}" width="${Math.max(0.6, bw - (bw > 3 ? 1 : 0.2)).toFixed(2)}" height="${Math.max(1, y(t.usd)).toFixed(1)}"></rect>${t.k === 'passed' ? `<circle class="bar-pass" cx="${(pad + i * bw + bw / 2).toFixed(2)}" cy="${Math.max(5, H - Math.max(1, y(t.usd)) - 7).toFixed(1)}" r="3.2"></circle>` : ''}`).join('');
   const c = (k) => tail.filter((t) => t.k === k).length;
   const fy = H - y(floor);
   return `<section class="figure" id="tailfig">
@@ -406,5 +406,51 @@ ${checkRows(main)}
 ${recent.map((r) => launchRow(r, limit)).join('\n')}
       </div></div>
     </section>` : ''}
+  </main>`;
+}
+
+// ---------- page 4: for agents. Our calls as a file. It carries no price, pool or holder figure from CoinGecko.
+const CALL_WORDS = { flagged: 'Screened out', unknown: 'Not fully read', passed: 'Passed' };
+const PLACE_WORDS = { through: 'got through', wait: 'too new', gone: 'lost its money', unjudged: 'second look missed', flagged: 'screened out' };
+export function agentsPage({ feed, ctx }) {
+  const latest = feed.calls.slice(0, 15);
+  const sample = feed.calls.find((c) => c.call === 'screened_out' && c.outcome) ?? feed.calls[0] ?? null;
+  return `  <main class="view" id="agents">
+    <div class="sec-head">
+      <h2>For agents</h2>
+      <p class="what">Every call we make, as one file your agent can read.</p>
+      <p class="fresh"><span class="live">Updated ${when(ctx.exported_at)}</span><span>${n(feed.calls.length)} calls from the last 24 hours</span></p>
+    </div>
+    <div class="a-grid">
+      <section class="figure">
+        <h3>Latest calls</h3>
+        <p class="fsub">Newest first. The file has all of them.</p>
+        <div class="stream">
+${latest.map((c) => `          <a class="srow" href="launch.html?p=${esc(c.pool)}"><span class="tm">${esc(String(c.launched_at).slice(11, 16))} UTC</span><span class="nm">${esc(c.name)}</span><span>${CALL_WORDS[{ screened_out: 'flagged', not_fully_read: 'unknown', passed: 'passed' }[c.call]]}</span><code>${esc(c.reason ?? PLACE_WORDS[{ got_through: 'through', too_new: 'wait', lost_its_money: 'gone', second_look_missed: 'unjudged', screened_out: 'flagged' }[c.place]] ?? '')}</code></a>`).join('\n')}
+        </div>
+      </section>
+      <div class="side">
+        <section class="figure">
+          <h3>The file</h3>
+          <p class="kv"><span><a href="feed.json"><b>feed.json</b></a> sits beside this page and is rebuilt with it.</span></p>
+          <pre class="codebox">const feed = await (await fetch('feed.json')).json();
+const through = feed.calls.filter((c) => c.place === 'got_through');</pre>
+        </section>
+        <section class="figure">
+          <h3>What's in it</h3>
+          <div class="kv">
+            <span><b>token</b>, <b>pool</b>, <b>name</b>, <b>venue</b>, <b>launched_at</b></span>
+            <span><b>call</b>: screened_out, not_fully_read or passed</span>
+            <span><b>reason</b>: the check that failed, if one did</span>
+            <span><b>at_minute</b>: when we screened it out</span>
+            <span><b>place</b>: got_through, too_new, lost_its_money, second_look_missed or screened_out</span>
+            <span><b>outcome</b>: our latest grade, once there is one</span>
+          </div>
+          <p class="fignote">Our calls and grades only. No prices, pool sizes or holder figures: those are CoinGecko's, and you can get them from the CoinGecko API.</p>
+        </section>
+      </div>
+    </div>
+    ${sample ? `<section class="figure"><h3>One call</h3><pre class="codebox">${esc(JSON.stringify(sample, null, 2))}</pre></section>` : ''}
+    <p class="boardnote">Posting each call on Solana isn't live yet. Not financial advice.</p>
   </main>`;
 }

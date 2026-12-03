@@ -96,3 +96,31 @@
 .rc-dot.fail, .rc-say .k.fail { border-radius: 2px; }
 .keynote { font-size: 14px; color: var(--ink-2); margin-top: 14px; max-width: 54em; }
 .keynote b { color: var(--ink); font-weight: 600; }
+
+/* motion: the report card's bars and dots and the long tail grow in when they come into view */
+.cmp-fill { transition: width 0.9s var(--ease); }
+.cmp-val, .cmp-ci { transition: opacity 0.4s 0.7s; }
+.cmp.pre .cmp-fill { width: 0 !important; }
+.cmp.pre .cmp-val, .cmp.pre .cmp-ci { opacity: 0; transition: none; }
+.rc-dot { transition: left 0.9s var(--ease); }
+.rc-link { transition: left 0.9s var(--ease), width 0.9s var(--ease); }
+.rc.pre .rc-dot { left: 50% !important; }
+.rc.pre .rc-link { left: 50% !important; width: 0 !important; }
+.pre .tailbar { transform: scaleY(0); }
+.pre .floor-l { opacity: 0; }
+
+/* motion: a launch's page plays its first hour */
+@keyframes growx { from { transform: scaleX(0); } }
+@keyframes growy { from { transform: scaleY(0); } }
+.play .stage svg.draw { animation: wipe 2.4s linear 0.2s both; }
+.play .ebrow .fill { transform-origin: 0 50%; animation: growx 0.9s var(--ease) 0.5s both; }
+.play .tape-buy { transform-box: fill-box; transform-origin: 50% 100%; animation: growy 0.5s var(--ease) both; animation-delay: calc(0.4s + var(--i, 0) * 70ms); }
+.play .tape-sell { transform-box: fill-box; transform-origin: 50% 0; animation: growy 0.5s var(--ease) both; animation-delay: calc(0.4s + var(--i, 0) * 70ms); }
+.play .proof li { animation: rise 0.5s var(--ease) both; animation-delay: calc(0.3s + var(--i, 0) * 0.5s); }
+.stage-head .strip-note { margin: 0; }
+a.srow { text-decoration: none; }
+a.srow:hover { background: var(--surface-2); }
+@media (prefers-reduced-motion: reduce) {
+  .cmp-fill, .cmp-val, .cmp-ci, .rc-dot, .rc-link, .tailbar { transition: none !important; }
+  .play .stage svg.draw, .play .ebrow .fill, .play .tape-buy, .play .tape-sell, .play .proof li { animation: none !important; }
+}

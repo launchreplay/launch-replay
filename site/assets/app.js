@@ -20,11 +20,24 @@
   // ---- the opening sequence. It only starts once the page is really being drawn, and it is switched off again
   // afterwards, so a page loaded in a background tab or a slow one never sits there half drawn.
   const home = $('#home');
-  if (home && document.body.dataset.single !== '1' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (home && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     requestAnimationFrame(() => {
       home.classList.add('go'); $('#frame')?.classList.add('play');
       setTimeout(() => home.classList.add('done'), 6500);
     });
+  }
+
+  // ---- things that grow in as they scroll into view: the report card's bars and dots, and the long tail.
+  // The script hides them first, so with no script, or with motion turned off, they are simply there.
+  if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const grow = [...document.querySelectorAll('.cmp, .rc, #tailfig')];
+    for (const el of grow) el.classList.add('pre');
+    const seen = new IntersectionObserver((entries) => {
+      for (const e of entries) if (e.isIntersecting) { e.target.classList.remove('pre'); seen.unobserve(e.target); }
+    }, { threshold: 0.15 });
+    for (const el of grow) seen.observe(el);
+    // Never leave anything hidden: if the page is not being watched for scrolling, show it all after a moment.
+    setTimeout(() => { for (const el of grow) el.classList.remove('pre'); }, 9000);
   }
 
   // ---- theme
@@ -84,15 +97,17 @@
     loadLaunch(pool).then(render).catch(() => fail(SINGLE ? 'This preview has no page for that launch.' : 'No page for this launch. We keep the last two days, plus older launches that weren\'t screened out.'));
   }
   if (SINGLE) {
-    const views = { home: $('#home'), report: $('#report'), launch: root };
+    const views = { home: $('#home'), report: $('#report'), agents: $('#agents'), launch: root };
     const show = (name) => {
       for (const [k, el] of Object.entries(views)) if (el) el.hidden = k !== name;
-      for (const a of document.querySelectorAll('.nav a')) { const on = (name === 'report') === /report/.test(a.getAttribute('href')) && name !== 'launch'; if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+      const NAV = { 'index.html': 'home', 'report-card.html': 'report', 'agents.html': 'agents' };
+      for (const a of document.querySelectorAll('.nav a')) { if (NAV[a.getAttribute('href')] === name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
     };
     const route = () => {
       const h = location.hash.slice(1);
       if (h.startsWith('launch-')) { show('launch'); openLaunch(h.slice(7)); window.scrollTo(0, 0); }
       else if (h === 'report-card') { show('report'); window.scrollTo(0, 0); }
+      else if (h === 'for-agents') { show('agents'); window.scrollTo(0, 0); }
       else { show('home'); if (h && h !== 'launches') document.getElementById(h)?.scrollIntoView(); else window.scrollTo(0, 0); }
     };
     // A link to another page of the site is turned into a view of this one.
@@ -101,7 +116,7 @@
       if (!a) return;
       const href = a.getAttribute('href');
       const m = /^launch\.html\?p=([1-9A-HJ-NP-Za-km-z]{20,60})$/.exec(href);
-      const to = m ? `launch-${m[1]}` : href === 'index.html' ? 'launches' : /^report-card.*\.html$/.test(href) ? 'report-card' : null;
+      const to = m ? `launch-${m[1]}` : href === 'index.html' ? 'launches' : /^report-card.*\.html$/.test(href) ? 'report-card' : href === 'agents.html' ? 'for-agents' : null;
       if (to === null) return;
       e.preventDefault();
       if (location.hash.slice(1) === to) route(); else location.hash = to;
@@ -163,7 +178,7 @@
     const x = (i) => (points.length === 1 ? W / 2 : padL + 20 + (i / (points.length - 1)) * (W - padL - padR - 40));
     const y = (v) => H - bottom - (v / max) * (H - top - bottom);
     const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.v).toFixed(1)}`).join(' ');
-    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}: ${esc(points.map((p) => `${p.say} at ${p.at}`).join(', '))}">
+    return `<svg class="draw" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}: ${esc(points.map((p) => `${p.say} at ${p.at}`).join(', '))}">
       <line class="grid-l" x1="${padL}" x2="${W - padR}" y1="${H - bottom}" y2="${H - bottom}"></line>
       <path d="${line}" class="ln" style="stroke:${color}" stroke-dasharray="2 6"></path>
       ${points.map((p, i) => `<circle class="pt" cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="5" style="fill:${p.bad ? 'var(--stop)' : color}"></circle>
@@ -187,7 +202,7 @@
     const baseSay = pts[0].m <= 1.5 ? '1x is its first trade' : `1x is its price at minute ${Math.round(pts[0].m)}, the first we have`;
     const marks = looks.filter((l) => l.min !== null && l.min <= 60).map((l) => `<line class="head-l" x1="${x(l.min).toFixed(1)}" x2="${x(l.min).toFixed(1)}" y1="${top}" y2="${H - bottom}"></line>`).join('');
     return `<div><div class="strip-head"><span class="lab" style="--k: var(--s-price)">Price in its first hour <span class="hint">${baseSay}</span></span><span class="val">${times(end.c)}</span></div>
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Price over the first hour. It peaked at ${times(peak.c)} at minute ${Math.round(peak.m)} and was at ${times(end.c)} at minute ${Math.round(end.m)}. ${baseSay}.">
+      <svg class="draw" viewBox="0 0 ${W} ${H}" role="img" aria-label="Price over the first hour. It peaked at ${times(peak.c)} at minute ${Math.round(peak.m)} and was at ${times(end.c)} at minute ${Math.round(end.m)}. ${baseSay}.">
         <line class="grid-l" x1="${padL}" x2="${W - padR}" y1="${H - bottom}" y2="${H - bottom}"></line>${marks}
         <path d="${line} L${x(end.m).toFixed(1)} ${H - bottom} L${x(pts[0].m).toFixed(1)} ${H - bottom} Z" style="fill: var(--s-price); opacity: 0.12"></path>
         <path d="${line}" class="ln price"></path>
@@ -204,7 +219,7 @@
     for (const t of tape) { const i = Math.min(N - 1, Math.max(0, Math.floor(t[0] / 5))); if (t[2] === 1) { buy[i] += t[1]; nb++; } else { sell[i] += t[1]; ns++; } }
     const max = Math.max(...buy, ...sell, 1), bw = (W - padL - padR) / N, h = (u) => (u / max) * 52;
     const sum = (a) => a.reduce((x, y) => x + y, 0);
-    const bars = buy.map((u, i) => `${u > 0 ? `<rect class="tape-buy" x="${(padL + i * bw + 1).toFixed(1)}" y="${(mid - 1 - Math.max(2, h(u))).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${Math.max(2, h(u)).toFixed(1)}" rx="3"></rect>` : ''}${sell[i] > 0 ? `<rect class="tape-sell" x="${(padL + i * bw + 1.75).toFixed(1)}" y="${(mid + 1.75).toFixed(1)}" width="${(bw - 3.5).toFixed(1)}" height="${Math.max(2, h(sell[i])).toFixed(1)}" rx="3"></rect>` : ''}`).join('');
+    const bars = buy.map((u, i) => `${u > 0 ? `<rect class="tape-buy" style="--i:${i}" x="${(padL + i * bw + 1).toFixed(1)}" y="${(mid - 1 - Math.max(2, h(u))).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${Math.max(2, h(u)).toFixed(1)}" rx="3"></rect>` : ''}${sell[i] > 0 ? `<rect class="tape-sell" style="--i:${i}" x="${(padL + i * bw + 1.75).toFixed(1)}" y="${(mid + 1.75).toFixed(1)}" width="${(bw - 3.5).toFixed(1)}" height="${Math.max(2, h(sell[i])).toFixed(1)}" rx="3"></rect>` : ''}`).join('');
     return `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">The first minute's trading <span class="hint">dollars per five seconds</span></span><span class="val">${nb} buys, ${ns} sells</span></div>
       <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${nb} buys worth ${usd(sum(buy))} and ${ns} sells worth ${usd(sum(sell))} in the first sixty seconds, in five-second steps">
         ${bars}
@@ -266,6 +281,7 @@
       <div class="say-wrap"><p class="say">${esc(headline(d, last))}</p><p class="lede">${lede}</p></div>
       <div class="t-grid">
         <section class="stage">
+          <div class="stage-head"><span class="strip-note">Its first hour, as we saw it</span><button class="linkbtn" type="button" id="replay">Play it again</button></div>
           ${candles ? priceChart(candles.rows, d.created_at, d.looks) : ''}
           ${money.length ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-pool)">Money in the pool <span class="hint">each time we looked</span></span><span class="val">${money[money.length - 1].short ?? money[money.length - 1].say}</span></div>
             ${looksChart(money, { color: 'var(--s-pool)', label: 'Money in the pool each time we looked' })}
@@ -276,7 +292,7 @@
           ${tapeChart(d.tape ?? [], d.tape_whole)}
         </section>
         <div class="side">
-          <section class="card"><h3>What we said, what happened</h3><ol class="proof">${proof.join('')}</ol></section>
+          <section class="card"><h3>What we said, what happened</h3><ol class="proof">${proof.map((li, i) => li.replace('<li', `<li style="--i:${i}"`)).join('')}</ol></section>
           <section class="card"><h3>The checks${latest !== first ? `, at minute ${minute(latest.min)}` : ''}</h3><ul class="checklist">${checks}</ul></section>
         </div>
       </div>
@@ -288,5 +304,14 @@
         </dl>
         <p class="claim">Not advice: a launch that passes can still go to zero. Market data: ${CG}. Balances from Solana. The call and grades are ours.</p>
       </section>`;
+    // Play it: the charts draw in, the bars grow, and the timeline arrives in order. Afterwards the class comes off,
+    // so nothing is ever left part-drawn.
+    const play = () => {
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      root.classList.remove('play'); void root.offsetWidth; root.classList.add('play');
+      clearTimeout(play.t); play.t = setTimeout(() => root.classList.remove('play'), 7000);
+    };
+    $('#replay', root)?.addEventListener('click', play);
+    play();
   }
 })();

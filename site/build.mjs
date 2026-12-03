@@ -9,7 +9,7 @@ import { openDb } from '../src/db.mjs';
 import { CONFIG } from '../src/config.mjs';
 import { buildCard } from '../src/card.mjs';
 import { reasonText, CHECK_ORDER } from '../src/screener.mjs';
-import { layout, launchesPage, reportPage, launchShell, aboutChecks } from './pages.mjs';
+import { layout, launchesPage, reportPage, launchShell, aboutChecks, agentsPage } from './pages.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -196,6 +196,20 @@ function launchFile(s) {
   };
 }
 
+// ---------- the feed for other agents: what we said about each launch of the last day, and how we graded it.
+// Our calls only. No price, pool size or holder figure goes in: those are CoinGecko's data, not ours to pass on.
+const CALL = { flagged: 'screened_out', unknown: 'not_fully_read', passed: 'passed' };
+const PLACE = { through: 'got_through', wait: 'too_new', gone: 'lost_its_money', unjudged: 'second_look_missed', flagged: 'screened_out' };
+const feed = {
+  about: 'Launch Replay: our calls on new Solana launches, last 24 hours, newest first. Our calls and grades only. Not financial advice.',
+  updated_at: lastTick,
+  calls: day.map((s) => ({
+    token: s.mint, pool: s.pool, name: s.name, venue: s.dex, launched_at: s.created_at, checks_version: s.version,
+    call: CALL[s.board_status], reason: s.status === 'flagged' ? s.reason : null, at_minute: s.flagged_min === null ? null : Math.max(1, Math.round(s.flagged_min)),
+    place: PLACE[s.place], outcome: s.outcome ? { at: s.outcome.horizon, result: s.outcome.class } : null,
+  })),
+};
+
 // ---------- write it all
 rmSync(out, { recursive: true, force: true });
 const heroData = hero ? launchFile(hero) : null;
@@ -210,10 +224,11 @@ if (SINGLE) {
   const launches = {}, index = {};
   for (const pool of shown) { const s = byPool.get(pool); if (!s) continue; launches[pool] = launchFile(s); index[pool] = pool; if (s.mint) index[s.mint] = pool; }
   writeFileSync(join(out, 'launches.json'), JSON.stringify({ launches, index }));
+  writeFileSync(join(out, 'feed.json'), JSON.stringify(feed));
   const css = ['style.css', 'site.css'].map((f) => readFileSync(join(here, 'assets', f), 'utf8')).join('\n');
   const js = readFileSync(join(here, 'assets', 'app.js'), 'utf8').replace(/<\/script/gi, '<\\/script');
   const hide = (html, id) => html.replace('<main class="view"', `<main class="view" id="${id}" hidden`);
-  const body = [home, hide(mainCard ? cardBody(mainCard) : reportPage({ card: null, others: [], recent: [], ctx }), 'report'), launchShell().replace('<main class="view" id="launch"', '<main class="view" id="launch" hidden')].join('\n');
+  const body = [home, hide(mainCard ? cardBody(mainCard) : reportPage({ card: null, others: [], recent: [], ctx }), 'report'), launchShell().replace('<main class="view" id="launch"', '<main class="view" id="launch" hidden'), agentsPage({ feed, ctx }).replace('<main class="view" id="agents"', '<main class="view" id="agents" hidden')].join('\n');
   writeFileSync(join(out, 'index.html'), layout({ page: 'launches', title: 'Launch Replay: who bought first, and are they still holding?', ctx, body, single: { css, js } }));
   console.log(`  one-page preview: ${Object.keys(launches).length} launches carried in launches.json`);
 } else {
@@ -228,6 +243,8 @@ if (SINGLE) {
   writeFileSync(join(out, 'data', 'index.json'), JSON.stringify(index));
   writeFileSync(join(out, 'index.html'), layout({ page: 'launches', title: 'Launch Replay: who bought first, and are they still holding?', ctx, body: home }));
   writeFileSync(join(out, 'launch.html'), layout({ page: 'launch', title: 'One launch | Launch Replay', ctx, body: launchShell() }));
+  writeFileSync(join(out, 'feed.json'), JSON.stringify(feed));
+  writeFileSync(join(out, 'agents.html'), layout({ page: 'agents', title: 'For agents | Launch Replay', ctx, body: agentsPage({ feed, ctx }) }));
   for (const c of cards) writeFileSync(join(out, cardFile(c)), layout({ page: 'report', title: `Report card ${c.version} | Launch Replay`, ctx, body: cardBody(c) }));
   if (!cards.length) writeFileSync(join(out, 'report-card.html'), layout({ page: 'report', title: 'Report card | Launch Replay', ctx, body: reportPage({ card: null, others: [], recent: [], ctx }) }));
 }
