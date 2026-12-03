@@ -2,8 +2,9 @@
 // A version is frozen once it has made calls on live data: change a number, bump the version.
 
 // v0.1 (2026-12-03, two live pools only): early buyers' share from trade arithmetic. Dropped: it gave 224% on a real pool.
-// v0.2: early buyers' share from their real balances on Solana.
-export const VERSION = { screener: 'v0.2', packet: 2 };
+// v0.2 (2026-12-03, four live pools only): early buyers' share from their real balances on Solana.
+// v0.3: after review. An empty or partial first-minute read, or a malformed balance answer, is unread and never a pass.
+export const VERSION = { screener: 'v0.3', packet: 3 };
 
 export const CONFIG = {
   network: 'solana',

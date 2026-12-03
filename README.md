@@ -22,7 +22,7 @@ Each check ends as pass, fail, unread or not applicable. An unread check is neve
 
 A launch is **flagged** if any check fails, **passed** if every check passes, and **unknown** if nothing failed but something could not be read.
 
-The numbers above are version `v0.2`, set by hand. They live in [`src/config.mjs`](src/config.mjs). A version is frozen once it has made calls on live data; changing a number means a new version, graded on its own.
+The numbers above are version `v0.3`, set by hand. They live in [`src/config.mjs`](src/config.mjs). A version is frozen once it has made calls on live data; changing a number means a new version, graded on its own.
 
 ## Known limits
 
