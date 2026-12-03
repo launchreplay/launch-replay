@@ -174,10 +174,13 @@ export function deriveFacts(packet, cfg) {
     graduation: graduation(packet, cfg, b, supply, creator),
     liquidity: liquidity(packet, b, num(pd?.quote_token_price_usd)),
     maker_record: makerRecord(packet),
+    copy: copyFacts(packet),
+    links: links(packet, { boughtBy, supply, creator, maker: b.maker_is_wallet === true ? b.maker : null }),
     flow: {
       pool_supply_share: share(num(pd?.base_token_balance)), // how much of the supply sits in the pool; the rest is in somebody's hands
       early_buyers_out: checked > 0 ? (checked - stillHolding) / checked : null, // share of checked early buyers holding nothing now
       early_tokens_gone: checkedBought > 0 ? Math.max(0, 1 - heldTokens / checkedBought) : null, // share of what they bought that they no longer hold
+      ...firstMinuteFlow(firstRead ? firstRows : null, pool.mint, poolBuyers, poolBase),
     },
 
     // Not checks of ours. Kept so the report card can grade the checks other tools print.
@@ -343,6 +346,89 @@ function liquidity(packet, b, quotePriceUsd) {
     removed_share: events?.removed_share ?? null, first_remove_min: events?.first_remove_min ?? null,
     removed_by_maker: events?.removed_by_maker ?? null,
     removers: events?.removers ?? [],
+  };
+}
+
+// How the pool's first minute traded: wallets that bought and sold straight back, and how concentrated the buying was.
+function firstMinuteFlow(rows, mint, poolBuyers, poolBase) {
+  if (!rows) return { round_trip_wallets: null, round_trip_share: null, round_trip_bought: null, buys_per_buyer: null, top_buyer_share: null, sell_share_of_trades: null };
+  let buys = 0, sells = 0;
+  const sellers = new Set();
+  for (const r of rows) {
+    const s = r ? tradeSide(r, mint) : null;
+    if (!s || !(s.base > 0)) continue;
+    if (s.side === 'buy') buys++; else { sells++; sellers.add(r.w); }
+  }
+  const back = poolBuyers.filter((x) => sellers.has(x.w));
+  const n = poolBuyers.length;
+  return {
+    round_trip_wallets: back.length, // bought and sold inside the same minute
+    round_trip_share: n ? back.length / n : null,
+    round_trip_bought: poolBase > 0 ? back.reduce((s, x) => s + x.bought, 0) / poolBase : null,
+    buys_per_buyer: n ? buys / n : null,
+    top_buyer_share: poolBase > 0 && n ? poolBuyers[0].bought / poolBase : null, // the biggest buyer's part of first-minute buying
+    sell_share_of_trades: buys + sells > 0 ? sells / (buys + sells) : null,
+  };
+}
+
+// Was this name launched before? From our own record of every pool we have seen.
+function copyFacts(packet) {
+  const n = packet.name_record;
+  if (!n || typeof n !== 'object' || num(n.earlier) === null || num(n.recent) === null) return null;
+  const createdMs = Date.parse(packet.pool.created_at), firstMs = Date.parse(n.first_at);
+  const sinceMs = Date.parse(n.record_since), windowMs = Date.parse(n.window_start);
+  return {
+    name: n.key ?? n.name ?? null, earlier: num(n.earlier), recent: num(n.recent), window_hours: num(n.window_hours),
+    minutes_since_first: Number.isFinite(createdMs) && Number.isFinite(firstMs) ? (createdMs - firstMs) / 60_000 : null,
+    record_since: n.record_since ?? null, pools_in_record: num(n.pools_in_record),
+    // Had we been watching for the whole window? If not, "none found" only covers part of it.
+    covered: Number.isFinite(sinceMs) && Number.isFinite(windowMs) ? sinceMs <= windowMs : false,
+  };
+}
+
+// Wallets joined by who paid for their first transaction. Two kinds of link: one of them (or the creator, or the
+// pool's maker) paid for another's first transaction, or one outside wallet paid for two or more of them.
+// An outside payer with a long history of its own (an exchange, a service) joins nobody. When we could not tell
+// whether it is one, the group is left undecided, and the check must not pass.
+function links(packet, { boughtBy, supply, creator, maker }) {
+  const F = packet.funding;
+  if (!F || typeof F !== 'object') return null;
+  const share = (x) => (supply && Number.isFinite(x) ? x / supply : null);
+  const asked = Array.isArray(F.wallets) ? F.wallets.filter((r) => r && typeof r.w === 'string') : [];
+  const traced = asked.filter((r) => !r.error);
+  const isCreator = new Set(asked.filter((r) => Array.isArray(r.roles) && r.roles.includes('creator')).map((r) => r.w));
+  if (creator) isCreator.add(creator);
+  const special = (w) => isCreator.has(w) || (!!maker && w === maker);
+  // The creator and the maker are known addresses whether or not their own first transaction could be traced.
+  const known = new Set([...asked.map((r) => r.w), ...isCreator, maker].filter(Boolean));
+  const linked = new Set(), groups = new Map();
+  let paidEachOther = 0;
+  for (const r of traced) {
+    if (!r.funder) continue;
+    if (known.has(r.funder)) { linked.add(r.w); linked.add(r.funder); paidEachOther++; continue; } // one of them paid for another
+    groups.set(r.funder, [...(groups.get(r.funder) ?? []), r]);
+  }
+  const shared = [], undecided = [];
+  for (const [funder, rows] of groups) {
+    if (rows.length < 2) continue;
+    if (rows.every((r) => r.funder_long === false)) shared.push({ funder, wallets: rows.map((r) => r.w) });
+    else if (!rows.some((r) => r.funder_long === true)) undecided.push({ funder, wallets: rows.map((r) => r.w) }); // asked, and could not tell
+  }
+  for (const g of shared) for (const w of g.wallets) linked.add(w);
+  const m = F.maker && typeof F.maker === 'object' ? F.maker : null;
+  const mr = m?.funder_record ?? null;
+  return {
+    skipped: F.skipped ?? null, asked: asked.length, traced: traced.length,
+    throwaway: traced.filter((r) => r.long === false).length, // wallets new enough to be traced back to their first transaction
+    linked: linked.size, paid_each_other: paidEachOther,
+    largest_group: shared.reduce((n, g) => Math.max(n, g.wallets.length), 0),
+    undecided_groups: undecided.length, // one wallet paid for several, and we could not tell whether it is a service
+    creator_linked: [...linked].some(special),
+    linked_bought_share: share([...linked].reduce((s, w) => s + (boughtBy.get(w) ?? 0), 0)), // of the supply, bought in the first minute by linked wallets
+    groups: shared.slice(0, 5),
+    // The wallet that paid for the pool maker's first transaction, and what our own record says about it.
+    maker_funder: m ? { read: !m.error, funder: m.funder ?? null, maker_transactions: m.sigs ?? null, maker_first_at: m.first_at ?? null,
+      made_pools_before: num(mr?.pools_before), pulls_before: num(mr?.pulls_before), paid_for_other_makers: num(m.funder_paid_for_makers) } : null,
   };
 }
 

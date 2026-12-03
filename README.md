@@ -2,13 +2,13 @@
 
 Who bought a new Solana token first, and are they still holding?
 
-Launch Replay watches new Solana pools from their first trade. Every PumpSwap pool that came off a bonding curve, and every other pool with at least $10k of real money in it, gets seven checks within a few minutes. If a check fails, the launch is flagged. Every result is stored, and later compared with what actually happened to the pool, including the pools that died.
+Launch Replay watches new Solana pools from their first trade. Every PumpSwap pool that came off a bonding curve, and every other pool with at least $10k of real money in it, gets nine checks within a few minutes. If a check fails, the launch is flagged. Every result is stored, and later compared with what actually happened to the pool, including the pools that died.
 
 This repository is the logger and the checks. The site, the AI judge and the report card are built on top of what this stores.
 
 Status: early. Built from 1 December 2026 for the CoinGecko × Superteam "Long Tail" hackathon. Nothing here is financial advice.
 
-## The seven checks
+## The nine checks
 
 Each check ends as pass, fail, unread or not applicable. An unread check is never treated as a pass.
 
@@ -16,6 +16,8 @@ Each check ends as pass, fail, unread or not applicable. An unread check is neve
 |---|---|---|
 | Someone can pull the liquidity | The pool's own account on Solana, which names the wallet that made the pool, and that wallet's share of the pool's liquidity tokens. Later looks also read who has taken liquidity out | One wallet holds half or more of the liquidity tokens, or liquidity has already been taken out |
 | One wallet bought up the bonding curve | Every trade on the token's bonding curve. What each wallet bought there, less what it sold there, is what it held when the token graduated | One wallet left the curve with 30% or more of the supply. It still fails if that wallet has sold since |
+| The first buyers are one group | The wallet that paid for each wallet's first transaction, read on Solana for the creator, the six biggest early buyers and the three biggest holders at graduation | Three of them were paid for by one wallet, or two if one is the creator or the pool's maker. A payer with a long history of its own, such as an exchange, links nobody |
+| It's a copy | Every pool we have seen, by the token's name, whatever it is priced in | A different token was launched under the same name in the day before |
 | Early buyers hold too much | Every wallet that bought in the pool's first minute, and in the first minute of the bonding curve if the token came off one. Then what those wallets hold on Solana right now | They hold more than 30% of the supply |
 | The creator bought their own launch | The creator wallet, against the pool's first-minute buyers | The creator is one of them |
 | Copy-paste buyers | The sizes of first-minute buys | Five or more wallets bought the same amount, for 30% or more of the buying |
@@ -26,7 +28,7 @@ A launch is **flagged** if any check fails, **passed** if every check passes, an
 
 Most new pools in this universe are made by a wallet that keeps the liquidity, so most launches are flagged by the first check. That is what the data says, and it matches how most of them end. What separates the rest is the job of the report card.
 
-The numbers above are version `v0.6`, set by hand. They live in [`src/config.mjs`](src/config.mjs). A version is frozen once it has made calls on live data; changing a number means a new version, graded on its own.
+The numbers above are version `v0.8`, set by hand. They live in [`src/config.mjs`](src/config.mjs). A version is frozen once it has made calls on live data; changing a number means a new version, graded on its own.
 
 ## How a pool was born
 
@@ -41,7 +43,7 @@ A pool that came off a curve starts with whatever the launchpad put in. On pump.
 
 For a token that came off a curve, people bought before the pool existed. We read every trade on the curve from CoinGecko. That gives who held what at graduation: the biggest wallet, the ten biggest, the creator. Then we read what those wallets hold on Solana now. The curve's first-minute buyers also count as early buyers. If we know there was a curve and can't read all of it, the launch can't pass. "All of it" is checked: what we read has to add up to the 793.1M tokens a pump.fun curve sells.
 
-We also keep our own record of who made each pool and who took liquidity out of each pool, so a new launch can be checked against what its maker did before.
+We also keep our own record of who made each pool and who took liquidity out of each pool, so a new launch can be checked against what its maker did before. A maker who uses a fresh wallet for every pool has no history, so we also read who paid for the maker's first transaction, and check that wallet against the record. That read is slow, so it runs at the end of each pass and shows up from the 30-minute look.
 
 ## What happened next, and the report card
 
@@ -64,6 +66,7 @@ Five checks miss a lot. A launch can pass all of them while its biggest early bu
 | What the five biggest first-minute buyers have done before: how many tokens they've traded and what they've made | CoinGecko's wallet history, read at the launch and reused for a day |
 | Which early buyers also bought in the first minute of earlier launches | Our own record, which starts when the logger starts |
 | Buys that landed in the same block, which is about 0.4 seconds on Solana | Block numbers on CoinGecko's trades |
+| How much of the first minute's buying came from wallets that sold straight back, and how much one buyer did | CoinGecko's trades |
 | What kind of account each top holder is: somebody's wallet, or an address only a program can move (a pool, a locker, a vesting contract, a team multisig) | CoinGecko's top-holder list, then each address read on Solana |
 | How much of the pool's liquidity is locked | CoinGecko's pool data |
 
@@ -79,7 +82,10 @@ A wallet's history is read once, at the launch. Nothing it does afterwards is ad
 - Wallet histories are not read for a pool its maker can pull.
 - Who made a pool and who holds its liquidity tokens is read on PumpSwap only. On other venues that check is unread, so those launches can't pass yet.
 - CoinGecko lists liquidity being added or removed for PumpSwap and Meteora DAMM v2 pools only.
-- A maker who uses a fresh wallet for every pool has no history in our record.
+- Only a throwaway wallet, one with fewer than 25 transactions, can be traced back to who paid for it. Most big early buyers are trading bots with long histories, and those are not traced.
+- The name check only knows the pools we have seen, from 3 December 2026 on: pools on the venues we watch that reached $5k. A pass means "not in our record", not "original". Until the record goes back a full day before a launch, the check says "does not apply" instead of passing.
+- When every wallet we ask about has 25 or more transactions, nobody's payer is known. The group check then says "does not apply". It does not pass.
+- The public Solana endpoint is slow for long transaction lists, so tracing has a time allowance per look. Wallets left over are unread.
 - A wallet that moves its tokens to a fresh wallet shows as no longer holding.
 - We read the 200 biggest first-minute buyers. With more buyers than that, the share we report can only be too low, so a pass also needs those wallets to cover 80% of first-minute buying.
 - CoinGecko's holder list and creator field are often empty for a token a few minutes old. That is why balances and authorities are read from Solana directly.

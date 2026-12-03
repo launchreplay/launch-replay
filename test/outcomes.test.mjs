@@ -310,6 +310,7 @@ test('the card counts launches by result, by check and by standard figure, and s
   assert.deepEqual([card.standard.coingecko_gt_score['not given'].n, card.standard.coingecko_gt_score['60 and over'].n], [10, 1]);
   assert.deepEqual([card.pulls.n, card.pulls.timed, card.pulls.minutes_to_first_pull.median, card.pulls.by_the_pool_maker.n], [4, 3, 7, 3]);
   assert.deepEqual([card.left_out.late_first_looks.n, card.left_out.late_first_looks.classes], [2, { standing: 2 }]); // graded apart, not hidden
+  assert.equal(card.signals.same_name_in_the_day_before['not given'].n, 11); // these test rows carry no such fact, and the card says so
   const text = cardText(card);
   for (const part of ['too few to say', 'First removal after 7.0 minutes', 'over the 3 where we have the minute', 'reading missed 1', 'no longer listed 1', 'under-floor 40', 'never given a first look: 2'])
     assert.ok(text.includes(part), `missing: ${part}`);

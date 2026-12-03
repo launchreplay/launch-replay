@@ -329,6 +329,8 @@ function world() {
   };
   const sol = {
     mintAccount: async () => ({ ok: true, program: 'token', supply: SUPPLY, decimals: 6, mint_authority: null, freeze_authority: null, extensions: [], hostile_extensions: [] }),
+    firstFunder: async (w) => ({ ok: true, w, sigs: 12, long: false, funder: `Payer-of-${w}`, first_at: '2026-11-01T00:00:00.000Z' }),
+    historyLength: async (w) => ({ ok: true, w, sigs: 12, long: false }),
     tokenBalances: async (_m, _p, wallets) => ({ ok: true, wallets: wallets.map((w) => ({ w, balance: 0 })) }),
     accountKinds: async (addrs) => ({ ok: true, accounts: addrs.map((a) => ({ a, keypair: true, exists: false, owner: null })) }),
     pumpswapPool: async (pool) => {
@@ -548,6 +550,8 @@ test('a graduate under the floor is let in; a wallet-made pool under the floor i
   const walletPool = { ok: true, index: 1, creator: 'MakerW', creator_keypair: true, lp_mint: 'Lp', lp_supply: '1000', coin_creator: null, pool_accounts: [] };
   const sol = {
     mintAccount: async () => ({ ok: true, program: 'token', supply: SUPPLY, decimals: 6, mint_authority: null, freeze_authority: null, extensions: [], hostile_extensions: [] }),
+    firstFunder: async (w) => ({ ok: true, w, sigs: 12, long: false, funder: `Payer-of-${w}`, first_at: '2026-11-01T00:00:00.000Z' }),
+    historyLength: async (w) => ({ ok: true, w, sigs: 12, long: false }),
     tokenBalances: async (_m, _p, wallets) => ({ ok: true, wallets: wallets.map((w) => ({ w, balance: 0 })) }),
     accountKinds: async (addrs) => ({ ok: true, accounts: addrs.map((a) => ({ a, keypair: true, exists: false, owner: null })) }),
     pumpswapPool: async (pool) => { if (state.fail) throw new Error('rpc down'); return pool === 'PoolG' ? graduatePool : walletPool; },
@@ -632,6 +636,8 @@ test('a curve that ran longer than one request allows is read back in steps, and
     };
     const sol = {
       mintAccount: async () => ({ ok: true, program: 'token', supply: SUPPLY, decimals: 6, mint_authority: null, freeze_authority: null, extensions: [], hostile_extensions: [] }),
+      firstFunder: async (w) => ({ ok: true, w, sigs: 12, long: false, funder: `Payer-of-${w}`, first_at: '2026-11-01T00:00:00.000Z' }),
+      historyLength: async (w) => ({ ok: true, w, sigs: 12, long: false }),
       tokenBalances: async (_m, _p, wallets) => ({ ok: true, wallets: wallets.map((w) => ({ w, balance: 0 })) }),
       pumpswapPool: async () => ({ ok: true, index: 0, creator: 'PumpAuthority', creator_keypair: false, lp_mint: 'Lp', lp_supply: '1000', coin_creator: 'Dev', pool_accounts: [] }),
       lpState: async () => ({ ok: true, mint_supply: '0', holder_balance: '0', pool_balances: [] }),

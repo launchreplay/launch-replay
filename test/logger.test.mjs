@@ -37,6 +37,8 @@ function world() {
   };
   const sol = {
     mintAccount: async () => ({ ok: true, source: 'solana-rpc', program: 'token', supply: SUPPLY, decimals: 6, mint_authority: null, freeze_authority: null, extensions: [], hostile_extensions: [] }),
+    firstFunder: async (w) => ({ ok: true, w, sigs: 12, long: false, funder: `Payer-of-${w}`, first_at: '2026-11-01T00:00:00.000Z' }),
+    historyLength: async (w) => ({ ok: true, w, sigs: 12, long: false }),
     // A wallet made each PumpSwap pool and burned its liquidity tokens.
     pumpswapPool: async () => ({ ok: true, index: 1, creator: 'Maker', creator_keypair: true, lp_mint: 'Lp', lp_supply: '1000', coin_creator: null }),
     lpState: async () => ({ ok: true, mint_supply: '0', holder_balance: '0', pool_balances: [{ mint: SOL, amount: 100 }] }),

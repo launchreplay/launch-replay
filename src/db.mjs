@@ -5,6 +5,9 @@ import { dirname } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 
+// The token's own part of a pool's name ("Buffett / SOL" and "BUFFETT / USDC" are the same name), in lower case.
+export const nameKey = (name) => (typeof name === 'string' && name.trim() ? name.split(' / ')[0].trim().replace(/[A-Z]/g, (c) => c.toLowerCase()) : null);
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS api_calls (
@@ -41,6 +44,9 @@ CREATE TABLE IF NOT EXISTS pulls (
   pool TEXT NOT NULL, wallet TEXT NOT NULL, event_at TEXT, usd REAL, recorded_at TEXT NOT NULL, PRIMARY KEY(pool, wallet)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS pulls_wallet ON pulls(wallet);
+CREATE TABLE IF NOT EXISTS funders (wallet TEXT PRIMARY KEY, funder TEXT, first_at TEXT, sigs INTEGER, long INTEGER, at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS funders_funder ON funders(funder);
+CREATE TABLE IF NOT EXISTS wallet_sizes (wallet TEXT PRIMARY KEY, sigs INTEGER, long INTEGER, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS outcomes (
   pool TEXT NOT NULL, horizon TEXT NOT NULL, version TEXT NOT NULL, at TEXT NOT NULL, age_min REAL, late INTEGER,
   class TEXT NOT NULL, cause TEXT, money_ratio REAL, price_ratio REAL, detail TEXT NOT NULL,
@@ -59,14 +65,21 @@ export function openDb(file) {
   db.exec(SCHEMA);
   // A store made before the record kept creation times gets the column; its old rows are never counted.
   if (!db.prepare("SELECT 1 FROM pragma_table_info('first_buyers') WHERE name = 'created_at'").get()) db.exec('ALTER TABLE first_buyers ADD COLUMN created_at TEXT');
+  // The name a pool is matched on. Added to stores made before the copy check, and filled in for the pools already there.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('pools') WHERE name = 'name_key'").get()) {
+    db.exec('ALTER TABLE pools ADD COLUMN name_key TEXT');
+    const fill = db.prepare('UPDATE pools SET name_key = ? WHERE pool = ?');
+    for (const r of db.prepare('SELECT pool, name FROM pools').all()) fill.run(nameKey(r.name), r.pool);
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS pools_name_key ON pools(name_key, created_at)');
 
   const q = {
     kvGet: db.prepare('SELECT value FROM kv WHERE key = ?'),
     kvSet: db.prepare('INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
     call: db.prepare('INSERT INTO api_calls(at, vendor, endpoint, status, ms, note) VALUES(?, ?, ?, ?, ?, ?)'),
     poolGet: db.prepare('SELECT * FROM pools WHERE pool = ?'),
-    poolPut: db.prepare(`INSERT OR IGNORE INTO pools(pool, mint, quote_mint, dex, name, created_at, first_seen_at, real_money_usd, reserve_usd, admitted, reason)
-      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    poolPut: db.prepare(`INSERT OR IGNORE INTO pools(pool, mint, quote_mint, dex, name, created_at, first_seen_at, real_money_usd, reserve_usd, admitted, reason, name_key)
+      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     snapPut: db.prepare('INSERT OR IGNORE INTO snapshots(pool, stage, at, packet, packet_hash) VALUES(?, ?, ?, ?, ?)'),
     snapGet: db.prepare('SELECT * FROM snapshots WHERE pool = ? AND stage = ?'),
     screenPut: db.prepare(`INSERT OR IGNORE INTO screens(pool, stage, at, screener_version, status, reason, checks, facts, packet_hash)
@@ -92,6 +105,20 @@ export function openDb(file) {
     makerPulls: db.prepare('SELECT COUNT(*) AS n, SUM(usd) AS usd FROM pulls WHERE wallet = ? AND pool <> ? AND recorded_at <= ?'),
     operators: db.prepare(`SELECT maker AS w FROM pool_makers WHERE maker IN (SELECT value FROM json_each(?1)) AND pool <> ?2 AND created_at < ?3
       UNION SELECT wallet AS w FROM pulls WHERE wallet IN (SELECT value FROM json_each(?1)) AND pool <> ?2 AND recorded_at <= ?4`),
+    funderGet: db.prepare('SELECT wallet AS w, funder, first_at, sigs, long FROM funders WHERE wallet = ?'),
+    funderPut: db.prepare(`INSERT INTO funders(wallet, funder, first_at, sigs, long, at) VALUES(?, ?, ?, ?, ?, ?)
+      ON CONFLICT(wallet) DO UPDATE SET funder = excluded.funder, first_at = excluded.first_at, sigs = excluded.sigs, long = excluded.long, at = excluded.at`),
+    sizeGet: db.prepare('SELECT wallet AS w, sigs, long FROM wallet_sizes WHERE wallet = ?'),
+    sizePut: db.prepare('INSERT OR IGNORE INTO wallet_sizes(wallet, sigs, long, at) VALUES(?, ?, ?, ?)'),
+    fundedMakers: db.prepare(`SELECT COUNT(*) AS n FROM pool_makers m JOIN funders f ON f.wallet = m.maker
+      WHERE f.funder = ?1 AND m.pool <> ?2 AND m.created_at < ?3`),
+    sameName: db.prepare(`SELECT COUNT(DISTINCT mint) AS n, COUNT(DISTINCT CASE WHEN created_at >= ?4 THEN mint END) AS recent, MIN(created_at) AS first
+      FROM pools WHERE name_key = ?1 AND mint <> ?2 AND created_at < ?3`),
+    // When we started seeing pools at all. first_seen_at, not created_at: a pool can be up to an hour old when we first see it.
+    recordStart: db.prepare('SELECT MIN(first_seen_at) AS first, COUNT(*) AS n FROM pools WHERE first_seen_at <= ?'),
+    makersUntraced: db.prepare(`SELECT m.maker, MAX(m.at) AS at FROM pool_makers m
+      WHERE NOT EXISTS (SELECT 1 FROM funders f WHERE f.wallet = m.maker AND (f.long = 0 OR f.sigs >= ?1))
+      GROUP BY m.maker ORDER BY 2 DESC LIMIT ?2`),
     outcomePut: db.prepare(`INSERT OR IGNORE INTO outcomes(pool, horizon, version, at, age_min, late, class, cause, money_ratio, price_ratio, detail)
       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     outcomesDue: db.prepare(`SELECT p.pool, p.mint, p.quote_mint, p.dex, p.name, p.created_at FROM pools p
@@ -155,7 +182,7 @@ export function openDb(file) {
 
     poolGet: (pool) => q.poolGet.get(pool) ?? null,
     poolPut: (p) => q.poolPut.run(p.pool, p.mint ?? null, p.quote_mint ?? null, p.dex ?? null, p.name ?? null, p.created_at ?? null,
-      p.first_seen_at, p.real_money_usd ?? null, p.reserve_usd ?? null, p.admitted ? 1 : 0, p.reason ?? null).changes === 1,
+      p.first_seen_at, p.real_money_usd ?? null, p.reserve_usd ?? null, p.admitted ? 1 : 0, p.reason ?? null, nameKey(p.name)).changes === 1,
 
     snapshotPut(pool, stage, at, packet) {
       const json = JSON.stringify(packet);
@@ -178,6 +205,21 @@ export function openDb(file) {
     walletGet(wallet) { const r = q.walletGet.get(wallet); return r ? { at: r.at, profile: JSON.parse(r.profile) } : null; },
     walletPut: (wallet, at, profile) => { q.walletPut.run(wallet, at, JSON.stringify(profile)); },
     callsSince: (vendor, endpoint, iso) => q.callsSince.get(vendor, endpoint, iso).n,
+
+    // Who paid for a wallet's first transaction. Kept for good: it cannot change.
+    funderGet(wallet) { const r = q.funderGet.get(wallet); return r ? { ok: true, ...r, long: r.long === 1 } : null; },
+    funderPut: (f, at) => { q.funderPut.run(f.w, f.funder ?? null, f.first_at ?? null, f.sigs ?? null, f.long ? 1 : 0, at); },
+    sizeGet(wallet) { const r = q.sizeGet.get(wallet); return r ? { ok: true, ...r, long: r.long === 1 } : null; },
+    sizePut: (s, at) => { q.sizePut.run(s.w, s.sigs ?? null, s.long ? 1 : 0, at); },
+    // Earlier pools whose maker was paid for by this same wallet.
+    makersFundedBy: (funder, pool, createdIso) => q.fundedMakers.get(funder, pool, createdIso).n,
+    // Other tokens launched under the same name before this one, in everything we have seen. "recent" is within the window.
+    sameName(name, mint, createdAt, windowStart, lookAt) {
+      const r = q.sameName.get(nameKey(name), mint, createdAt, windowStart), rec = q.recordStart.get(lookAt);
+      return { key: nameKey(name), earlier: r.n, recent: r.recent ?? 0, first_at: r.first ?? null, record_since: rec.first ?? null, pools_in_record: rec.n };
+    },
+    // Pool makers not yet traced back to their first transaction with the longer read, newest first.
+    makersUntraced: (longHistory, limit) => q.makersUntraced.all(longHistory, limit).map((r) => r.maker),
 
     // What became of a launch at each reading. Written once, never changed.
     outcomePut: (x) => q.outcomePut.run(x.pool, x.horizon, x.version, x.at, x.age_min ?? null, x.late ? 1 : 0, x.class, x.cause ?? null,

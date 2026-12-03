@@ -54,6 +54,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
   const network = cfg.network;
   const iso = () => new Date(now()).toISOString();
   const makerFails = new Map(); // pools whose own account would not read, and how many times
+  const traceFails = new Map(); // pool makers whose first transaction would not read, and how many times
 
   // A read that fails becomes { ok: false }, never an exception: one bad read must not cost the rest of the look.
   const guarded = async (fn) => {
@@ -145,6 +146,59 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       }
     }
     return { admitted, errors };
+  }
+
+  // Who paid for a wallet's first transaction, and whether that payer has a long history of its own.
+  // Both are kept for good, so a wallet is traced once however many launches it turns up in.
+  // `limit`: how far back we are willing to look. A wallet with that many transactions or more is not traced.
+  async function fundedBy(wallet, limit) {
+    let f = db.funderGet(wallet);
+    // Kept as "too long" under a smaller limit than we are willing to use now: look again.
+    if (f && f.long && f.sigs < limit) f = null;
+    if (!f) {
+      f = await guarded(() => sol.firstFunder(wallet, limit));
+      if (!f.ok) return { w: wallet, error: f.error ?? 'failed' };
+      db.funderPut(f, iso());
+    }
+    // Kept from a longer look than this one allows: for this purpose it is not a throwaway, and its payer is not used.
+    const long = f.long === true || f.sigs >= limit;
+    return { w: wallet, sigs: f.sigs, long, funder: long ? null : f.funder ?? null, first_at: long ? null : f.first_at ?? null };
+  }
+
+  // Is this payer a service with a long history of its own? Kept for good. null when we could not tell.
+  async function isService(payer) {
+    let size = db.sizeGet(payer);
+    if (!size) {
+      size = await guarded(() => sol.historyLength(payer, cfg.funding.longHistory));
+      if (!size.ok) return null;
+      db.sizePut(size, iso());
+    }
+    return size.long === true;
+  }
+
+  // What we have kept about who paid for a pool maker's first transaction, and what our own record says about that
+  // payer: pools it made before this one, pulls we had recorded by the first look, other makers it paid for.
+  // Read from what is kept, never from Solana: the slow read happens at the end of a pass, in traceMakers.
+  function makerPayer(maker, pool, createdIso, knownAt) {
+    const f = db.funderGet(maker);
+    if (!f || (f.long && f.sigs < cfg.funding.longHistory)) return { w: maker, error: 'not traced yet' };
+    const m = { w: maker, sigs: f.sigs, long: f.long === true, funder: f.long ? null : f.funder ?? null, first_at: f.first_at ?? null };
+    if (m.funder) Object.assign(m, { funder_record: db.makerRecord(m.funder, pool, createdIso, knownAt), funder_paid_for_makers: db.makersFundedBy(m.funder, pool, createdIso) });
+    return m;
+  }
+
+  // Trace a few pool makers back to their first transaction. This read can take ten seconds on the public endpoint,
+  // so it runs last in a pass, a few at a time, and only fills the store.
+  async function traceMakers(max = cfg.funding.makersPerTick) {
+    let done = 0, errors = 0;
+    for (const maker of db.makersUntraced(cfg.funding.longHistory, max * 4)) {
+      if (done >= max) break;
+      if ((traceFails.get(maker) ?? 0) >= 3) continue; // three failed tries: left alone
+      const r = await fundedBy(maker, cfg.funding.longHistory);
+      if (r.error) { traceFails.set(maker, (traceFails.get(maker) ?? 0) + 1); errors++; }
+      done++;
+    }
+    return { done, errors };
   }
 
   // What the biggest first-minute buyers have done before. A wallet read in the last day is not read again.
@@ -319,29 +373,73 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
 
     // Who the early buyers and the pool's maker are is read once, with the first look, so that nothing
     // a wallet does after the launch can leak into what we say about it at the launch.
-    let profiles = null, repeat = null, makerRecord = null;
+    let profiles = null, repeat = null, makerRecord = null, funding = null, nameRecord = null;
     if (t0 && !firstLook) {
       profiles = t0.buyer_profiles ? { ...t0.buyer_profiles, reused_from: 't0' } : null;
       repeat = t0.repeat_buyers ? { ...t0.repeat_buyers, reused_from: 't0' } : null;
       makerRecord = t0.maker_record ? { ...t0.maker_record, reused_from: 't0' } : null;
+      funding = t0.funding ? { ...t0.funding, reused_from: 't0' } : null;
+      nameRecord = t0.name_record ? { ...t0.name_record, reused_from: 't0' } : null;
     } else {
       const checked = buyers.slice(0, cfg.fingerprint.recordBuyers).map((b) => b.w);
       const maker = pumpswap?.ok && pumpswap.creator_keypair === true ? pumpswap.creator : null;
       makerRecord = { maker, ...(maker ? db.makerRecord(maker, ref.pool, createdIso, at) : {}),
         buyers_checked: checked.length, operators_among_buyers: checked.length ? db.operatorsAmong(checked, ref.pool, createdIso, at) : [] };
+
+      // Other tokens launched under this name before this one, in everything we have seen.
+      if (typeof ref.name === 'string' && ref.name) {
+        const windowStart = new Date(created * 1000 - cfg.screener.copyWindowHours * 3_600_000).toISOString().slice(0, 19) + 'Z';
+        nameRecord = { name: ref.name, window_hours: cfg.screener.copyWindowHours, window_start: windowStart, ...db.sameName(ref.name, ref.mint, ref.created_at, windowStart, at) };
+      }
+
+      // A pool its maker can pull is already screened out, so its buyers are not looked into any further.
+      const digits = (v) => typeof v === 'string' && /^\d+$/.test(v);
+      const pullable = pumpswap?.ok && pumpswap.creator_keypair === true && lp?.ok && digits(lp.mint_supply) && digits(lp.holder_balance)
+        && BigInt(lp.mint_supply) > 0n && Number(BigInt(lp.holder_balance)) / Number(BigInt(lp.mint_supply)) >= cfg.screener.lpHeldMaxShare;
+
+      // Who paid for each wallet's first transaction. On a launch not already screened out: the creator, the biggest
+      // early buyers and the biggest holders at graduation. Only throwaway wallets can be traced this cheaply.
+      funding = { maker: null, wallets: [], skipped: pullable ? 'pullable' : null };
+      if (!pullable && !first.error) {
+        const roles = new Map();
+        const add = (w, role) => { if (typeof w === 'string' && w) roles.set(w, [...(roles.get(w) ?? []), role]); };
+        add(info.ok ? info.body.data?.attributes?.developer_address : null, 'creator');
+        add(pumpswap?.ok ? pumpswap.coin_creator : null, 'creator');
+        for (const b of buyers.slice(0, cfg.funding.buyers)) add(b.w, 'early-buyer');
+        if (curveHolders && !curveHolders.error) for (const h of curveHolders.wallets.filter((x) => x.net > 0).slice(0, cfg.funding.holders)) add(h.w, 'curve-holder');
+        // Tracing has a time allowance per look. A wallet left over when it runs out is unread, never assumed clean.
+        const started = now();
+        const inTime = () => now() - started < cfg.funding.lookBudgetMs;
+        for (const [wallet, r] of roles) {
+          funding.wallets.push({ ...(inTime() ? await fundedBy(wallet, cfg.funding.buyerHistory) : { w: wallet, error: 'out of time' }), roles: [...new Set(r)] });
+        }
+        // A payer only matters if it paid for two or more of these wallets. Only then is it worth asking whether it is a
+        // service. null means we asked and could not tell, which is not the same as "not a service".
+        const known = new Set([...roles.keys(), maker].filter(Boolean));
+        const count = new Map();
+        for (const x of funding.wallets) if (x.funder && !known.has(x.funder)) count.set(x.funder, (count.get(x.funder) ?? 0) + 1);
+        for (const [payer, n] of count) {
+          if (n < 2) continue;
+          const service = inTime() ? await isService(payer) : null;
+          for (const x of funding.wallets) if (x.funder === payer) x.funder_long = service;
+        }
+      }
+
       if (!first.error) {
         const rec = db.buyersSeenBefore(checked, ref.pool, createdIso);
         repeat = { pools: rec.pools, since: rec.since, checked: checked.length, wallets: checked.filter((x) => rec.seen.has(x)).map((x) => ({ w: x, n: rec.seen.get(x) })) };
-        // A pool its maker can pull is already screened out, so its buyers' histories are not paid for.
-        const digits = (v) => typeof v === 'string' && /^\d+$/.test(v);
-        const pullable = pumpswap?.ok && pumpswap.creator_keypair === true && lp?.ok && digits(lp.mint_supply) && digits(lp.holder_balance)
-          && BigInt(lp.mint_supply) > 0n && Number(BigInt(lp.holder_balance)) / Number(BigInt(lp.mint_supply)) >= cfg.screener.lpHeldMaxShare;
         if (pullable) profiles = { wallets: [], skipped: 'pullable' };
         else {
           try { profiles = await buyerProfiles(buyers); }
           catch (e) { if (e instanceof BudgetError) throw e; errors.buyer_profiles = e.message; }
         }
       }
+    }
+
+    // Who paid for the pool maker's first transaction, as far as we have traced it by this look. Read from what is kept.
+    // The pools and pulls counted against that payer are those from before this pool, as known at its first look.
+    if (!firstLook && pumpswap?.ok && pumpswap.creator_keypair === true) {
+      funding = { ...(funding ?? { wallets: [], skipped: 'not traced at the first look' }), maker: makerPayer(pumpswap.creator, ref.pool, createdIso, t0?.at ?? at), maker_read_at: stage };
     }
 
     // Who added and removed liquidity. Nothing is listed for the pool's creation itself, so this is read from the later looks.
@@ -386,6 +484,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       buyer_profiles: profiles,
       repeat_buyers: repeat,
       maker_record: makerRecord,
+      funding, name_record: nameRecord,
       holder_kinds: kinds,
       errors,
     };
@@ -488,14 +587,16 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     }
     const later = await step('later looks', () => laterLooks(maxSnapshots - snapshots), { done: 0, errors: 0 });
     errors += later.errors;
+    // Pool makers not yet traced back to their first transaction: a few, last, so a slow read delays nothing else.
+    const traced = await step('maker traces', () => traceMakers(), { done: 0, errors: 0 });
     // What became of earlier launches: every reading that has come due.
     const graded = grader ? await step('outcomes', () => grader.run(), { done: 0, errors: 0 }) : { done: 0, errors: 0 };
     errors += graded.errors;
     const summary = { at, pages: d.pages, seen: d.seen, fresh: d.fresh.length, waiting: d.waiting, admitted: a.admitted.length,
-      snapshots: snapshots + later.done, later: later.done, outcomes: graded.done, errors, capped: d.capped, ...counts, calls: cg.calls() };
+      snapshots: snapshots + later.done, later: later.done, outcomes: graded.done, makers_traced: traced.done, errors, capped: d.capped, ...counts, calls: cg.calls() };
     db.tickPut({ ...summary, note: d.error ? `megafilter ${d.error}` : null });
     return summary;
   }
 
-  return { discover, admit, snapshot, tick, laterLooks };
+  return { discover, admit, snapshot, tick, laterLooks, traceMakers };
 }

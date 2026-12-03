@@ -137,7 +137,36 @@ export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeout
     return { ok: true, mint_supply: String(mintInfo.supply), holder, holder_balance: held.toString(), pool_balances: poolBalances };
   }
 
-  return { mintAccount, tokenBalances, accountKinds, pumpswapPool, lpState, rpc };
+  // Who paid for a wallet's very first transaction, which is nearly always the transfer that funded it.
+  // A wallet with a long history is not traced: finding its start would take many reads.
+  async function firstFunder(wallet, longHistory = 1000) {
+    const s = await rpc('getSignaturesForAddress', [wallet, { limit: longHistory, commitment: 'confirmed' }]);
+    if (!s.ok) return { ok: false, error: s.error };
+    if (!Array.isArray(s.result)) return { ok: false, error: 'signature answer was not a list' };
+    const n = s.result.length;
+    // Every wallet we ask about has signed at least one transaction, so an empty list is a lagging node, not an answer.
+    if (n === 0) return { ok: false, error: 'no transactions listed' };
+    if (n >= longHistory) return { ok: true, w: wallet, sigs: n, long: true, funder: null, first_at: null };
+    const oldest = s.result[n - 1];
+    if (typeof oldest?.signature !== 'string') return { ok: false, error: 'signature answer could not be read' };
+    const t = await rpc('getTransaction', [oldest.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }]);
+    if (!t.ok) return { ok: false, error: t.error };
+    const payer = t.result?.transaction?.message?.accountKeys?.[0]?.pubkey;
+    if (typeof payer !== 'string') return { ok: false, error: 'first transaction could not be read' };
+    const at = Number.isFinite(oldest.blockTime) ? new Date(oldest.blockTime * 1000).toISOString() : null;
+    // A wallet that paid for its own first transaction was funded some other way; we do not know by whom.
+    return { ok: true, w: wallet, sigs: n, long: false, funder: payer === wallet ? null : payer, first_at: at };
+  }
+
+  // Does a wallet have a long history? An exchange or a service pays for thousands of wallets, and that links nobody.
+  async function historyLength(wallet, longHistory = 1000) {
+    const s = await rpc('getSignaturesForAddress', [wallet, { limit: longHistory, commitment: 'confirmed' }]);
+    if (!s.ok) return { ok: false, error: s.error };
+    if (!Array.isArray(s.result)) return { ok: false, error: 'signature answer was not a list' };
+    return { ok: true, w: wallet, sigs: s.result.length, long: s.result.length >= longHistory };
+  }
+
+  return { mintAccount, tokenBalances, accountKinds, pumpswapPool, lpState, firstFunder, historyLength, rpc };
 }
 
 export function parseMintAccount(value) {

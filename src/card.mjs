@@ -60,7 +60,9 @@ export function buildCard(rowIter, { horizon, screener, cfg, at = null, coverage
     const facts = parse(raw.facts) ?? {}, checks = parse(raw.checks) ?? {}, detail = parse(raw.detail) ?? {};
     const row = { pool: raw.pool, status: raw.status, reason: raw.reason, checks, class: raw.class ?? null, cause: raw.cause ?? null,
       born: facts.born?.route ?? 'unread', age_sec: num(facts.age_sec), gt_score: num(facts.baseline?.gt_score), top10: num(facts.baseline?.top10_pct),
-      money: num(facts.real_money_usd), detail };
+      money: num(facts.real_money_usd), detail,
+      copies: num(facts.copy?.recent), out: num(facts.flow?.early_buyers_out), round_trip: num(facts.flow?.round_trip_share),
+      top_buyer: num(facts.flow?.top_buyer_share), seen_before: num(facts.fingerprint?.repeat?.bought_by_seen_before) };
     // A first look made long after the pool was created says nothing about what could be known at the launch.
     // Those launches are graded on their own, below, so nothing is hidden. A look with no age is treated the same way.
     if (row.age_sec === null || row.age_sec > cfg.outcomes.maxFirstLookAgeSec) lateLooks.push(row); else rows.push(row);
@@ -85,6 +87,14 @@ export function buildCard(rowIter, { horizon, screener, cfg, at = null, coverage
       coingecko_gt_score: groupBy(rows, (r) => bucket(r.gt_score, [30, 60], ['under 30', '30 to 60', '60 and over'])),
       top10_holder_share: groupBy(rows, (r) => bucket(r.top10, [30, 60], ['under 30%', '30% to 60%', '60% and over'])),
       money_in_pool: groupBy(rows, (r) => bucket(r.money, [10_000, 25_000, 50_000], ['under $10k', '$10k to $25k', '$25k to $50k', '$50k and over'])),
+    },
+    // Facts we record but do not yet judge. Graded the same way, so the record can show which of them separate anything.
+    signals: {
+      same_name_in_the_day_before: groupBy(rows, (r) => bucket(r.copies, [1, 3, 10], ['none', '1 or 2', '3 to 9', '10 or more'])),
+      early_buyers_holding_nothing_at_first_look: groupBy(rows, (r) => bucket(r.out, [0.25, 0.5], ['under a quarter', 'a quarter to half', 'half or more'])),
+      buyers_who_sold_straight_back: groupBy(rows, (r) => bucket(r.round_trip, [0.1, 0.3], ['under 10%', '10% to 30%', '30% or more'])),
+      biggest_buyer_share_of_first_minute: groupBy(rows, (r) => bucket(r.top_buyer, [0.25, 0.5], ['under a quarter', 'a quarter to half', 'half or more'])),
+      first_minute_buying_by_wallets_seen_before: groupBy(rows, (r) => bucket(r.seen_before, [0.25, 0.75], ['under a quarter', 'a quarter to three quarters', 'three quarters or more'])),
     },
     pulls: {
       n: pulled.length, // launches whose liquidity was taken out
@@ -118,6 +128,7 @@ export function cardText(card) {
   ];
   for (const [id, groups] of Object.entries(card.checks)) out.push(...block(`Check: ${id}`, groups));
   for (const [id, groups] of Object.entries(card.standard)) out.push(...block(`Standard figure: ${id}`, groups));
+  for (const [id, groups] of Object.entries(card.signals)) out.push(...block(`Recorded, not judged: ${id.replaceAll('_', ' ')}`, groups));
   const m = card.pulls.minutes_to_first_pull;
   out.push(`\nLiquidity taken out: ${card.pulls.n} launches. By the pool's maker in ${pct(card.pulls.by_the_pool_maker)} of those where we know who made the pool.`);
   if (m) out.push(`  First removal after ${m.median.toFixed(1)} minutes at the median (${m.p25.toFixed(1)} to ${m.p75.toFixed(1)} for the middle half), over the ${card.pulls.timed} where we have the minute.`);

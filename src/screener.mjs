@@ -1,4 +1,4 @@
-// The seven checks. No AI and no network: facts in, a result out.
+// The nine checks. No AI and no network: facts in, a result out.
 //
 // Each check ends in one of four states:
 //   pass    we read it and it is fine
@@ -13,7 +13,7 @@
 
 const pct = (x) => `${(x * 100).toFixed(1)}%`;
 
-export const CHECK_ORDER = ['liquidity_pullable', 'curve_holders', 'early_buyers', 'creator_bought', 'copy_paste_buyers', 'mint_freeze', 'real_money'];
+export const CHECK_ORDER = ['liquidity_pullable', 'curve_holders', 'linked_buyers', 'copy', 'early_buyers', 'creator_bought', 'copy_paste_buyers', 'mint_freeze', 'real_money'];
 
 export function screen(facts, cfg, version) {
   const s = cfg.screener;
@@ -138,6 +138,44 @@ export function screen(facts, cfg, version) {
     checks.curve_holders = { state: 'pass', value: top.share, limit: cap, top10: G.top10_share };
   }
 
+  // 8. Are the first buyers one group?
+  //    The wallet that paid for each wallet's first transaction is traced. Wallets paid for by the same wallet,
+  //    or by each other, are one group however separate they look. A link that includes the creator or the maker
+  //    counts with two wallets; otherwise it takes a group of three.
+  const K = facts.links;
+  if (!K) {
+    checks.linked_buyers = { state: 'unread', note: 'Who paid for the first buyers\' wallets was not traced.' };
+  } else if (K.skipped) {
+    checks.linked_buyers = { state: 'na', note: K.skipped === 'pullable' ? 'Not traced: the launch is already flagged.' : 'Not traced at the first look.' };
+  } else if (K.creator_linked && K.linked >= 2) {
+    checks.linked_buyers = { state: 'fail', reason: 'linked-creator', value: K.linked, bought: K.linked_bought_share };
+  } else if (K.largest_group >= s.linkedGroupMin) {
+    checks.linked_buyers = { state: 'fail', reason: 'linked-buyers', value: K.largest_group, bought: K.linked_bought_share };
+  } else if (K.asked === 0 || K.traced < K.asked) {
+    checks.linked_buyers = { state: 'unread', value: K.traced, note: K.asked === 0 ? 'There was nobody to trace.' : 'Some of the wallets could not be traced.' };
+  } else if (K.undecided_groups > 0) {
+    checks.linked_buyers = { state: 'unread', value: K.linked, note: 'One wallet paid for several of them, and we could not tell whether it is an exchange or a service.' };
+  } else if (K.throwaway === 0) {
+    // Every wallet asked has a real history, so nobody's payer is known. That is not a clean answer; it is no answer.
+    checks.linked_buyers = { state: 'na', traced: K.traced, throwaway: 0, note: 'Their payers cannot be traced: every wallet asked has 25 or more transactions.' };
+  } else {
+    checks.linked_buyers = { state: 'pass', value: K.linked, traced: K.traced, throwaway: K.throwaway };
+  }
+
+  // 9. Is it a copy? The same name, on a different token, launched in the day before this one.
+  //    Only our own record can say so, and it starts on 3 December 2026.
+  const C = facts.copy;
+  if (!C) {
+    checks.copy = { state: 'unread', note: 'Earlier launches under this name could not be looked up.' };
+  } else if (C.recent >= 1) {
+    checks.copy = { state: 'fail', reason: 'copy', value: C.recent, all: C.earlier, minutes_since_first: C.minutes_since_first };
+  } else if (!C.covered) {
+    // We have not been watching for a whole day yet, so "none found" only covers part of it.
+    checks.copy = { state: 'na', value: 0, all: C.earlier, record_since: C.record_since, note: 'Our record does not yet go back the full day before this launch.' };
+  } else {
+    checks.copy = { state: 'pass', value: 0, all: C.earlier, record_since: C.record_since };
+  }
+
   const failed = CHECK_ORDER.filter((id) => checks[id].state === 'fail');
   const unread = CHECK_ORDER.filter((id) => checks[id].state === 'unread');
   const status = failed.length ? 'flagged' : unread.length ? 'unknown' : 'passed';
@@ -154,6 +192,9 @@ export function reasonText(result) {
     case 'liquidity-pulled': return c.liquidity_pullable.value > 0 ? `$${Math.round(c.liquidity_pullable.value).toLocaleString('en-US')} of liquidity was taken out` : 'The pool\'s liquidity has been taken out';
     case 'curve-creator': return `The creator left the bonding curve with ${pct(c.curve_holders.value)} of the supply`;
     case 'curve-one-wallet': return `One wallet left the bonding curve with ${pct(c.curve_holders.value)} of the supply`;
+    case 'linked-creator': return `${c.linked_buyers.value} wallets, the creator's among them, were paid for by the same hand`;
+    case 'linked-buyers': return `${c.linked_buyers.value} of the biggest early buyers were paid for by the same wallet`;
+    case 'copy': return c.copy.value === 1 ? 'This name was launched once already in the last day' : `This name was launched ${c.copy.value} times already in the last day`;
     case 'early-buyers': return `Early buyers hold ${pct(c.early_buyers.value)} of the supply`;
     case 'creator-bought': return 'The creator bought their own launch';
     case 'copy-paste-buyers': return `${c.copy_paste_buyers.value} wallets bought the same amount in the first minute`;
@@ -162,6 +203,6 @@ export function reasonText(result) {
     case 'token-rules': return 'The token has transfer rules that can be used against holders';
     case 'thin-pool': return 'Too little real money in the pool';
     case 'unknown-quote': return 'Not priced in SOL, USDC or USDT';
-    default: return result.status === 'passed' ? 'Passed all seven checks' : 'Could not read everything, so no call';
+    default: return result.status === 'passed' ? 'Passed all nine checks' : 'Could not read everything, so no call';
   }
 }

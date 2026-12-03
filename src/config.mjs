@@ -17,7 +17,11 @@
 //       as pullable at the first look.
 // v0.7: liquidity taken out is now measured in the pool's own money (SOL, USDC or USDT). CoinGecko's dollar figure
 //       for a removal counts both sides of the pool, which made a removal look about twice its size.
-export const VERSION = { screener: 'v0.7', packet: 7 };
+// v0.8: two more checks. "A copy": the same name was launched in the day before, in our own record.
+//       "The first buyers are one group": the wallet that paid for each wallet's first transaction is traced on Solana,
+//       for the pool's maker, the creator and the biggest early buyers. Also recorded: whether the maker's funder made
+//       or pulled an earlier pool, and how much of the first minute's trading was wallets buying and selling straight back.
+export const VERSION = { screener: 'v0.8', packet: 8 };
 
 export const CONFIG = {
   network: 'solana',
@@ -75,6 +79,21 @@ export const CONFIG = {
   // Who put the money in and who took it out. CoinGecko lists these events for two Solana venues only.
   liquidity: { eventDexes: ['pumpswap', 'meteora-damm-v2'], eventsPerPage: 50 },
 
+  // Who paid for a wallet's first transaction. Two Solana reads per wallet, kept for good: a wallet's first transaction never changes.
+  funding: {
+    buyers: 6, // biggest early buyers traced, on launches not already flagged as pullable
+    holders: 3, // biggest holders at graduation traced as well
+    // Listing a wallet's last 25 transactions takes a tenth of a second on the public endpoint; listing 1,000 can take ten.
+    // So an early buyer or holder is only traced when it is a throwaway wallet: fewer than this many transactions ever.
+    buyerHistory: 25,
+    lookBudgetMs: 8000, // Solana time one look may spend on tracing; wallets left over are unread
+    makersPerTick: 2, // pool makers traced with the slower read at the end of each pass
+    // The pool's maker is worth the slower read, and gets it at the 30-minute look, where a slow answer delays nothing.
+    // With this many transactions or more it is not traced back to its start. A payer with this many is a service
+    // (an exchange, a bot router) and links nobody; a payer is only sized when it paid for two or more of the wallets.
+    longHistory: 1000,
+  },
+
   // What became of each launch. The rules are in OUTCOMES.md; a change there is a new version here.
   outcomes: {
     version: 'o1',
@@ -94,6 +113,8 @@ export const CONFIG = {
   screener: {
     lpHeldMaxShare: 0.5, // one wallet holding this much of the pool's liquidity tokens can pull the pool
     curveWalletMaxShare: 0.30, // one wallet leaving the bonding curve with this much of the supply
+    copyWindowHours: 24, // the same name launched within this long before is a copy
+    linkedGroupMin: 3, // this many of the traced wallets paid for by one wallet is a group (two, if one of them is the creator or the maker)
     earlyBuyersMaxShare: 0.30,
     minCohortCoverage: 0.8, // a pass needs the checked wallets to cover this much of first-minute buying
     lotMinWallets: 5,
