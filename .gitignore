@@ -1,0 +1,20 @@
+# Secrets: never committed
+.env
+.env.*
+!.env.example
+*.keypair.json
+wallet/
+
+# Internal planning files: never public
+PLAN.md
+NOTES.md
+CLAUDE.md
+research/
+.claude/
+
+# Local data and caches (CoinGecko's raw data is not ours to publish)
+data/
+.cache/
+node_modules/
+__pycache__/
+*.log

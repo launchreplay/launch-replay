@@ -1,0 +1,84 @@
+// CoinGecko API client. Every call is counted before it is sent and logged after it returns.
+// The key travels only in the request header. It is never written to the log, the store or an error.
+
+export class BudgetError extends Error {
+  constructor(n, stop) { super(`CoinGecko call budget reached: ${n} of ${stop}. No call was sent.`); this.name = 'BudgetError'; }
+}
+
+const BASE = 'https://pro-api.coingecko.com/api/v3';
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fetch, sleep = pause, now = Date.now, onWarn = () => {} }) {
+  if (!apiKey) throw new Error('COINGECKO_API_KEY is not set');
+  let lastAt = 0;
+  let warned = false;
+
+  // Returns { ok, status, body }. A 404 is a recorded answer, not an exception. Network failures return status 0.
+  async function get(endpoint, path, params = {}) {
+    const url = new URL(BASE + path);
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
+
+    for (let attempt = 0; ; attempt++) {
+      const gate = db.bumpCalls('coingecko', budget.coingeckoHardStop);
+      if (!gate.allowed) throw new BudgetError(gate.n, budget.coingeckoHardStop);
+      if (!warned && gate.n >= budget.coingeckoWarn) { warned = true; onWarn(`CoinGecko calls at ${gate.n}, warning line is ${budget.coingeckoWarn}`); }
+
+      const wait = lastAt + budget.minIntervalMs - now();
+      if (wait > 0) await sleep(wait);
+      lastAt = now();
+
+      const t0 = now();
+      let status = 0, body = null, note = null, retryAfter = 0;
+      try {
+        const res = await fetchImpl(url, {
+          headers: { accept: 'application/json', 'x-cg-pro-api-key': apiKey },
+          signal: AbortSignal.timeout(budget.timeoutMs),
+        });
+        status = res.status;
+        retryAfter = Number(res.headers?.get?.('retry-after')) || 0;
+        const text = await res.text();
+        try { body = text ? JSON.parse(text) : null; } catch { note = 'non-json body'; }
+      } catch (e) {
+        note = e?.name === 'TimeoutError' ? 'timeout' : 'network error';
+      }
+      db.logCall({ at: new Date(t0).toISOString(), vendor: 'coingecko', endpoint, status, ms: now() - t0, note });
+
+      if (status >= 200 && status < 300 && body !== null) return { ok: true, status, body };
+      const retryable = status === 429 || status >= 500 || status === 0;
+      if (retryable && attempt < budget.maxRetries) {
+        await sleep(status === 429 ? Math.max(retryAfter * 1000, 5000 * (attempt + 1)) : 1500 * (attempt + 1));
+        continue;
+      }
+      return { ok: false, status, body };
+    }
+  }
+
+  const net = (network) => `/onchain/networks/${network}`;
+
+  return {
+    get,
+    calls: () => db.callCount('coingecko'),
+    usage: () => get('key', '/key'),
+    dexes: (network, page = 1) => get('dexes', `${net(network)}/dexes`, { page }),
+    megafilter: (params) => get('megafilter', '/onchain/pools/megafilter', params),
+    poolsMulti: (network, addresses) => get('pools_multi', `${net(network)}/pools/multi/${addresses.join(',')}`, { include_composition: true }),
+    tokenInfo: (network, mint) => get('token_info', `${net(network)}/tokens/${mint}/info`),
+    topHolders: (network, mint, holders = 'max') => get('top_holders', `${net(network)}/tokens/${mint}/top_holders`, { holders }),
+    liquidityEvents: (network, pool, params = {}) => get('liquidity_events', `${net(network)}/pools/${pool}/liquidity_events`, params),
+
+    // All trades in [fromSec, toSec], newest or oldest first as the API returns them, up to maxPages pages.
+    async tradesRange(network, pool, fromSec, toSec, { perPage = 300, maxPages = 3 } = {}) {
+      const rows = [];
+      let cursor, pages = 0;
+      for (;;) {
+        const r = await get('trades_range', `${net(network)}/pools/${pool}/trades/range`, { from: fromSec, to: toSec, per_page: perPage, cursor });
+        if (!r.ok) return { rows, pages, truncated: true, error: r.status };
+        pages++;
+        for (const d of r.body.data ?? []) rows.push(d.attributes);
+        cursor = r.body.meta?.next_cursor ?? null;
+        if (!cursor) return { rows, pages, truncated: false, error: null };
+        if (pages >= maxPages) return { rows, pages, truncated: true, error: null };
+      }
+    },
+  };
+}

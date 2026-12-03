@@ -1,0 +1,15 @@
+{
+  "name": "launch-replay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Checks new Solana launches in their first minutes and keeps score of every call.",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "test": "node --test",
+    "usage": "node src/cli.mjs usage",
+    "tick": "node src/cli.mjs tick",
+    "logger": "node src/cli.mjs run"
+  },
+  "license": "MIT"
+}
