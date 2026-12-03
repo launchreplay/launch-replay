@@ -35,22 +35,23 @@ export function outcomeWords(o) {
   return { cls: 'wait', text: 'Not graded', small: at };
 }
 
-export function layout({ page, title, body, ctx }) {
+// single: one self-contained page that holds every view, for a preview that cannot follow links between files.
+// It carries its own styles and script, and is marked so the script switches views in place.
+export function layout({ page, title, body, ctx, single = null }) {
   const nav = (id, href, label) => `<a href="${href}"${page === id ? ' aria-current="page"' : ''}>${label}</a>`;
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1${single ? '' : ', viewport-fit=cover'}">
 <title>${esc(title)}</title>
 <meta name="description" content="Launch Replay looks at new Solana tokens a couple of minutes after they start trading, then goes back and writes down what happened to each one.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Inter:wght@400;500;600;700&display=swap">
-<link rel="stylesheet" href="assets/style.css">
-<link rel="stylesheet" href="assets/site.css">
+${single ? `<style>${single.css}</style>` : '<link rel="stylesheet" href="assets/style.css">\n<link rel="stylesheet" href="assets/site.css">'}
 <script>try { const t = localStorage.getItem('lr-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}</script>
 </head>
-<body>
+<body${single ? ' data-single="1"' : ''}>
 <div class="page">
   <header class="mast">
     <a class="brand" href="index.html">Launch Replay</a>
@@ -67,7 +68,7 @@ ${body}
     <p>Built for the Long Tail hackathon (CoinGecko API × Superteam).</p>
   </footer>
 </div>
-<script src="assets/app.js" defer></script>
+${single ? `<script>${single.js}</script>` : '<script src="assets/app.js" defer></script>'}
 </body>
 </html>
 `;

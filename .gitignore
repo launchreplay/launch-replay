@@ -21,3 +21,5 @@ __pycache__/
 
 # The built site: made by site/build.mjs from the store
 site/dist/
+
+site/dist-preview/

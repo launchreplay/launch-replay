@@ -2,7 +2,7 @@
 // Builds the static site from the collector's store. It only reads the store, and it makes no network calls.
 //   node site/build.mjs [path/to/store.db] [--out site/dist]
 // Every number on the pages is counted here from what the logger stored. Nothing is estimated or filled in.
-import { mkdirSync, writeFileSync, copyFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, copyFileSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '../src/db.mjs';
@@ -15,7 +15,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const flag = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
 const storePath = resolve(args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--'))) ?? 'data/longtail.db');
-const out = resolve(flag('--out', join(here, 'dist')));
+// --single: one self-contained page plus one data file, for a preview where links between files do not work.
+const SINGLE = args.includes('--single');
+const out = resolve(flag('--out', join(here, SINGLE ? 'dist-preview' : 'dist')));
 if (!existsSync(storePath)) { console.error(`No store at ${storePath}`); process.exit(1); }
 
 const db = openDb(storePath);
@@ -124,7 +126,7 @@ const board = {
 const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min,
   o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
 const boardRow = (s) => ({ ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30 });
-const SHOWN_FLAGGED = 300;
+const SHOWN_FLAGGED = SINGLE ? 120 : 300;
 const boardRows = [...day.filter((s) => s.place !== 'flagged'), ...day.filter((s) => s.place === 'flagged').slice(0, SHOWN_FLAGGED)].map(boardRow);
 
 // ---------- one launch to open the page with: the biggest pool we flagged in that day that then lost its money
@@ -196,25 +198,39 @@ function launchFile(s) {
 
 // ---------- write it all
 rmSync(out, { recursive: true, force: true });
-mkdirSync(join(out, 'data', 'launch'), { recursive: true });
-mkdirSync(join(out, 'assets'), { recursive: true });
-for (const f of ['style.css', 'site.css', 'app.js']) copyFileSync(join(here, 'assets', f), join(out, 'assets', f));
-const index = {};
-for (const s of withPage) {
-  writeFileSync(join(out, 'data', 'launch', `${s.pool}.json`), JSON.stringify(launchFile(s)));
-  index[s.pool] = s.pool; if (s.mint) index[s.mint] = s.pool;
-}
-writeFileSync(join(out, 'data', 'index.json'), JSON.stringify(index));
 const heroData = hero ? launchFile(hero) : null;
 const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, versions: cards.map((c) => c.version), current: versions[0] ?? 'not set' };
-writeFileSync(join(out, 'index.html'), layout({ page: 'launches', title: 'Launch Replay: who bought first, and are they still holding?', ctx,
-  body: launchesPage({ board, rows: boardRows, hero: heroData, tail: tailBars, tailUnsized, shownFlagged: SHOWN_FLAGGED, checks: aboutChecks(CONFIG), ctx }) }));
-writeFileSync(join(out, 'launch.html'), layout({ page: 'launch', title: 'One launch | Launch Replay', ctx, body: launchShell() }));
-for (const c of cards) {
-  writeFileSync(join(out, cardFile(c)), layout({ page: 'report', title: `Report card ${c.version} | Launch Replay`, ctx,
-    body: reportPage({ card: c, newest: cards[0], others: cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx }) }));
+const home = launchesPage({ board, rows: boardRows, hero: heroData, tail: tailBars, tailUnsized, shownFlagged: SHOWN_FLAGGED, checks: aboutChecks(CONFIG), ctx });
+const cardBody = (c) => reportPage({ card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
+if (SINGLE) {
+  // Every view in one page. Only launches that have a row on it get their data, in one file beside the page.
+  mkdirSync(out, { recursive: true });
+  const shown = new Set([...boardRows.map((r) => r.p), ...(mainCard ? gradedRecent(mainCard.version).map((r) => r.p) : []), ...(hero ? [hero.pool] : [])]);
+  const byPool = new Map(all.map((s) => [s.pool, s]));
+  const launches = {}, index = {};
+  for (const pool of shown) { const s = byPool.get(pool); if (!s) continue; launches[pool] = launchFile(s); index[pool] = pool; if (s.mint) index[s.mint] = pool; }
+  writeFileSync(join(out, 'launches.json'), JSON.stringify({ launches, index }));
+  const css = ['style.css', 'site.css'].map((f) => readFileSync(join(here, 'assets', f), 'utf8')).join('\n');
+  const js = readFileSync(join(here, 'assets', 'app.js'), 'utf8').replace(/<\/script/gi, '<\\/script');
+  const hide = (html, id) => html.replace('<main class="view"', `<main class="view" id="${id}" hidden`);
+  const body = [home, hide(mainCard ? cardBody(mainCard) : reportPage({ card: null, others: [], recent: [], ctx }), 'report'), launchShell().replace('<main class="view" id="launch"', '<main class="view" id="launch" hidden')].join('\n');
+  writeFileSync(join(out, 'index.html'), layout({ page: 'launches', title: 'Launch Replay: who bought first, and are they still holding?', ctx, body, single: { css, js } }));
+  console.log(`  one-page preview: ${Object.keys(launches).length} launches carried in launches.json`);
+} else {
+  mkdirSync(join(out, 'data', 'launch'), { recursive: true });
+  mkdirSync(join(out, 'assets'), { recursive: true });
+  for (const f of ['style.css', 'site.css', 'app.js']) copyFileSync(join(here, 'assets', f), join(out, 'assets', f));
+  const index = {};
+  for (const s of withPage) {
+    writeFileSync(join(out, 'data', 'launch', `${s.pool}.json`), JSON.stringify(launchFile(s)));
+    index[s.pool] = s.pool; if (s.mint) index[s.mint] = s.pool;
+  }
+  writeFileSync(join(out, 'data', 'index.json'), JSON.stringify(index));
+  writeFileSync(join(out, 'index.html'), layout({ page: 'launches', title: 'Launch Replay: who bought first, and are they still holding?', ctx, body: home }));
+  writeFileSync(join(out, 'launch.html'), layout({ page: 'launch', title: 'One launch | Launch Replay', ctx, body: launchShell() }));
+  for (const c of cards) writeFileSync(join(out, cardFile(c)), layout({ page: 'report', title: `Report card ${c.version} | Launch Replay`, ctx, body: cardBody(c) }));
+  if (!cards.length) writeFileSync(join(out, 'report-card.html'), layout({ page: 'report', title: 'Report card | Launch Replay', ctx, body: reportPage({ card: null, others: [], recent: [], ctx }) }));
 }
-if (!cards.length) writeFileSync(join(out, 'report-card.html'), layout({ page: 'report', title: 'Report card | Launch Replay', ctx, body: reportPage({ card: null, others: [], recent: [], ctx }) }));
 console.log(`site built in ${out}`);
 console.log(`  store ${storePath}, last written ${lastTick}`);
 console.log(`  last 24h: ${board.seen} pools seen, ${board.checked} checked (${board.flagged} screened out, ${board.gone} lost half their money by minute 30, ${board.wait} waiting, ${board.unjudged} not judged at minute 30, ${board.through} through both looks)`);

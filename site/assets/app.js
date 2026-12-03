@@ -35,14 +35,24 @@
     try { localStorage.setItem('lr-theme', root.dataset.theme); } catch {}
   });
 
+  // ---- a one-page build holds every view. Links between pages become a change of the part after the #,
+  // and every launch's data comes from one file.
+  const SINGLE = document.body.dataset.single === '1';
+  let bundle = null;
+  const loadBundle = () => (bundle ??= fetch('launches.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error('missing')))));
+  const loadIndex = () => (SINGLE ? loadBundle().then((b) => b.index) : fetch('data/index.json').then((r) => r.json()));
+  const loadLaunch = (pool) => (SINGLE ? loadBundle().then((b) => (Object.hasOwn(b.launches, pool) ? b.launches[pool] : Promise.reject(new Error('missing'))))
+    : fetch(`data/launch/${pool}.json`).then((r) => (r.ok ? r.json() : Promise.reject(new Error('missing')))));
+  const goLaunch = (pool) => { if (SINGLE) location.hash = `launch-${pool}`; else location.href = `launch.html?p=${encodeURIComponent(pool)}`; };
+
   // ---- search by token or pool address
   $('#search')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const v = $('#searchinput').value.trim(), note = $('#searchnote');
     if (!v) return;
     try {
-      const index = await (await fetch('data/index.json')).json();
-      if (Object.hasOwn(index, v)) { location.href = `launch.html?p=${encodeURIComponent(index[v])}`; return; }
+      const index = await loadIndex();
+      if (Object.hasOwn(index, v)) { note.hidden = true; goLaunch(index[v]); return; }
       note.textContent = 'We don\'t have a page for that address. We keep pages for launches from the last two days, and for older ones that weren\'t screened out.';
     } catch { note.textContent = 'The list of launches couldn\'t be loaded. Try again in a moment.'; }
     note.hidden = false;
@@ -65,12 +75,40 @@
 
   // ---- one launch
   const root = $('#launch');
-  if (!root) return;
-  const pool = new URLSearchParams(location.search).get('p');
-  const fail = (msg) => { $('#launch-wait').textContent = msg; };
-  if (!pool || !/^[1-9A-HJ-NP-Za-km-z]{20,60}$/.test(pool)) { fail('No launch was named in the link.'); return; }
-  fetch(`data/launch/${pool}.json`).then((r) => (r.ok ? r.json() : Promise.reject(new Error('missing')))).then(render)
-    .catch(() => fail('We don\'t have a page for this launch. Pages are kept for the last two days, and for anything that wasn\'t screened out.'));
+  const POOL = /^[1-9A-HJ-NP-Za-km-z]{20,60}$/;
+  function openLaunch(pool) {
+    if (!root) return;
+    root.innerHTML = `<a class="back" href="index.html">← Back to launches</a><p class="lede" id="launch-wait" role="status">Loading this launch…</p>`;
+    const fail = (msg) => { $('#launch-wait').textContent = msg; };
+    if (!pool || !POOL.test(pool)) { fail('No launch was named in the link.'); return; }
+    loadLaunch(pool).then(render).catch(() => fail(SINGLE ? 'This preview doesn\'t carry a page for that launch.' : 'We don\'t have a page for this launch. Pages are kept for the last two days, and for anything that wasn\'t screened out.'));
+  }
+  if (SINGLE) {
+    const views = { home: $('#home'), report: $('#report'), launch: root };
+    const show = (name) => {
+      for (const [k, el] of Object.entries(views)) if (el) el.hidden = k !== name;
+      for (const a of document.querySelectorAll('.nav a')) { const on = (name === 'report') === /report/.test(a.getAttribute('href')) && name !== 'launch'; if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+    };
+    const route = () => {
+      const h = location.hash.slice(1);
+      if (h.startsWith('launch-')) { show('launch'); openLaunch(h.slice(7)); window.scrollTo(0, 0); }
+      else if (h === 'report-card') { show('report'); window.scrollTo(0, 0); }
+      else { show('home'); if (h && h !== 'launches') document.getElementById(h)?.scrollIntoView(); else window.scrollTo(0, 0); }
+    };
+    // A link to another page of the site is turned into a view of this one.
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest?.('a[href]');
+      if (!a) return;
+      const href = a.getAttribute('href');
+      const m = /^launch\.html\?p=([1-9A-HJ-NP-Za-km-z]{20,60})$/.exec(href);
+      const to = m ? `launch-${m[1]}` : href === 'index.html' ? 'launches' : /^report-card.*\.html$/.test(href) ? 'report-card' : null;
+      if (to === null) return;
+      e.preventDefault();
+      if (location.hash.slice(1) === to) route(); else location.hash = to;
+    });
+    window.addEventListener('hashchange', route);
+    route();
+  } else if (root) openLaunch(new URLSearchParams(location.search).get('p'));
 
   const CHECKS = [
     ['liquidity_pullable', 'Nobody can pull the liquidity', (c) => (c.reason === 'liquidity-pulled' ? 'Liquidity has been taken out of the pool' : `One wallet holds ${pct(c.value)} of the pool's liquidity and can take it out`)],
