@@ -4,7 +4,10 @@
 // v0.1 (2026-12-03, two live pools only): early buyers' share from trade arithmetic. Dropped: it gave 224% on a real pool.
 // v0.2 (2026-12-03, four live pools only): early buyers' share from their real balances on Solana.
 // v0.3: after review. An empty or partial first-minute read, or a malformed balance answer, is unread and never a pass.
-export const VERSION = { screener: 'v0.3', packet: 3 };
+// v0.4: the five checks are unchanged. Each look now also records a wider fingerprint: what the biggest
+//       early buyers have done before, who has bought into earlier launches we logged, buys that share a block,
+//       and what kind of account each top holder is. These are recorded facts. They do not flag a launch.
+export const VERSION = { screener: 'v0.4', packet: 4 };
 
 export const CONFIG = {
   network: 'solana',
@@ -49,6 +52,20 @@ export const CONFIG = {
     lotMinWallets: 5,
     lotMinVolumeShare: 0.30,
     creatorUnknownBlocks: false,
+  },
+
+  // The wider fingerprint. Nothing here changes a result; the two thresholds only name things on the card.
+  fingerprint: {
+    profileTop: 5, // biggest first-minute buyers whose trading history is read from CoinGecko
+    profileMaxAgeHours: 24, // a wallet's history is reused for this long before it is read again
+    // CoinGecko calls a day spent on wallet histories; past it they are marked unread. The looks themselves cost
+    // about 8,600 calls a day, so 20 days of both stays near 260k, under the hard stop.
+    profilesPerDay: 4500,
+    profilePerPage: 10,
+    recordBuyers: 100, // first-minute buyers kept per pool for the repeat-buyer record, biggest first
+    holderKindsMax: 40,
+    veteranTokens: 500, // "has traded at least this many tokens"
+    bigWinnerUsd: 100_000, // "has realized at least this much profit"
   },
 
   budget: {

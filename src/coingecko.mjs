@@ -64,6 +64,8 @@ export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fet
     poolsMulti: (network, addresses) => get('pools_multi', `${net(network)}/pools/multi/${addresses.join(',')}`, { include_composition: true }),
     tokenInfo: (network, mint) => get('token_info', `${net(network)}/tokens/${mint}/info`),
     topHolders: (network, mint, holders = 'max') => get('top_holders', `${net(network)}/tokens/${mint}/top_holders`, { holders }),
+    // A wallet's trading history across every token it has touched on these networks.
+    walletPnl: (address, networks, perPage = 10) => get('wallet_pnl', `/onchain/wallets/${address}/pnl`, { networks, per_page: perPage }),
     liquidityEvents: (network, pool, params = {}) => get('liquidity_events', `${net(network)}/pools/${pool}/liquidity_events`, params),
 
     // All trades in [fromSec, toSec], newest or oldest first as the API returns them, up to maxPages pages.

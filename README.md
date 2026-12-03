@@ -22,7 +22,21 @@ Each check ends as pass, fail, unread or not applicable. An unread check is neve
 
 A launch is **flagged** if any check fails, **passed** if every check passes, and **unknown** if nothing failed but something could not be read.
 
-The numbers above are version `v0.3`, set by hand. They live in [`src/config.mjs`](src/config.mjs). A version is frozen once it has made calls on live data; changing a number means a new version, graded on its own.
+The numbers above are version `v0.4`, set by hand. They live in [`src/config.mjs`](src/config.mjs). A version is frozen once it has made calls on live data; changing a number means a new version, graded on its own.
+
+## The wider fingerprint
+
+Five checks miss a lot. A launch can pass all of them while its biggest early buyers are bots that have each traded thousands of tokens. So every look also records who is behind the buying and the holding. These are facts on the card. They don't flag a launch yet, because we haven't graded them against outcomes.
+
+| Recorded | Where it comes from |
+|---|---|
+| What the five biggest first-minute buyers have done before: how many tokens they've traded and what they've made | CoinGecko's wallet history, read at the launch and reused for a day |
+| Which early buyers also bought in the first minute of earlier launches | Our own record, which starts when the logger starts |
+| Buys that landed in the same block, which is about 0.4 seconds on Solana | Block numbers on CoinGecko's trades |
+| What kind of account each top holder is: somebody's wallet, or an address only a program can move (a pool, a locker, a vesting contract, a team multisig) | CoinGecko's top-holder list, then each address read on Solana |
+| How much of the pool's liquidity is locked | CoinGecko's pool data |
+
+A wallet's history is read once, at the launch. Nothing it does afterwards is added to what we recorded about it then.
 
 ## Known limits
 
@@ -30,6 +44,11 @@ The numbers above are version `v0.3`, set by hand. They live in [`src/config.mjs
 - A wallet that moves its tokens to a fresh wallet shows as no longer holding.
 - We read the 200 biggest first-minute buyers. With more buyers than that, the share we report can only be too low, so a pass also needs those wallets to cover 80% of first-minute buying.
 - CoinGecko's holder list and creator field are often empty for a token a few minutes old. That is why balances and authorities are read from Solana directly.
+- For the same reason the holder picture is usually missing at the first look and only appears at the 30-minute look.
+- We can tell that an address is controlled by a program. We don't yet name which program, so a locker, a pool and a team multisig look the same.
+- Several wallets buying in one block can be one sender or several bots racing. We record it and don't say which.
+- CoinGecko counts SOL and stablecoins as traded tokens in a wallet's history. We take that profit out when its rows are among the wallet's ten biggest. When they aren't, we leave the profit figure empty.
+- "Seen before" only goes back as far as our own record, and only counts launches created earlier.
 
 ## Run it
 
@@ -49,7 +68,7 @@ Every CoinGecko call is counted before it is sent. The client refuses to call pa
 
 ## Data
 
-Market data is powered by [CoinGecko API](https://www.coingecko.com/en/api): new pools, pool balances, token info and trades. Token accounts and wallet balances are read from Solana. The flags and results are ours and do not come from CoinGecko.
+Market data is powered by [CoinGecko API](https://www.coingecko.com/en/api): new pools, pool balances, token info, trades, top holders and wallet histories. Token accounts and wallet balances are read from Solana. The flags and results are ours and do not come from CoinGecko.
 
 What the logger stores stays local in `data/`, which is not part of this repository.
 

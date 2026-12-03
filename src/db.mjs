@@ -30,6 +30,11 @@ CREATE TABLE IF NOT EXISTS screens (
   UNIQUE(pool, stage, screener_version)
 );
 CREATE INDEX IF NOT EXISTS screens_at ON screens(at);
+CREATE TABLE IF NOT EXISTS wallets (wallet TEXT PRIMARY KEY, at TEXT NOT NULL, profile TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS first_buyers (
+  wallet TEXT NOT NULL, pool TEXT NOT NULL, at TEXT NOT NULL, share REAL, created_at TEXT, PRIMARY KEY(wallet, pool)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS buyer_pools (pool TEXT PRIMARY KEY, created_at TEXT NOT NULL, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ticks (
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, pages INTEGER, seen INTEGER, fresh INTEGER,
   admitted INTEGER, snapshots INTEGER, errors INTEGER, capped INTEGER, note TEXT
@@ -41,6 +46,8 @@ export function openDb(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  // A store made before the record kept creation times gets the column; its old rows are never counted.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('first_buyers') WHERE name = 'created_at'").get()) db.exec('ALTER TABLE first_buyers ADD COLUMN created_at TEXT');
 
   const q = {
     kvGet: db.prepare('SELECT value FROM kv WHERE key = ?'),
@@ -60,6 +67,14 @@ export function openDb(file) {
         AND NOT EXISTS (SELECT 1 FROM snapshots x WHERE x.pool = p.pool AND x.stage = ?)
       ORDER BY s.at LIMIT ?`),
     snapsSince: db.prepare('SELECT COUNT(*) AS n FROM snapshots WHERE at >= ?'),
+    walletGet: db.prepare('SELECT at, profile FROM wallets WHERE wallet = ?'),
+    walletPut: db.prepare('INSERT INTO wallets(wallet, at, profile) VALUES(?, ?, ?) ON CONFLICT(wallet) DO UPDATE SET at = excluded.at, profile = excluded.profile'),
+    buyerPut: db.prepare('INSERT OR IGNORE INTO first_buyers(wallet, pool, at, share, created_at) VALUES(?, ?, ?, ?, ?)'),
+    buyerPoolPut: db.prepare('INSERT OR IGNORE INTO buyer_pools(pool, created_at, at) VALUES(?, ?, ?)'),
+    buyersBefore: db.prepare(`SELECT wallet, COUNT(*) AS n FROM first_buyers
+      WHERE wallet IN (SELECT value FROM json_each(?)) AND pool <> ? AND created_at < ? GROUP BY wallet`),
+    buyersRecord: db.prepare('SELECT COUNT(*) AS pools, MIN(created_at) AS since FROM buyer_pools WHERE pool <> ? AND created_at < ?'),
+    callsSince: db.prepare('SELECT COUNT(*) AS n FROM api_calls WHERE vendor = ? AND endpoint = ? AND at >= ?'),
     pendingT0: db.prepare(`SELECT pool, mint, quote_mint, dex, name, created_at FROM pools p
       WHERE admitted = 1 AND first_seen_at >= ?
         AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.stage = 't0')
@@ -123,5 +138,23 @@ export function openDb(file) {
     dueForStage: (stage, notAfterIso, notBeforeIso, limit) => q.due.all(notAfterIso, notBeforeIso, stage, limit),
     snapshotsSince: (iso) => q.snapsSince.get(iso).n,
     pendingT0: (sinceIso) => q.pendingT0.all(sinceIso),
+
+    // One wallet's stored trading history, and when it was read.
+    walletGet(wallet) { const r = q.walletGet.get(wallet); return r ? { at: r.at, profile: JSON.parse(r.profile) } : null; },
+    walletPut: (wallet, at, profile) => { q.walletPut.run(wallet, at, JSON.stringify(profile)); },
+    callsSince: (vendor, endpoint, iso) => q.callsSince.get(vendor, endpoint, iso).n,
+
+    // Our own record of who bought in the first minute of which pool. It only ever grows.
+    buyersPut(pool, createdIso, at, buyers) {
+      q.buyerPoolPut.run(pool, createdIso, at);
+      for (const b of buyers) q.buyerPut.run(b.w, pool, at, b.share ?? null, createdIso);
+    },
+    // How many pools CREATED BEFORE this one each of these wallets bought into in the first minute.
+    // Pools are not always looked at in the order they were created, so the creation time decides, not the row order.
+    buyersSeenBefore(wallets, pool, createdIso) {
+      const seen = new Map(q.buyersBefore.all(JSON.stringify(wallets), pool, createdIso).map((r) => [r.wallet, r.n]));
+      const rec = q.buyersRecord.get(pool, createdIso);
+      return { pools: rec.pools, since: rec.since ?? null, seen };
+    },
   };
 }

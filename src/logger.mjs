@@ -13,7 +13,22 @@ const byAddress = (body) => new Map(list(body?.data).map((d) => [d.attributes?.a
 
 export function compactTrade(a) {
   return { t: a.block_timestamp, w: a.tx_from_address, kind: a.kind, from: a.from_token_address, to: a.to_token_address,
-    fa: a.from_token_amount, ta: a.to_token_amount, usd: a.volume_in_usd, tx: a.tx_hash };
+    fa: a.from_token_amount, ta: a.to_token_amount, usd: a.volume_in_usd, tx: a.tx_hash, b: num(a.block_number) };
+}
+
+// One wallet's trading history, cut down to what the fingerprint uses.
+export function compactProfile(w, at, body, knownQuotes) {
+  const a = body?.data?.attributes;
+  if (!a || typeof a !== 'object') return null;
+  const stats = list(a.token_stats);
+  // CoinGecko lists SOL and stablecoins as traded tokens. Their profit is kept apart so it can be taken out.
+  const quoteRows = stats.filter((s) => knownQuotes[s.address]);
+  return {
+    w, at, realized_usd: num(a.total_realized_pnl_usd), unrealized_usd: num(a.total_unrealized_pnl_usd), tokens: num(a.total_tokens),
+    quote_realized_usd: quoteRows.length ? quoteRows.reduce((s, r) => s + (num(r.realized_pnl_usd) ?? 0), 0) : null,
+    top: stats.slice(0, 5).map((s) => ({ address: s.address ?? null, symbol: s.symbol ?? null, realized_usd: num(s.realized_pnl_usd),
+      buys: s.total_buy_count ?? null, sells: s.total_sell_count ?? null, buy_usd: num(s.total_buy_usd), sell_usd: num(s.total_sell_usd) })),
+  };
 }
 
 export function poolRefFromMegafilter(row, network) {
@@ -110,6 +125,32 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     return { admitted, errors };
   }
 
+  // What the biggest first-minute buyers have done before. A wallet read in the last day is not read again.
+  async function buyerProfiles(buyers) {
+    const f = cfg.fingerprint;
+    const dayStart = new Date(now()); dayStart.setUTCHours(0, 0, 0, 0);
+    const fresh = new Date(now() - f.profileMaxAgeHours * 3_600_000).toISOString();
+    const wallets = [];
+    let capped = false;
+    for (const b of buyers.slice(0, f.profileTop)) {
+      const have = db.walletGet(b.w);
+      if (have && have.at >= fresh) { wallets.push({ ...have.profile, cached: true }); continue; }
+      // Counted from the call log, so retries inside the client are included.
+      if (db.callsSince('coingecko', 'wallet_pnl', dayStart.toISOString()) >= f.profilesPerDay) { capped = true; wallets.push({ w: b.w, error: 'daily-cap' }); continue; }
+      const r = await cg.walletPnl(b.w, network, f.profilePerPage);
+      const at = iso();
+      let profile = r.ok ? compactProfile(b.w, at, r.body, cfg.knownQuotes) : null;
+      if (profile) db.walletPut(b.w, at, profile);
+      else {
+        profile = { w: b.w, at, error: r.ok ? 'malformed' : (r.status || 'network') };
+        // A definite "nothing here" is kept like any other answer, so the same wallet is not asked about again today.
+        if ([400, 404, 422].includes(r.status)) db.walletPut(b.w, at, profile);
+      }
+      wallets.push(profile);
+    }
+    return { wallets, capped };
+  }
+
   // 3. Everything we know about one pool at one moment, stored exactly as read.
   async function snapshot(ref, stage, attrs) {
     const w = cfg.snapshot;
@@ -145,9 +186,33 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     }
     if (!balances.ok) errors.cohort_balances = balances.error;
 
+    // The wider fingerprint. Who the early buyers are is read once, with the first look, so that nothing
+    // a wallet does after the launch can leak into what we say about it at the launch.
+    let profiles = null, repeat = null;
+    if (t0 && stage !== 't0') {
+      profiles = t0.buyer_profiles ? { ...t0.buyer_profiles, reused_from: 't0' } : null;
+      repeat = t0.repeat_buyers ? { ...t0.repeat_buyers, reused_from: 't0' } : null;
+    } else if (!first.error) {
+      const buyers = firstMinuteBuyers(first.rows, ref.mint);
+      const checked = buyers.slice(0, cfg.fingerprint.recordBuyers).map((b) => b.w);
+      const rec = db.buyersSeenBefore(checked, ref.pool, new Date(created * 1000).toISOString());
+      repeat = { pools: rec.pools, since: rec.since, checked: checked.length, wallets: checked.filter((x) => rec.seen.has(x)).map((x) => ({ w: x, n: rec.seen.get(x) })) };
+      try { profiles = await buyerProfiles(buyers); }
+      catch (e) { if (e instanceof BudgetError) throw e; errors.buyer_profiles = e.message; }
+    }
+
     const ti = info.ok ? { ...info.body.data?.attributes } : null;
     if (ti) { delete ti.image; delete ti.banner_image_url; }
     const th = holders.ok ? holders.body.data?.attributes : null;
+
+    // What kind of account each listed holder is: somebody's wallet, or something only a program can move.
+    const holderList = list(th?.holders).filter((h) => typeof h.address === 'string').slice(0, cfg.fingerprint.holderKindsMax);
+    let kinds = { ok: true, accounts: [] };
+    if (holderList.length) {
+      try { kinds = await sol.accountKinds(holderList.map((h) => h.address)); }
+      catch (e) { kinds = { ok: false, error: e.message }; }
+      if (!kinds.ok) errors.holder_kinds = kinds.error;
+    }
 
     return {
       v: version.packet, stage, at,
@@ -159,6 +224,9 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       trades: { first },
       mint_account: mint,
       cohort_balances: balances,
+      buyer_profiles: profiles,
+      repeat_buyers: repeat,
+      holder_kinds: kinds,
       errors,
     };
   }
@@ -171,9 +239,17 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     let toStore = packet;
     if (packet.stage !== 't0' && packet.trades?.first?.reused_from) {
       toStore = { ...packet, trades: { first: { ...packet.trades.first, rows: [] } } };
+      if (packet.buyer_profiles?.reused_from) toStore.buyer_profiles = { ...packet.buyer_profiles, wallets: [] };
+      if (packet.repeat_buyers?.reused_from) toStore.repeat_buyers = { ...packet.repeat_buyers, wallets: [] };
     }
+    // The repeat-buyer record: this pool's biggest first-minute buyers, written with the first look only.
+    const record = packet.stage === 't0' && facts.first_minute_read
+      ? firstMinuteBuyers(packet.trades.first.rows, ref.mint).slice(0, cfg.fingerprint.recordBuyers).map((b) => ({ w: b.w, share: facts.supply ? b.bought / facts.supply : null }))
+      : [];
     db.tx(() => {
       const stored = db.snapshotPut(ref.pool, packet.stage, packet.at, toStore);
+      const createdMs = Date.parse(ref.created_at);
+      if (stored.stored && record.length && Number.isFinite(createdMs)) db.buyersPut(ref.pool, new Date(createdMs).toISOString(), packet.at, record);
       db.screenPut({ pool: ref.pool, stage: packet.stage, at: packet.at, version: result.version, status: result.status,
         reason: result.reason, checks: result.checks, facts, packet_hash: stored.hash });
     });

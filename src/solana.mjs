@@ -1,7 +1,12 @@
 // One read from Solana: the token's own account. It says whether more tokens can be minted,
 // whether wallets can be frozen, the exact supply, and which Token-2022 extensions are switched on.
 
-import { tokenAccountAddress, TOKEN_PROGRAM, TOKEN_2022_PROGRAM } from './ata.mjs';
+import { tokenAccountAddress, b58decode, isOnCurve, TOKEN_PROGRAM, TOKEN_2022_PROGRAM } from './ata.mjs';
+
+// true: an ordinary keypair address. false: an address only a program can sign for. null: not a valid address.
+export function onCurve(address) {
+  try { return isOnCurve(b58decode(address)); } catch { return null; }
+}
 
 const TOKEN_2022 = TOKEN_2022_PROGRAM;
 
@@ -58,7 +63,29 @@ export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeout
     return { ok: true, wallets: out };
   }
 
-  return { mintAccount, tokenBalances, rpc };
+  // What kind of account each address is. An ordinary wallet is a keypair owned by the System Program.
+  // An address that is not on the curve has no private key: only a program can move what it holds
+  // (a pool, a locker, a vesting contract). 100 addresses per read.
+  async function accountKinds(addresses) {
+    const out = [];
+    for (let i = 0; i < addresses.length; i += 100) {
+      const group = addresses.slice(i, i + 100);
+      const r = await rpc('getMultipleAccounts', [group, { encoding: 'base64', commitment: 'confirmed', dataSlice: { offset: 0, length: 0 } }]);
+      if (!r.ok) return { ok: false, error: r.error };
+      const value = r.result?.value;
+      if (!Array.isArray(value) || value.length !== group.length) return { ok: false, error: 'account answer did not match the request' };
+      group.forEach((a, k) => {
+        const v = value[k];
+        // null means the address has no account. Anything else must be an account with an owner, or the row is unread.
+        const bad = v !== null && (typeof v !== 'object' || typeof v.owner !== 'string');
+        out.push({ a, keypair: onCurve(a), exists: bad ? null : v !== null, owner: bad ? null : v?.owner ?? null,
+          executable: bad || v === null ? null : v.executable === true, space: bad ? null : v?.space ?? null });
+      });
+    }
+    return { ok: true, accounts: out };
+  }
+
+  return { mintAccount, tokenBalances, accountKinds, rpc };
 }
 
 export function parseMintAccount(value) {
