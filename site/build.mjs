@@ -1,0 +1,184 @@
+#!/usr/bin/env node
+// Builds the static site from the collector's store. It only reads the store, and it makes no network calls.
+//   node site/build.mjs [path/to/store.db] [--out site/dist]
+// Every number on the pages is counted here from what the logger stored. Nothing is estimated or filled in.
+import { mkdirSync, writeFileSync, copyFileSync, rmSync, existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDb } from '../src/db.mjs';
+import { CONFIG } from '../src/config.mjs';
+import { buildCard } from '../src/card.mjs';
+import { reasonText, CHECK_ORDER } from '../src/screener.mjs';
+import { layout, launchesPage, reportPage, launchShell, aboutChecks } from './pages.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+const flag = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
+const storePath = resolve(args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--'))) ?? 'data/longtail.db');
+const out = resolve(flag('--out', join(here, 'dist')));
+if (!existsSync(storePath)) { console.error(`No store at ${storePath}`); process.exit(1); }
+
+const db = openDb(storePath);
+const q = (sql, ...p) => db.raw.prepare(sql).all(...p);
+const json = (s, dflt = null) => { try { return JSON.parse(s); } catch { return dflt; } };
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const verKey = (v) => String(v).replace(/^v/, '').split('.').map((x) => Number(x) || 0);
+const byVersion = (a, b) => { const x = verKey(a), y = verKey(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0); } return 0; };
+const tokenName = (name) => (typeof name === 'string' && name.includes(' / ') ? name.split(' / ')[0].trim() : name ?? 'unnamed');
+const HORIZONS = CONFIG.outcomes.horizons.map((h) => h.id);
+const OV = CONFIG.outcomes.version;
+
+// ---------- when this export was made: the last thing the logger wrote, never the clock of the machine building the site
+const lastTick = q('SELECT MAX(at) AS at FROM ticks')[0]?.at ?? q('SELECT MAX(at) AS at FROM screens')[0]?.at;
+if (!lastTick) { console.error('The store has no looks in it yet.'); process.exit(1); }
+const exportedMs = Date.parse(lastTick);
+const since = (hours) => new Date(exportedMs - hours * 3_600_000).toISOString();
+const firstSeen = q('SELECT MIN(first_seen_at) AS at FROM pools')[0]?.at ?? null;
+
+// ---------- every launch we looked at
+const pools = new Map(q('SELECT * FROM pools').map((p) => [p.pool, p]));
+const looksBy = new Map(), outcomesBy = new Map();
+for (const s of q('SELECT pool, stage, at, screener_version, status, reason, checks, facts FROM screens ORDER BY at')) {
+  if (!looksBy.has(s.pool)) looksBy.set(s.pool, []);
+  looksBy.get(s.pool).push({ stage: s.stage, at: s.at, version: s.screener_version, status: s.status, reason: s.reason, checks: json(s.checks, {}), facts: json(s.facts, {}) });
+}
+for (const o of q('SELECT * FROM outcomes WHERE version = ?', OV)) {
+  if (!outcomesBy.has(o.pool)) outcomesBy.set(o.pool, []);
+  outcomesBy.get(o.pool).push({ horizon: o.horizon, at: o.at, class: o.class, cause: o.cause, money_ratio: num(o.money_ratio), price_ratio: num(o.price_ratio), late: !!o.late, detail: json(o.detail, {}) });
+}
+for (const list of outcomesBy.values()) list.sort((a, b) => HORIZONS.indexOf(a.horizon) - HORIZONS.indexOf(b.horizon));
+const hasCandles = q("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'candles'").length > 0;
+const candlesFor = (pool) => (hasCandles ? q('SELECT series, rows FROM candles WHERE pool = ?', pool).map((r) => ({ series: r.series, rows: json(r.rows, []) })) : []);
+
+const minutesIn = (p, at) => { const a = Date.parse(at), c = Date.parse(p.created_at); return Number.isFinite(a) && Number.isFinite(c) ? (a - c) / 60_000 : null; };
+// The look we speak from: the newest one made by the newest version of the checks that looked at this pool.
+function summary(pool) {
+  const p = pools.get(pool), looks = looksBy.get(pool) ?? [];
+  if (!p || !looks.length) return null;
+  const version = [...new Set(looks.map((l) => l.version))].sort(byVersion).pop();
+  const mine = looks.filter((l) => l.version === version);
+  const first = mine.find((l) => l.stage === 't0') ?? mine[0], last = mine[mine.length - 1];
+  const flaggedAt = mine.find((l) => l.status === 'flagged') ?? null;
+  const said = flaggedAt ?? last; // once flagged, a launch stays flagged
+  let why = null;
+  if (said.status === 'flagged') { try { why = reasonText({ status: said.status, reason: said.reason, checks: said.checks }); } catch { why = null; } }
+  const graded = (outcomesBy.get(pool) ?? []).filter((o) => o.class !== 'missed');
+  const latest = graded[graded.length - 1] ?? null;
+  const unread = said.status === 'unknown' ? CHECK_ORDER.filter((c) => said.checks[c]?.state === 'unread') : [];
+  return {
+    pool, mint: p.mint, name: tokenName(p.name), dex: p.dex, created_at: p.created_at, version,
+    status: said.status, reason: said.status === 'flagged' ? said.reason : null, why, unread,
+    flagged_min: flaggedAt ? minutesIn(p, flaggedAt.at) : null, first_look_min: minutesIn(p, first.at),
+    money: num(first.facts?.real_money_usd), held: num(first.facts?.held_onchain), bought: num(first.facts?.first_minute_bought_share),
+    born: first.facts?.born?.route ?? null,
+    outcome: latest ? { horizon: latest.horizon, class: latest.class, cause: latest.cause, money_ratio: latest.money_ratio } : null,
+    looks: mine, first, last, said,
+  };
+}
+const all = [...looksBy.keys()].map(summary).filter(Boolean).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+
+// ---------- the board: the last 24 hours the logger was running
+const dayStart = since(24);
+const day = all.filter((s) => s.created_at >= dayStart);
+const seenDay = q('SELECT admitted, reason, COUNT(*) AS n FROM pools WHERE created_at >= ? GROUP BY 1, 2', dayStart);
+const count = (rows, f) => rows.filter(f).reduce((s, r) => s + r.n, 0);
+const board = {
+  exported_at: lastTick, record_since: firstSeen, window_hours: 24,
+  seen: count(seenDay, () => true), checked: day.length,
+  too_small: count(seenDay, (r) => !r.admitted && r.reason === 'under-floor'),
+  on_curve: count(seenDay, (r) => !r.admitted && r.reason === 'bonding-curve'),
+  not_checked_other: count(seenDay, (r) => !r.admitted && r.reason !== 'under-floor' && r.reason !== 'bonding-curve'),
+  passed: day.filter((s) => s.status === 'passed').length, unknown: day.filter((s) => s.status === 'unknown').length, flagged: day.filter((s) => s.status === 'flagged').length,
+};
+const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, m: s.money, h: s.held, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min,
+  o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
+const SHOWN_FLAGGED = 300;
+const boardRows = [...day.filter((s) => s.status !== 'flagged'), ...day.filter((s) => s.status === 'flagged').slice(0, SHOWN_FLAGGED)].map(row);
+
+// ---------- one launch to open the page with: the biggest pool we flagged in that day that then lost its money
+const emptied = day.filter((s) => s.status === 'flagged' && s.outcome?.class === 'emptied' && s.money !== null && s.flagged_min !== null && s.flagged_min < 15);
+const hero = emptied.sort((a, b) => b.money - a.money)[0] ?? null;
+
+// ---------- the long tail: every pool CoinGecko listed in the last three hours, biggest first
+const tailStart = since(3);
+const statusOf = new Map(all.map((s) => [s.pool, s.status]));
+const tail = q('SELECT pool, real_money_usd, reserve_usd, admitted FROM pools WHERE created_at >= ?', tailStart)
+  .map((p) => ({ usd: num(p.real_money_usd) ?? (num(p.reserve_usd) !== null ? p.reserve_usd / 2 : null), k: p.admitted ? statusOf.get(p.pool) ?? 'small' : 'small' }))
+  .filter((p) => p.usd !== null).sort((a, b) => b.usd - a.usd);
+
+// ---------- the report card, one per version of the checks that has anything graded
+const versions = [...new Set(q('SELECT DISTINCT screener_version AS v FROM screens').map((r) => r.v))].sort(byVersion).reverse();
+const cards = [];
+for (const v of versions) {
+  const perHorizon = {};
+  for (const h of HORIZONS) {
+    const card = buildCard(db.cardRows(h, OV, v), { horizon: h, screener: v, cfg: CONFIG });
+    if (card.all.n > 0) perHorizon[h] = card;
+  }
+  const span = q("SELECT MIN(at) AS a, MAX(at) AS b, COUNT(*) AS n FROM screens WHERE screener_version = ? AND stage = 't0'", v)[0];
+  // The newest version always has a card. An older one needs at least twenty launches, or it says nothing.
+  if (Object.keys(perHorizon).length && (v === versions[0] || span.n >= 20)) cards.push({ version: v, from: span.a, to: span.b, looks: span.n, horizons: perHorizon });
+}
+// Recently graded launches for the report card: what we said, and what happened.
+const gradedRecent = all.filter((s) => s.outcome).slice(0, 40).map(row);
+
+// ---------- one file per launch that has a page
+const cutoff = since(48);
+const withPage = all.filter((s) => s.created_at >= cutoff || s.status !== 'flagged' || s.outcome?.class === 'standing');
+function launchFile(s) {
+  const p = pools.get(s.pool);
+  const t0 = db.snapshotGet(s.pool, 't0')?.packet ?? null;
+  const createdMs = Date.parse(p.created_at);
+  // First-minute trades as the first look saw them: [seconds in, dollars, 1 for a buy and 0 for a sell].
+  const tape = [];
+  for (const r of t0?.trades?.first?.rows ?? []) {
+    const sec = (Date.parse(r.t) - createdMs) / 1000, usd = Number(r.usd);
+    if (Number.isFinite(sec) && Number.isFinite(usd)) tape.push([Math.round(sec * 10) / 10, Math.round(usd * 100) / 100, r.to === p.mint ? 1 : 0]);
+  }
+  const outs = outcomesBy.get(s.pool) ?? [];
+  const money0 = s.money;
+  return {
+    pool: s.pool, mint: p.mint, name: s.name, pair: p.name, dex: p.dex, created_at: p.created_at, exported_at: lastTick, version: s.version,
+    status: s.status, reason: s.reason, why: s.why, flagged_min: s.flagged_min,
+    looks: s.looks.map((l) => ({ stage: l.stage, at: l.at, min: minutesIn(p, l.at), status: l.status,
+      why: l.status === 'flagged' ? (() => { try { return reasonText({ status: l.status, reason: l.reason, checks: l.checks }); } catch { return null; } })() : null,
+      checks: Object.fromEntries(CHECK_ORDER.map((c) => [c, l.checks[c] ? { state: l.checks[c].state, value: num(l.checks[c].value), limit: num(l.checks[c].limit), note: l.checks[c].note ?? null, reason: l.checks[c].reason ?? null } : null])),
+      money: num(l.facts?.real_money_usd), held: num(l.facts?.held_onchain), bought: num(l.facts?.first_minute_bought_share),
+      early_buyers: num(l.facts?.early_buyers), still_holding: num(l.facts?.early_buyers_still_holding) })),
+    born: s.first.facts?.born ? { route: s.first.facts.born.route, maker_is_wallet: s.first.facts.born.maker_is_wallet ?? null, minutes_on_curve: num(s.first.facts.born.minutes_on_curve) } : null,
+    liquidity: (() => { const L = s.last.facts?.liquidity; return L ? { kind: L.kind ?? 'tokens', maker_lp_share: num(L.maker_lp_share), locked_share: num(L.locked_share), top_free_share: num(L.top_free_share),
+      removes: num(L.removes), removed_usd: num(L.removed_usd), first_remove_min: num(L.first_remove_min), removed_by_maker: L.removed_by_maker ?? null } : null; })(),
+    outcomes: outs.map((o) => ({ horizon: o.horizon, at: o.at, class: o.class, cause: o.cause, late: o.late, money_ratio: o.money_ratio, price_ratio: o.price_ratio,
+      money: o.money_ratio !== null && money0 !== null ? o.money_ratio * money0 : null,
+      pulls: o.detail?.pulls ? { removes: num(o.detail.pulls.removes), removed_usd: num(o.detail.pulls.removed_usd), first_remove_min: num(o.detail.pulls.first_remove_min), by_maker: o.detail.pulls.by_maker ?? null } : null })),
+    tape, tape_whole: t0?.trades?.first ? !t0.trades.first.truncated && !t0.trades.first.error : null,
+    candles: candlesFor(s.pool),
+  };
+}
+
+// ---------- write it all
+rmSync(out, { recursive: true, force: true });
+mkdirSync(join(out, 'data', 'launch'), { recursive: true });
+mkdirSync(join(out, 'assets'), { recursive: true });
+for (const f of ['style.css', 'site.css', 'app.js']) copyFileSync(join(here, 'assets', f), join(out, 'assets', f));
+const index = {};
+for (const s of withPage) {
+  writeFileSync(join(out, 'data', 'launch', `${s.pool}.json`), JSON.stringify(launchFile(s)));
+  index[s.pool] = s.pool; if (s.mint) index[s.mint] = s.pool;
+}
+writeFileSync(join(out, 'data', 'index.json'), JSON.stringify(index));
+const heroData = hero ? launchFile(hero) : null;
+const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, versions: cards.map((c) => c.version), current: versions[0] };
+writeFileSync(join(out, 'index.html'), layout({ page: 'launches', title: 'Launch Replay: who bought first, and are they still holding?', ctx,
+  body: launchesPage({ board, rows: boardRows, hero: heroData, tail, shownFlagged: SHOWN_FLAGGED, checks: aboutChecks(CONFIG), ctx }) }));
+writeFileSync(join(out, 'launch.html'), layout({ page: 'launch', title: 'One launch | Launch Replay', ctx, body: launchShell() }));
+cards.forEach((c, i) => {
+  const file = i === 0 ? 'report-card.html' : `report-card-${c.version}.html`;
+  writeFileSync(join(out, file), layout({ page: 'report', title: `Report card ${c.version} | Launch Replay`, ctx,
+    body: reportPage({ card: c, others: cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cards.indexOf(x) === 0 ? 'report-card.html' : `report-card-${x.version}.html` })), recent: i === 0 ? gradedRecent : [], ctx }) }));
+});
+if (!cards.length) writeFileSync(join(out, 'report-card.html'), layout({ page: 'report', title: 'Report card | Launch Replay', ctx, body: reportPage({ card: null, others: [], recent: [], ctx }) }));
+console.log(`site built in ${out}`);
+console.log(`  store ${storePath}, last written ${lastTick}`);
+console.log(`  last 24h: ${board.seen} pools seen, ${board.checked} checked (${board.flagged} screened out, ${board.unknown} not fully read, ${board.passed} passed)`);
+console.log(`  ${withPage.length} launch pages, report cards for ${cards.map((c) => c.version).join(', ') || 'no version yet'}, hero ${hero ? hero.name : 'none'}`);

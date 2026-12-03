@@ -1,0 +1,89 @@
+/* Additions for the real site, on top of the stylesheet the mock-up settled. */
+.themebtn { font: inherit; font-size: 13px; font-weight: 600; color: var(--ink-2); background: transparent; border: 1.5px solid var(--hair); border-radius: 999px; padding: 4px 12px; cursor: pointer; white-space: nowrap; }
+.themebtn:hover { color: var(--ink); border-color: var(--ink-2); }
+.foot a, .fignote a, .boardnote a, .credit a, .fresh a { color: inherit; text-underline-offset: 3px; }
+.hero.solo { grid-template-columns: minmax(0, 1fr); }
+.hero.solo::before { display: none; }
+.hero.solo .sub { max-width: 36em; }
+
+/* the opening frame: money in one real pool */
+.f-line.pool { stroke: var(--s-pool); }
+.f-mark.plain { background: var(--s-pool); }
+.f-say { font-size: 15px; color: var(--ink-2); }
+.f-foot .credit { font-size: 13px; }
+
+/* board: the fourth column says what happened */
+.cols, .lrow { grid-template-columns: minmax(0, 1.15fr) 84px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.7fr) 16px; }
+.eb.none { font-size: 13.5px; color: var(--muted); }
+.out { font-weight: 600; font-size: 15px; min-width: 0; }
+.out small { display: block; font-weight: 400; color: var(--muted); font-size: 13px; }
+.out::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; box-sizing: border-box; }
+.out.quiet::before { background: var(--neutral-bar); }
+.out.wait::before { border: 2px solid var(--muted); }
+.out.wait { color: var(--ink-2); font-weight: 500; }
+.call .pill { color: var(--ink); }
+.empty { padding: 22px 20px; color: var(--ink-2); max-width: 44em; }
+.board.flat { box-shadow: none; margin-top: 0; border-radius: 0; background: transparent; }
+.board.flat .lrow { padding-inline: 0; }
+.bar-unk { fill: var(--s-pool); }
+.steps li code { white-space: normal; }
+.steps li .dotk { background: var(--surface-2); color: var(--ink-2); }
+
+/* report card */
+.cmp-fill.stop { background: var(--stop); } .cmp-fill.ok { background: var(--s-price); } .cmp-fill.unk { background: var(--s-pool); } .cmp-fill.all { background: var(--neutral-bar); }
+.cmp-fill { transition: none; }
+.cmp-ci { position: absolute; bottom: -7px; height: 3px; border-radius: 2px; background: var(--ink-2); pointer-events: none; }
+.cmp-ci::before, .cmp-ci::after { content: ""; position: absolute; top: -3px; width: 2px; height: 9px; background: var(--ink-2); border-radius: 1px; }
+.cmp-ci::before { left: 0; } .cmp-ci::after { right: 0; }
+.cmp-row { padding-bottom: 2px; }
+.cmp-val { transition: none; font-size: 15px; white-space: nowrap; text-shadow: 0 0 6px var(--surface), 0 0 2px var(--surface); }
+.cmp-note { font-size: 13px; color: var(--muted); margin-top: 11px; }
+.rc-dot, .rc-link { transition: none; }
+.rc-say { font-size: 14px; color: var(--ink-2); margin-top: 2px; display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: center; }
+.rc-say .k { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-left: 8px; }
+.rc-say .k:first-child { margin-left: 0; }
+.rc-say .k.fail { background: var(--stop); } .rc-say .k.pass { background: var(--s-price); }
+.rc-other { color: var(--muted); margin-left: 8px; }
+.rc-axis { margin-top: 2px; }
+.fignote.big { font-size: 15px; color: var(--ink-2); margin-top: 14px; max-width: 46em; }
+.std-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; }
+.std h4 { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
+.std-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 3.2em; gap: 10px; font-size: 14.5px; padding: 6px 0; border-top: 1px solid var(--hair); font-variant-numeric: tabular-nums; }
+.std-row.hd { border-top: 0; font-size: 13px; color: var(--muted); padding-top: 0; }
+.std-row .r { text-align: right; }
+
+/* one launch */
+.strip-note { font-size: 13.5px; color: var(--muted); margin-top: 4px; }
+.vlabel { font-size: 12.5px; font-weight: 600; fill: var(--ink); }
+.xlabel { font-size: 12px; fill: var(--muted); }
+.ebrow { display: grid; grid-template-columns: minmax(0, 11.5em) minmax(0, 1fr); gap: 12px; align-items: center; font-size: 14.5px; color: var(--ink-2); padding: 3px 0; }
+.tape-buy { fill: var(--s-early); }
+.tape-sell { fill: none; stroke: var(--ink-2); stroke-width: 1.5; }
+.checklist li.unk .mkc { background: var(--gold-wash); color: var(--ink); }
+.checklist li.na .mkc { background: var(--surface-2); color: var(--muted); }
+.checklist li.na { color: var(--ink-2); }
+.proof li.flagged { border-left-color: var(--stop); }
+.proof li.alive { border-left-color: var(--s-price); }
+.say-wrap { max-width: 46em; }
+.addr { font-family: var(--code); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .lrow { grid-template-columns: minmax(0, 1fr) auto; }
+  .lrow .out { grid-column: 1 / -1; grid-row: 2; }
+  .lrow .call { grid-column: 1 / -1; grid-row: 3; }
+  .lrow .eb { grid-column: 1 / -1; grid-row: 4; }
+  .lrow .eb.none { display: none; }
+  .eb::before { content: "Early buyers hold"; }
+  .std-grid { grid-template-columns: minmax(0, 1fr); }
+  .themebtn { order: 1; }
+  .mast .nav { margin-right: auto; flex-basis: auto; order: 0; }
+  .ebrow { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .ebrow .eb::before { content: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .play .f-draw, .play .f-mark, .play .f-note, .play .pill.at { animation: none !important; }
+}
+
+/* the opening sequence: rows don't animate, and once it has played nothing is left mid-way */
+.go .lrow { animation: none; }
+.done .rl > span, .done .fade, .done .frame, .done .f-draw, .done .f-mark, .done .pill.at, .done .f-note { animation: none !important; }

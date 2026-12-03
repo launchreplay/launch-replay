@@ -1,0 +1,105 @@
+// The site is built from the store alone. These tests build it from a small store and read what comes out.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDb } from '../src/db.mjs';
+import { deriveFacts } from '../src/features.mjs';
+import { screen } from '../src/screener.mjs';
+import { cfg, packet, crowd, SOL } from './helpers.mjs';
+
+const BUILD = fileURLToPath(new URL('../site/build.mjs', import.meta.url));
+const HOSTILE = '<img src=x onerror=alert(1)>';
+
+function store(dir, fill) {
+  const path = join(dir, 'store.db');
+  const db = openDb(path);
+  fill(db);
+  db.close();
+  return path;
+}
+// One launch: its pool, a first look made by the real checks, and (if given) what happened an hour later.
+function launch(db, { pool, mint, name, createdAt, change = (p) => p, outcome = null, version = 'v9.9' }) {
+  db.poolPut({ pool, mint, quote_mint: SOL, dex: 'pumpswap', name: `${name} / SOL`, created_at: createdAt, first_seen_at: createdAt, real_money_usd: 15000, reserve_usd: 30000, admitted: true, reason: null });
+  const at = new Date(Date.parse(createdAt) + 180_000).toISOString();
+  const p = change(packet({ first: crowd() }));
+  p.pool = { ...p.pool, address: pool, name: `${name} / SOL`, created_at: createdAt }; p.at = at;
+  const facts = deriveFacts(p, cfg), result = screen(facts, cfg, version);
+  db.snapshotPut(pool, 't0', at, p);
+  db.screenPut({ pool, stage: 't0', at, version, status: result.status, reason: result.reason, checks: result.checks, facts, packet_hash: 'x' });
+  if (outcome) db.outcomePut({ pool, horizon: 'h1', version: cfg.outcomes.version, at: new Date(Date.parse(createdAt) + 3_660_000).toISOString(), age_min: 61, late: false, ...outcome, detail: outcome.detail ?? {} });
+  return result.status;
+}
+const build = (path, out) => spawnSync(process.execPath, [BUILD, path, '--out', out], { encoding: 'utf8' });
+const pages = (out) => readdirSync(out).filter((f) => f.endsWith('.html')).map((f) => [f, readFileSync(join(out, f), 'utf8')]);
+
+test('the site builds from a store, counts what is there, and never prints a hole as a number', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-site-'));
+  try {
+    const statuses = [];
+    const path = store(dir, (db) => {
+      db.tickPut({ at: '2026-12-03T12:00:00.000Z', pages: 2, seen: 40, fresh: 3, admitted: 3, snapshots: 3, errors: 0, capped: false, note: null });
+      // a wallet-made pool whose maker holds the liquidity: flagged, and pulled within the hour
+      statuses.push(launch(db, { pool: 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'PULLED', createdAt: '2026-12-03T10:00:00Z',
+        change: (p) => { p.lp = { ...p.lp, mint_supply: '1000', holder_balance: '1000' }; return p; },
+        outcome: { class: 'emptied', cause: 'pulled', money_ratio: 0, price_ratio: 1, detail: { pulls: { removes: 1, removed_usd: 15000, first_remove_min: 12, by_maker: true } } } }));
+      // a clean launch that is still there an hour later, with a name that is an attack
+      statuses.push(launch(db, { pool: 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: HOSTILE, createdAt: '2026-12-03T10:30:00Z',
+        outcome: { class: 'standing', cause: null, money_ratio: 1.1, price_ratio: 1.2 } }));
+      // a launch whose first minute could not be read, with nothing graded yet
+      statuses.push(launch(db, { pool: 'PoolUnknownAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintUnknownAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'BLIND', createdAt: '2026-12-03T11:50:00Z',
+        change: (p) => { p.trades.first = { from: 0, to: 60, pages: 0, truncated: true, error: 500, rows: [] }; p.pool_data = { ...p.pool_data, quote_token_balance: null }; return p; } }));
+      // a pool that was seen and not checked
+      db.poolPut({ pool: 'PoolSmallAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintSmall', quote_mint: SOL, dex: 'pumpswap', name: 'TINY / SOL', created_at: '2026-12-03T11:00:00Z', first_seen_at: '2026-12-03T11:02:00Z', real_money_usd: 900, reserve_usd: 1800, admitted: false, reason: 'under-floor' });
+    });
+    assert.deepEqual(statuses, ['flagged', 'passed', 'unknown']);
+    const out = join(dir, 'dist');
+    const r = build(path, out);
+    assert.equal(r.status, 0, r.stderr);
+
+    const index = readFileSync(join(out, 'index.html'), 'utf8');
+    // the sentence over the board is the count of what is in the store
+    assert.match(index, /we saw <b>4<\/b> new pools\. <b>3<\/b> had enough real money in them to check\. We screened out <b>1<\/b> of those\. <b>1<\/b> passed every check, and <b>1<\/b> had something we couldn't read/);
+    // a hostile token name is text on the page, never markup
+    for (const [file, html] of pages(out)) {
+      assert.ok(!html.includes('<img src=x'), `${file} carries the name as markup`);
+      assert.ok(!/\bundefined\b|\bNaN\b|>null</.test(html), `${file} prints a hole`);
+    }
+    assert.ok(index.includes('&lt;img src=x onerror=alert(1)&gt;'));
+    // the flagged launch is on the page but hidden behind "Screened out"; the other two are shown
+    assert.match(index, /class="lrow" href="launch\.html\?p=PoolFlagged[A]+" data-s="flagged" hidden/);
+    assert.match(index, /data-s="passed">/);
+    assert.match(index, /data-s="unknown">/);
+    // a launch that could not be fully read is never shown as a pass
+    assert.ok(!/data-s="unknown">[\s\S]{0,900}Passed the checks/.test(index.split('data-s="unknown">')[1].split('</a>')[0]));
+
+    // the report card counts the two graded launches and leaves the third as waiting
+    const card = readFileSync(join(out, 'report-card.html'), 'utf8');
+    assert.match(card, /0 of 1 still standing/); // screened out
+    assert.match(card, /1 of 1 still standing/); // passed
+    assert.match(card, /1 of 2 still standing, 1 more waiting for a grade/); // all of them
+
+    // one file per launch, and the hostile name is plain data in it
+    const one = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));
+    assert.deepEqual([one.name, one.status, one.outcomes[0].class, one.tape.length > 0], [HOSTILE, 'passed', 'standing', true]);
+    const blind = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolUnknownAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));
+    assert.deepEqual([blind.status, blind.looks[0].checks.early_buyers.state, blind.outcomes.length, blind.tape.length], ['unknown', 'unread', 0, 0]);
+    const index2 = JSON.parse(readFileSync(join(out, 'data', 'index.json'), 'utf8'));
+    assert.equal(index2.MintPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA, 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a store with no looks in it does not build a site of zeros', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-site-'));
+  try {
+    const path = store(dir, () => {});
+    const out = join(dir, 'dist');
+    const r = build(path, out);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /no looks in it yet/);
+    assert.equal(existsSync(join(out, 'index.html')), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
