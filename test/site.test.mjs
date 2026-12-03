@@ -23,14 +23,22 @@ function store(dir, fill) {
   return path;
 }
 // One launch: its pool, a first look made by the real checks, and (if given) what happened an hour later.
-function launch(db, { pool, mint, name, createdAt, change = (p) => p, outcome = null, version = 'v9.9' }) {
+function launch(db, { pool, mint, name, createdAt, change = (p) => p, outcome = null, version = 'v9.9', version30 = version, sol0 = 100, sol30 = null, change30 = (p) => p }) {
   db.poolPut({ pool, mint, quote_mint: SOL, dex: 'pumpswap', name: `${name} / SOL`, created_at: createdAt, first_seen_at: createdAt, real_money_usd: 15000, reserve_usd: 30000, admitted: true, reason: null });
   const at = new Date(Date.parse(createdAt) + 180_000).toISOString();
-  const p = change(packet({ first: crowd() }));
-  p.pool = { ...p.pool, address: pool, name: `${name} / SOL`, created_at: createdAt }; p.at = at;
-  const facts = deriveFacts(p, cfg), result = screen(facts, cfg, version);
-  db.snapshotPut(pool, 't0', at, p);
-  db.screenPut({ pool, stage: 't0', at, version, status: result.status, reason: result.reason, checks: result.checks, facts, packet_hash: 'x' });
+  const look = (stage, when, sol, v, alter) => {
+    const p = packet({ first: crowd() });
+    p.pool = { ...p.pool, address: pool, name: `${name} / SOL`, created_at: createdAt }; p.at = when; p.stage = stage;
+    p.pool_data = { ...p.pool_data, quote_token_balance: String(sol) };
+    p.lp = { ...p.lp, pool_balances: [{ mint: SOL, amount: sol }] };
+    const q = alter(change(p));
+    const facts = deriveFacts(q, cfg), result = screen(facts, cfg, v);
+    db.snapshotPut(pool, stage, when, q);
+    db.screenPut({ pool, stage, at: when, version: v, status: result.status, reason: result.reason, checks: result.checks, facts, packet_hash: 'x' });
+    return result;
+  };
+  const result = look('t0', at, sol0, version, (p) => p);
+  if (sol30 !== null) look('t30', new Date(Date.parse(createdAt) + 1_860_000).toISOString(), sol30, version30, change30);
   if (outcome) db.outcomePut({ pool, horizon: 'h1', version: cfg.outcomes.version, at: new Date(Date.parse(createdAt) + 3_660_000).toISOString(), age_min: 61, late: false, ...outcome, detail: outcome.detail ?? {} });
   return result.status;
 }
@@ -48,7 +56,7 @@ test('the site builds from a store, counts what is there, and never prints a hol
         change: (p) => { p.lp = { ...p.lp, mint_supply: '1000', holder_balance: '1000' }; return p; },
         outcome: { class: 'emptied', cause: 'pulled', money_ratio: 0, price_ratio: 1, detail: { pulls: { removes: 1, removed_usd: 15000, first_remove_min: 12, by_maker: true } } } }));
       // a clean launch that is still there an hour later, with a name that is an attack
-      statuses.push(launch(db, { pool: 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: HOSTILE, createdAt: '2026-12-03T10:30:00Z',
+      statuses.push(launch(db, { pool: 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: HOSTILE, createdAt: '2026-12-03T10:30:00Z', sol30: 110,
         outcome: { class: 'standing', cause: null, money_ratio: 1.1, price_ratio: 1.2 } }));
       // a launch whose first minute could not be read, with nothing graded yet
       statuses.push(launch(db, { pool: 'PoolUnknownAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintUnknownAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'BLIND', createdAt: '2026-12-03T11:50:00Z',
@@ -56,17 +64,48 @@ test('the site builds from a store, counts what is there, and never prints a hol
       // the flagged launch has its first hour's candles on record: up, then down to a tenth
       const c0 = Math.floor(Date.parse('2026-12-03T10:00:00Z') / 1000);
       db.candlePut({ pool: 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', series: 'm1', at: '2026-12-03T11:03:00.000Z', rows: [[c0, 1, 2, 1, 2, 100], [c0 + 300, 2, 3, 2, 3, 900], [c0 + 720, 3, 3, 0.1, 0.1, 5000], [c0 + 3540, 0.1, 0.1, 0.004, 0.004, 3]] });
+      // a launch that failed nothing but had a third of its money left at minute 30 (still over the floor, so no check fails)
+      statuses.push(launch(db, { pool: 'PoolDrainedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintDrainedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'DRAINED', createdAt: '2026-12-03T10:40:00Z', sol0: 300, sol30: 100 }));
+      // its second look was taken by a newer version of the checks, and found half the money gone: the two looks are still compared
+      launch(db, { pool: 'PoolMixedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintMixedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'MIXED', createdAt: '2026-12-03T10:41:00Z', sol0: 300, sol30: 149.9, version30: 'v9.10' });
+      // exactly half left is through; this one also had an unread check at its second look, so it is not "passed every check"
+      launch(db, { pool: 'PoolHalfAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintHalfAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'HALF', createdAt: '2026-12-03T10:42:00Z', sol0: 300, sol30: 150,
+        change30: (p) => { p.trades.first = { from: 0, to: 60, pages: 0, truncated: true, error: 500, rows: [] }; return p; } });
+      // passed at the first look and flagged only at the second
+      launch(db, { pool: 'PoolLateFlagAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintLateFlagAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'LATEFLAG', createdAt: '2026-12-03T10:43:00Z', sol30: 100,
+        change30: (p) => { p.lp = { ...p.lp, mint_supply: '1000', holder_balance: '1000' }; return p; } });
+      // passed at the first look, and its second look never happened: more than an hour has gone by
+      launch(db, { pool: 'PoolMissedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintMissedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'MISSED', createdAt: '2026-12-03T10:10:00Z' });
       // a pool that was seen and not checked
       db.poolPut({ pool: 'PoolSmallAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintSmall', quote_mint: SOL, dex: 'pumpswap', name: 'TINY / SOL', created_at: '2026-12-03T11:00:00Z', first_seen_at: '2026-12-03T11:02:00Z', real_money_usd: 900, reserve_usd: 1800, admitted: false, reason: 'under-floor' });
     });
-    assert.deepEqual(statuses, ['flagged', 'passed', 'unknown']);
+    assert.deepEqual(statuses, ['flagged', 'passed', 'unknown', 'passed']);
     const out = join(dir, 'dist');
     const r = build(path, out);
     assert.equal(r.status, 0, r.stderr);
 
     const index = readFileSync(join(out, 'index.html'), 'utf8');
     // the sentence over the board is the count of what is in the store
-    assert.match(index, /we saw <b>4<\/b> new pools with about \$5k or more in them\. <b>3<\/b> had enough real money in them to check\. We screened out <b>1<\/b> of those\. <b>1<\/b> passed every check, and <b>1<\/b> had something we couldn't read/);
+    assert.match(index, /we saw <b>9<\/b> new pools with about \$5k or more in them\. <b>8<\/b> had enough real money in them to check\. We screened out <b>2<\/b> of those\. <b>2<\/b> more failed nothing but had lost over half their money by our 30-minute look\. <b>1<\/b> is still waiting on its 30-minute look\. <b>1<\/b> we couldn't judge at that look\. <b>2<\/b> got through both looks\./);
+    assert.match(index, /Of these, 1 passed every check at both looks and 1 had a check we couldn't read/);
+    // two looks by different versions of the checks are still compared: a hair under half is gone, and reads "49%", never "50%"
+    assert.match(index, /class="lrow" href="launch\.html\?p=PoolMixed[A]+" data-s="gone" hidden>/);
+    assert.ok(index.split('PoolMixed')[1].split('</a>')[0].includes('Only 49% of the money was left in the pool.'));
+    // exactly half is through, and the unread check at its second look shows on its row
+    assert.match(index, /class="lrow" href="launch\.html\?p=PoolHalf[A]+" data-s="through">/);
+    assert.ok(index.split('PoolHalf')[1].split('</a>')[0].includes('Couldn\'t read everything'));
+    // flagged only at the second look: screened out, with the minute of that look
+    assert.match(index, /class="lrow" href="launch\.html\?p=PoolLateFlag[A]+" data-s="flagged" hidden>/);
+    assert.ok(index.split('PoolLateFlag')[1].split('</a>')[0].includes('Screened out at minute 31'));
+    // a second look that never came is said as missed, and the launch is not listed as through or as waiting
+    assert.match(index, /class="lrow" href="launch\.html\?p=PoolMissed[A]+" data-s="unjudged" hidden>/);
+    assert.ok(index.split('PoolMissed')[1].split('</a>')[0].includes('We missed its 30-minute look.'));
+    // only the launch that got through both looks is shown to begin with; each of the others sits behind its own chip
+    assert.match(index, /class="lrow" href="launch\.html\?p=PoolPassed[A]+" data-s="through">/);
+    assert.match(index, /class="lrow" href="launch\.html\?p=PoolDrained[A]+" data-s="gone" hidden>/);
+    assert.match(index, /class="lrow" href="launch\.html\?p=PoolUnknown[A]+" data-s="wait" hidden>/);
+    assert.match(index, /Only 33% of the money was left in the pool\. No check had failed\./);
+    assert.match(index, /Its 30-minute look hasn't come yet\./);
     // with candles on record the opening frame draws the price: a peak of three times the first trade, a tenth at the end
     assert.match(index, /its price, first hour/);
     // 1x is the first trade (the first minute's opening price of 1), so the peak is 3x even though that minute closed at 2
@@ -86,16 +125,14 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.ok(index.includes('&lt;img src=x onerror=alert(1)&gt;'));
     // the flagged launch is on the page but hidden behind "Screened out"; the other two are shown
     assert.match(index, /class="lrow" href="launch\.html\?p=PoolFlagged[A]+" data-s="flagged" hidden/);
-    assert.match(index, /data-s="passed">/);
-    assert.match(index, /data-s="unknown">/);
     // a launch that could not be fully read is never shown as a pass
-    assert.ok(!/data-s="unknown">[\s\S]{0,900}Passed the checks/.test(index.split('data-s="unknown">')[1].split('</a>')[0]));
+    assert.ok(!index.split('PoolUnknown')[1].split('</a>')[0].includes('Passed the checks'));
 
     // the report card counts the two graded launches and leaves the third as waiting
     const card = readFileSync(join(out, 'report-card.html'), 'utf8');
     assert.match(card, /0 of 1 still standing/); // screened out
     assert.match(card, /1 of 1 still standing/); // passed
-    assert.match(card, /1 of 2 still standing. Not in that count: 1 waiting for a grade/); // all of them
+    assert.match(card, /1 of 2 still standing\. Not in that count: 6 waiting for a grade/); // all of them
 
     // one file per launch, and the hostile name is plain data in it
     const one = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));

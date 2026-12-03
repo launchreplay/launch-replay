@@ -52,13 +52,11 @@
   const filters = $('#filters');
   if (filters) {
     const rows = [...document.querySelectorAll('#rows .lrow')], empty = $('#empty'), note = $('#boardnote');
+    const EMPTY = { through: 'Nothing from the last 24 hours has got through both looks.', wait: 'Nothing is waiting on its 30-minute look.', gone: 'Nothing lost its money by the 30-minute look without failing a check.', unjudged: 'Nothing is in this group.', flagged: 'Nothing was screened out in the last 24 hours.' };
     const show = (f) => {
       let shown = 0;
-      for (const r of rows) { const on = f === 'open' ? r.dataset.s !== 'flagged' : r.dataset.s === f; r.hidden = !on; if (on) shown++; }
-      if (empty) {
-        empty.hidden = shown > 0;
-        if (!shown) empty.textContent = f === 'flagged' ? 'Nothing was screened out in the last 24 hours.' : f === 'passed' ? 'Nothing from the last 24 hours passed every check.' : f === 'unknown' ? 'Nothing from the last 24 hours is in this group.' : 'Nothing from the last 24 hours got through without a flag.';
-      }
+      for (const r of rows) { const on = r.dataset.s === f; r.hidden = !on; if (on) shown++; }
+      if (empty) { empty.hidden = shown > 0; if (!shown) empty.textContent = EMPTY[f] ?? 'Nothing here.'; }
       if (note) note.hidden = !(f === 'flagged' && Number(note.dataset.flagged) > Number(note.dataset.shown));
       for (const b of filters.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(b.dataset.f === f));
     };

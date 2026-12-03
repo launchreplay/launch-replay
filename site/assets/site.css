@@ -22,6 +22,8 @@
 .out.wait::before { border: 2px solid var(--muted); }
 .out.wait { color: var(--ink-2); font-weight: 500; }
 .call .pill { color: var(--ink); }
+.call .why.wait { color: var(--muted); }
+.key b { color: var(--ink); font-weight: 600; }
 .empty { padding: 22px 20px; color: var(--ink-2); max-width: 44em; }
 .board.flat { box-shadow: none; margin-top: 0; border-radius: 0; background: transparent; }
 .board.flat .lrow { padding-inline: 0; }
@@ -92,3 +94,5 @@
 
 /* failed and passed are told apart by shape as well as colour: a square against a round dot */
 .rc-dot.fail, .rc-say .k.fail { border-radius: 2px; }
+.keynote { font-size: 14px; color: var(--ink-2); margin-top: 14px; max-width: 54em; }
+.keynote b { color: var(--ink); font-weight: 600; }

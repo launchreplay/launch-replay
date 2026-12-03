@@ -26,6 +26,9 @@ const verKey = (v) => String(v).replace(/^v/, '').split('.').map((x) => Number(x
 const byVersion = (a, b) => { const x = verKey(a), y = verKey(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0); } return 0; };
 const tokenName = (name) => (typeof name === 'string' && name.includes(' / ') ? name.split(' / ')[0].trim() : name ?? 'unnamed');
 const HORIZONS = CONFIG.outcomes.horizons.map((h) => h.id);
+// The board lists a launch as through only after its 30-minute look, and only if at least this share of the money
+// it had at our first look is still in the pool then. This is a rule of the board. It is not one of the checks.
+const BOARD_KEEP = 0.5;
 const OV = CONFIG.outcomes.version;
 
 // ---------- when this export was made: the last thing the logger wrote, never the clock of the machine building the site
@@ -53,32 +56,47 @@ const candlesFor = (pool) => (hasCandles ? q('SELECT series, rows FROM candles W
   .map((r) => ({ series: r.series, rows: json(r.rows, []).filter((x) => Array.isArray(x) && x.length >= 5).map((x) => [x[0], x[1], x[4]]) })).filter((c) => c.rows.length) : []);
 
 const minutesIn = (p, at) => { const a = Date.parse(at), c = Date.parse(p.created_at); return Number.isFinite(a) && Number.isFinite(c) ? (a - c) / 60_000 : null; };
-// The look we speak from: the newest one made by the newest version of the checks that looked at this pool.
+// One launch, from every look we took at it, whichever version of the checks took each one.
+//   status        what the first look said, or "flagged" if any look flagged it. This is what the report card grades.
+//   board_status  the least good thing any look said: flagged, then couldn't read everything, then passed.
+//   place         where it sits on the board (see BOARD_KEEP).
+const WAIT_MIN = 65; // the 30-minute look is taken 30 to 60 minutes after the first one; past this it was missed
 function summary(pool) {
-  const p = pools.get(pool), looks = looksBy.get(pool) ?? [];
+  const p = pools.get(pool), looks = looksBy.get(pool) ?? []; // oldest first
   if (!p || !looks.length) return null;
-  const version = [...new Set(looks.map((l) => l.version))].sort(byVersion).pop();
-  const mine = looks.filter((l) => l.version === version);
-  const first = mine.find((l) => l.stage === 't0') ?? mine[0], last = mine[mine.length - 1];
-  const flaggedAt = mine.find((l) => l.status === 'flagged') ?? null;
+  const first = looks.find((l) => l.stage === 't0') ?? looks[0], last = looks[looks.length - 1];
+  const t30 = [...looks].reverse().find((l) => l.stage === 't30') ?? null;
+  const flaggedAt = looks.find((l) => l.status === 'flagged') ?? null;
   // What we said is what the first look said, which is also what the report card grades. A later look can add a flag.
   // It never turns "couldn't read everything" into a pass.
   const said = flaggedAt ?? first;
-  let why = null;
-  if (said.status === 'flagged') { try { why = reasonText({ status: said.status, reason: said.reason, checks: said.checks }); } catch { why = null; } }
+  const reason = (l) => { try { return reasonText({ status: l.status, reason: l.reason, checks: l.checks }); } catch { return null; } };
+  const why = said.status === 'flagged' ? reason(said) : null;
+  const unreadIn = (l) => CHECK_ORDER.filter((c) => l.checks[c]?.state === 'unread');
+  const unsure = looks.find((l) => l.status === 'unknown') ?? null;
+  const boardStatus = flaggedAt ? 'flagged' : unsure ? 'unknown' : 'passed';
+
+  const m0 = num(first.facts?.real_money_usd), m30 = t30 ? num(t30.facts?.real_money_usd) : null;
+  const kept = t30 && t30 !== first && m0 !== null && m0 > 0 && m30 !== null ? m30 / m0 : null;
+  const sinceFirst = (exportedMs - Date.parse(first.at)) / 60_000;
+  // flagged: failed a check at any look. gone: nothing failed, but under half the money was left at the 30-minute look.
+  // wait: no 30-minute look yet, and it can still come. unjudged: that look was missed, or the money could not be
+  // compared. through: everything else.
+  const place = flaggedAt ? 'flagged' : kept !== null ? (kept < BOARD_KEEP ? 'gone' : 'through') : !t30 && sinceFirst <= WAIT_MIN ? 'wait' : 'unjudged';
   const graded = (outcomesBy.get(pool) ?? []).filter((o) => o.class !== 'missed');
   const latest = graded[graded.length - 1] ?? null;
-  const unread = said.status === 'unknown' ? CHECK_ORDER.filter((c) => said.checks[c]?.state === 'unread') : [];
   return {
-    pool, mint: p.mint, name: tokenName(p.name), dex: p.dex, created_at: p.created_at, version,
-    status: said.status, reason: said.status === 'flagged' ? said.reason : null, why, unread,
+    pool, mint: p.mint, name: tokenName(p.name), dex: p.dex, created_at: p.created_at, version: first.version,
+    status: said.status, reason: said.status === 'flagged' ? said.reason : null, why, unread: said.status === 'unknown' ? unreadIn(said) : [],
+    board_status: boardStatus, board_unread: boardStatus === 'unknown' ? unreadIn(unsure) : [],
     flagged_min: flaggedAt ? minutesIn(p, flaggedAt.at) : null, first_look_min: minutesIn(p, first.at),
     money: num(first.facts?.real_money_usd), held: num(first.facts?.held_onchain), bought: num(first.facts?.first_minute_bought_share),
     // The share the early buyers hold is only a finding when that check came back as a pass or a fail. Unread, it can be an undercount.
     held_read: ['pass', 'fail'].includes(first.checks?.early_buyers?.state),
     born: first.facts?.born?.route ?? null,
+    place, kept, had_t30: !!t30,
     outcome: latest ? { horizon: latest.horizon, class: latest.class, cause: latest.cause, money_ratio: latest.money_ratio } : null,
-    looks: mine, first, last, said,
+    looks, first, last, said,
   };
 }
 const all = [...looksBy.keys()].map(summary).filter(Boolean).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
@@ -96,12 +114,18 @@ const board = {
   not_checked_other: count(seenDay, (r) => !r.admitted && r.reason !== 'under-floor' && r.reason !== 'bonding-curve'),
   // Let in, but with no first look on record: reached too late, past the day's limit, or the look failed.
   no_look: Math.max(0, count(seenDay, (r) => !!r.admitted) - day.length),
-  passed: day.filter((s) => s.status === 'passed').length, unknown: day.filter((s) => s.status === 'unknown').length, flagged: day.filter((s) => s.status === 'flagged').length,
+  flagged: day.filter((s) => s.place === 'flagged').length, gone: day.filter((s) => s.place === 'gone').length, wait: day.filter((s) => s.place === 'wait').length,
+  unjudged: day.filter((s) => s.place === 'unjudged').length, through: day.filter((s) => s.place === 'through').length,
+  // "Passed every check" means at both looks.
+  through_passed: day.filter((s) => s.place === 'through' && s.board_status === 'passed').length, through_unknown: day.filter((s) => s.place === 'through' && s.board_status === 'unknown').length,
+  keep: BOARD_KEEP,
 };
+// A row for the report card says what the first look said. A row for the board also says where the launch sits now.
 const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min,
   o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
+const boardRow = (s) => ({ ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30 });
 const SHOWN_FLAGGED = 300;
-const boardRows = [...day.filter((s) => s.status !== 'flagged'), ...day.filter((s) => s.status === 'flagged').slice(0, SHOWN_FLAGGED)].map(row);
+const boardRows = [...day.filter((s) => s.place !== 'flagged'), ...day.filter((s) => s.place === 'flagged').slice(0, SHOWN_FLAGGED)].map(boardRow);
 
 // ---------- one launch to open the page with: the biggest pool we flagged in that day that then lost its money
 const emptied = day.filter((s) => s.status === 'flagged' && s.outcome?.class === 'emptied' && s.money !== null && s.flagged_min !== null && s.flagged_min < 15);
@@ -193,5 +217,5 @@ for (const c of cards) {
 if (!cards.length) writeFileSync(join(out, 'report-card.html'), layout({ page: 'report', title: 'Report card | Launch Replay', ctx, body: reportPage({ card: null, others: [], recent: [], ctx }) }));
 console.log(`site built in ${out}`);
 console.log(`  store ${storePath}, last written ${lastTick}`);
-console.log(`  last 24h: ${board.seen} pools seen, ${board.checked} checked (${board.flagged} screened out, ${board.unknown} not fully read, ${board.passed} passed)`);
+console.log(`  last 24h: ${board.seen} pools seen, ${board.checked} checked (${board.flagged} screened out, ${board.gone} lost half their money by minute 30, ${board.wait} waiting, ${board.unjudged} not judged at minute 30, ${board.through} through both looks)`);
 console.log(`  ${withPage.length} launch pages, report cards for ${cards.map((c) => c.version).join(', ') || 'no version yet'}, hero ${hero ? hero.name : 'none'}`);

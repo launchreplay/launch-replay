@@ -74,16 +74,23 @@ ${body}
 }
 
 // ---------- small pieces
+// On the board (r.g is set) the cell also says why a launch that failed nothing is not listed as through.
 const callCell = (r) => {
-  if (r.s === 'passed') return `<span class="pill solid">Passed the checks</span>`;
-  if (r.s === 'unknown') return `<span class="pill fence">Couldn't read everything</span><span class="why">${r.u?.length ? `We couldn't read ${esc(CHECK_NAMES[r.u[0]] ?? r.u[0])}${r.u.length > 1 ? `, and ${r.u.length - 1} more` : ''}` : 'Something could not be read'}</span>`;
-  return `<span class="pill flag">Screened out${r.fm !== null && r.fm !== undefined ? ` at minute ${Math.max(1, Math.round(r.fm))}` : ''}</span><span class="why">${esc(tidy(r.w ?? 'Failed a check'))}</span>`;
+  const said = r.s === 'passed' ? '<span class="pill solid">Passed the checks</span>'
+    : `<span class="pill fence">Couldn't read everything</span><span class="why">${r.u?.length ? `We couldn't read ${esc(CHECK_NAMES[r.u[0]] ?? r.u[0])}${r.u.length > 1 ? `, and ${r.u.length - 1} more` : ''}` : 'Something could not be read'}</span>`;
+  if (r.s === 'flagged') return `<span class="pill flag">Screened out${r.fm !== null && r.fm !== undefined ? ` at minute ${Math.max(1, Math.round(r.fm))}` : ''}</span><span class="why">${esc(tidy(r.w ?? 'Failed a check'))}</span>`;
+  // Nothing failed a check, but the pool did not keep its money to the 30-minute look. The share is rounded down,
+  // so a launch just under the line is never shown as on it.
+  if (r.g === 'gone') return `<span class="pill plain">Money gone at the 30-minute look</span><span class="why">${r.k < 0.01 ? 'Under 1%' : `Only ${Math.floor(r.k * 100)}%`} of the money was left in the pool. No check had failed.</span>`;
+  if (r.g === 'wait') return `${said}<span class="why wait">Its 30-minute look hasn't come yet.</span>`;
+  if (r.g === 'unjudged') return `${said}<span class="why wait">${r.t ? 'We couldn\'t compare the money at its two looks.' : 'We missed its 30-minute look.'}</span>`;
+  return said;
 };
 const ebCell = (r, limit) => (r.h === null || r.h === undefined
   ? `<span class="eb none">not fully read</span>`
   : `<span class="eb"><span class="track"><span class="fill" style="width:${Math.min(100, (r.h / (limit * 2)) * 100).toFixed(1)}%"></span><span class="limit"></span></span><span class="pc">${pct(r.h, r.h < 0.1 ? 1 : 0)}</span></span>`);
 const outCell = (r) => { const o = outcomeWords(r.o); return `<span class="out ${o.cls}">${o.text}<small>${esc(o.small)}</small></span>`; };
-export const launchRow = (r, limit, hidden = false) => `<a class="lrow" href="launch.html?p=${esc(r.p)}" data-s="${esc(r.s)}"${hidden ? ' hidden' : ''}>
+export const launchRow = (r, limit, hidden = false) => `<a class="lrow" href="launch.html?p=${esc(r.p)}" data-s="${esc(r.g ?? r.s)}"${hidden ? ' hidden' : ''}>
   <span class="tok"><span class="av">${esc((r.n || '?').trim().charAt(0).toUpperCase())}</span><span><span class="nm">${esc(r.n)}</span><br><span class="meta">${when(r.c)} · ${esc(venue(r.d))}</span></span></span>
   <span class="money">${usd(r.m)}</span>
   ${ebCell(r, limit)}
@@ -216,7 +223,6 @@ export function aboutChecks(cfg) {
 // ---------- page 1: launches
 export function launchesPage({ board, rows, hero, tail, tailUnsized = 0, shownFlagged, checks, ctx }) {
   const limit = ctx.cfg.screener.earlyBuyersMaxShare;
-  const open = board.passed + board.unknown;
   const frame = heroFrame(hero);
   const notChecked = board.seen - board.checked;
   return `  <main class="view" id="home">
@@ -235,24 +241,26 @@ export function launchesPage({ board, rows, hero, tail, tailUnsized = 0, shownFl
     <section id="board">
       <div class="sec-head">
         <h2>Launches</h2>
-        <p class="what">In the 24 hours before this update we saw <b>${n(board.seen)}</b> new pools with about $5k or more in them. <b>${n(board.checked)}</b> had enough real money in them to check. We screened out <b>${n(board.flagged)}</b> of those. <b>${n(board.passed)}</b> passed every check${board.unknown ? `, and <b>${n(board.unknown)}</b> had something we couldn't read` : ''}.</p>
+        <p class="what">In the 24 hours before this update we saw <b>${n(board.seen)}</b> new pools with about $5k or more in them. <b>${n(board.checked)}</b> had enough real money in them to check. We screened out <b>${n(board.flagged)}</b> of those.${board.gone ? ` <b>${n(board.gone)}</b> more failed nothing but had lost over half their money by our 30-minute look.` : ''}${board.wait ? ` <b>${n(board.wait)}</b> ${board.wait === 1 ? 'is' : 'are'} still waiting on ${board.wait === 1 ? 'its' : 'their'} 30-minute look.` : ''}${board.unjudged ? ` <b>${n(board.unjudged)}</b> we couldn't judge at that look.` : ''} <b>${n(board.through)}</b> got through both looks.</p>
         <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span>${board.record_since ? `<span>We started watching on ${when(board.record_since)}</span>` : ''}</p>
       </div>
       <div class="filters" id="filters">
-        <button class="chip" type="button" data-f="open" aria-pressed="true">Not screened out<span>${n(open)}</span></button>
-        <button class="chip" type="button" data-f="passed" aria-pressed="false">Passed<span>${n(board.passed)}</span></button>
-        <button class="chip" type="button" data-f="unknown" aria-pressed="false">Couldn't read everything<span>${n(board.unknown)}</span></button>
+        <button class="chip" type="button" data-f="through" aria-pressed="true">Through both looks<span>${n(board.through)}</span></button>
+        <button class="chip" type="button" data-f="wait" aria-pressed="false">Waiting on the 30-minute look<span>${n(board.wait)}</span></button>
+        <button class="chip" type="button" data-f="gone" aria-pressed="false">Money gone at the 30-minute look<span>${n(board.gone)}</span></button>${board.unjudged ? `
+        <button class="chip" type="button" data-f="unjudged" aria-pressed="false">Not judged at the 30-minute look<span>${n(board.unjudged)}</span></button>` : ''}
         <button class="chip" type="button" data-f="flagged" aria-pressed="false">Screened out<span>${n(board.flagged)}</span></button>
       </div>
-      <p class="key"><span><span class="pill flag">Screened out</span>failed at least one of our nine checks</span><span><span class="pill fence">Couldn't read everything</span>nothing failed, but a check came back unread, so it isn't a pass</span></p>
+      <p class="keynote"><b>Through both looks</b> means nothing failed at our first look or at our 30-minute look, and at least ${pct(board.keep)} of the money from the first look was still in the pool at the second. The second look comes 30 to 60 minutes after the first.${board.through ? ` Of these, ${n(board.through_passed)} passed every check at both looks and ${n(board.through_unknown)} had a check we couldn't read, which isn't a pass.` : ''}</p>
+      <p class="key"><span><span class="pill flag">Screened out</span>failed at least one of our nine checks, at either look</span></p>
       <div class="board">
         <div class="cols"><span>Token</span><span class="r">Money in pool</span><span>Early buyers hold<i class="limitkey" style="margin-left: 10px"></i>${pct(limit)} limit</span><span>What happened</span><span>Our call</span><span></span></div>
         <div id="rows">
-${rows.map((r) => launchRow(r, limit, r.s === 'flagged')).join('\n')}
+${rows.map((r) => launchRow(r, limit, r.g !== 'through')).join('\n')}
         </div>
-        <p class="empty" id="empty" role="status"${open ? ' hidden' : ''}>Nothing from the last 24 hours got through without a flag.</p>
+        <p class="empty" id="empty" role="status"${board.through ? ' hidden' : ''}>Nothing from the last 24 hours has got through both looks.</p>
       </div>
-      <p class="boardnote" id="boardnote" data-shown="${shownFlagged}" data-flagged="${board.flagged}"${board.flagged > shownFlagged ? '' : ' hidden'}>The screened-out list shows the newest ${n(shownFlagged)} of ${n(board.flagged)}.</p>
+      <p class="boardnote" id="boardnote" data-shown="${shownFlagged}" data-flagged="${board.flagged}" hidden>The screened-out list shows the newest ${n(shownFlagged)} of ${n(board.flagged)}.</p>
       <p class="boardnote">${n(notChecked)} of the pools we saw ${notChecked === 1 ? 'wasn\'t' : 'weren\'t'} checked.${[board.too_small ? `${n(board.too_small)} had too little real money` : '', board.on_curve ? `${n(board.on_curve)} were still on a bonding curve` : '', board.not_checked_other ? `${n(board.not_checked_other)} were priced in a token we don't count, or sat on a venue we don't read` : '', board.no_look ? `${n(board.no_look)} had enough money but never got a first look from us` : ''].filter(Boolean).join('; ')}. Pool data: ${CG}.</p>
     </section>
 
