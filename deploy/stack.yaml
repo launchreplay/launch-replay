@@ -25,7 +25,7 @@ Resources:
         ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
       LifecycleConfiguration:
         Rules:
-          - { Id: expire-old-backups, Status: Enabled, Prefix: backups/, ExpirationInDays: 7 }
+          - { Id: expire-old-backups, Status: Enabled, Prefix: backups/, ExpirationInDays: 3 }
 
   Role:
     Type: AWS::IAM::Role
@@ -122,11 +122,10 @@ Resources:
           set -euo pipefail
           [ -f /var/lib/longtail/longtail.db ] || exit 0
           OUT=/var/lib/longtail/backup.db
-          rm -f "$OUT" "$OUT.gz"
+          rm -f "$OUT"
           sqlite3 /var/lib/longtail/longtail.db ".backup '$OUT'"
-          gzip "$OUT"
-          aws s3 cp --region ${AWS::Region} "$OUT.gz" "s3://${Bucket}/backups/longtail-$(date -u +%F-%H).db.gz"
-          rm -f "$OUT.gz"
+          aws s3 cp --region ${AWS::Region} "$OUT" "s3://${Bucket}/backups/longtail-$(date -u +%F-%H).db"
+          rm -f "$OUT"
           EOF
           chmod 755 /usr/local/bin/longtail-update /usr/local/bin/longtail-run /usr/local/bin/longtail-backup
 
@@ -158,9 +157,9 @@ Resources:
           EOF
           cat > /etc/systemd/system/longtail-backup.timer <<'EOF'
           [Unit]
-          Description=Back up the Launch Replay database every six hours
+          Description=Back up the Launch Replay database twice a day
           [Timer]
-          OnCalendar=*-*-* 00/6:20:00 UTC
+          OnCalendar=*-*-* 00/12:20:00 UTC
           Persistent=true
           [Install]
           WantedBy=timers.target

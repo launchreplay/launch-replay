@@ -17,8 +17,8 @@ export function tradeSide(row, mint) {
 // Everyone who bought in the first minute, biggest buyer first.
 export function firstMinuteBuyers(rows, mint) {
   const bought = new Map();
-  for (const r of rows ?? []) {
-    const s = tradeSide(r, mint);
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const s = r ? tradeSide(r, mint) : null;
     if (s?.side === 'buy' && s.base > 0) bought.set(r.w, (bought.get(r.w) ?? 0) + s.base);
   }
   return [...bought.entries()].sort((a, b) => b[1] - a[1]).map(([w, amount]) => ({ w, bought: amount }));
@@ -55,9 +55,13 @@ export function deriveFacts(packet, cfg) {
   }
 
   // Early buyers: every wallet that bought in the pool's first minute.
-  const firstRead = !!first && !first.error;
+  // An answer with no usable rows is treated as unread: we cannot tell an empty first minute from a late index.
+  const firstRows = Array.isArray(first?.rows) ? first.rows : [];
+  const usableRows = firstRows.filter((r) => r && tradeSide(r, pool.mint)?.base > 0).length;
+  const firstAnswered = !!first && !first.error;
+  const firstRead = firstAnswered && usableRows > 0;
   const firstComplete = firstRead && !first.truncated;
-  const buyers = firstRead ? firstMinuteBuyers(first.rows, pool.mint) : [];
+  const buyers = firstRead ? firstMinuteBuyers(firstRows, pool.mint) : [];
   const boughtBy = new Map(buyers.map((b) => [b.w, b.bought]));
   const firstBase = buyers.reduce((s, b) => s + b.bought, 0);
 
@@ -67,8 +71,8 @@ export function deriveFacts(packet, cfg) {
   const balanceOf = new Map();
   if (bal && supply) {
     let held = 0;
-    for (const w of bal.wallets ?? []) {
-      if (!boughtBy.has(w.w) || w.balance === null) continue;
+    for (const w of Array.isArray(bal.wallets) ? bal.wallets : []) {
+      if (!w || !boughtBy.has(w.w) || typeof w.balance !== 'number' || !Number.isFinite(w.balance)) continue;
       checked++;
       checkedBought += boughtBy.get(w.w);
       balanceOf.set(w.w, w.balance);
@@ -80,8 +84,8 @@ export function deriveFacts(packet, cfg) {
 
   // Copy-paste buyers: several wallets buying exactly the same amount.
   const lots = new Map();
-  for (const r of firstRead ? first.rows : []) {
-    const s = tradeSide(r, pool.mint);
+  for (const r of firstRead ? firstRows : []) {
+    const s = r ? tradeSide(r, pool.mint) : null;
     if (s?.side !== 'buy' || !(s.quote > 0) || !(s.base > 0)) continue;
     const k = s.quote.toPrecision(3);
     const l = lots.get(k) ?? { wallets: new Set(), base: 0 };
@@ -113,8 +117,9 @@ export function deriveFacts(packet, cfg) {
     reserve_usd_coingecko: num(pd?.reserve_in_usd),
     supply, supply_source: supplySource,
     first_minute_read: firstRead,
+    first_minute_empty: firstAnswered && usableRows === 0,
     first_minute_complete: firstComplete,
-    first_minute_trades: firstRead ? first.rows.length : null,
+    first_minute_trades: firstRead ? usableRows : null,
     early_buyers: firstRead ? buyers.length : null,
     first_minute_bought_share: firstRead && supply ? firstBase / supply : null, // gross: the same tokens can be bought twice
     early_buyers_checked: bal ? checked : null,

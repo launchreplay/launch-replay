@@ -65,10 +65,29 @@ test('a pass needs most of the first-minute buying covered; a fail does not', ()
   assert.equal(run(q).result.reason, 'early-buyers');
 });
 
-test('nobody bought in the first minute: nothing to hold', () => {
-  const { result } = run(packet({ first: [] }));
+test('an empty first-minute answer is unread, not proof that nobody bought', () => {
+  const { facts, result } = run(packet({ first: [] }));
+  assert.equal(facts.first_minute_empty, true);
+  assert.deepEqual(result.unread, ['early_buyers', 'creator_bought', 'copy_paste_buyers']);
+  assert.equal(result.status, 'unknown');
+});
+
+test('a first minute with sells but no buys has no early buyers', () => {
+  const { result } = run(packet({ first: [sell(1, 1_000_000, 0.4, 20)] }));
   assert.equal(result.checks.early_buyers.state, 'pass');
   assert.equal(result.checks.early_buyers.value, 0);
+});
+
+test('rows that do not belong to this token are not usable evidence', () => {
+  const p = packet({ first: crowd() });
+  for (const r of p.trades.first.rows) r.to = 'SomeOtherMint';
+  assert.equal(run(p).result.status, 'unknown');
+});
+
+test('a balance we could not parse is left out, so coverage drops and the pass is withheld', () => {
+  const p = packet({ first: crowd() });
+  p.cohort_balances.wallets = p.cohort_balances.wallets.map((w, i) => (i < 8 ? { ...w, balance: null } : w));
+  assert.equal(run(p).result.checks.early_buyers.state, 'unread');
 });
 
 test('the creator buying their own launch in the first minute is flagged', () => {
@@ -156,6 +175,7 @@ test('a first minute too busy to read in full can still fail, but never pass', (
   const r = run(quiet).result;
   assert.equal(r.checks.early_buyers.state, 'unread');
   assert.equal(r.checks.creator_bought.state, 'unread');
+  assert.equal(r.checks.copy_paste_buyers.state, 'unread');
   assert.equal(r.status, 'unknown');
 });
 

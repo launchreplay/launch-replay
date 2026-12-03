@@ -35,10 +35,11 @@ export function screen(facts, cfg, version) {
   //    The share is what their wallets hold on Solana right now. We read the biggest buyers' wallets,
   //    so the figure can only undercount: a fail is certain, a pass needs most of the buying covered.
   const seen = { wallets: facts.early_buyers_checked, of: facts.early_buyers, covered: facts.checked_bought_share };
+  const noFirstMinute = facts.first_minute_empty ? 'No first-minute trades came back, which may only mean they are not indexed yet.' : 'First-minute trades could not be read.';
   if (!facts.first_minute_read || facts.supply === null) {
-    checks.early_buyers = { state: 'unread', note: facts.supply === null ? 'Supply could not be read.' : 'First-minute trades could not be read.' };
+    checks.early_buyers = { state: 'unread', note: facts.first_minute_read ? 'Supply could not be read.' : noFirstMinute };
   } else if (facts.early_buyers === 0) {
-    checks.early_buyers = { state: 'pass', value: 0, limit, ...seen, note: 'Nobody bought in the first minute.' };
+    checks.early_buyers = { state: 'pass', value: 0, limit, ...seen, note: 'The first minute had sells but no buys.' };
   } else if (facts.held_onchain === null) {
     checks.early_buyers = { state: 'unread', note: 'The early buyers\' balances could not be read.' };
   } else if (facts.held_onchain > limit) {
@@ -57,7 +58,7 @@ export function screen(facts, cfg, version) {
       ? { state: 'unread', note: 'No creator wallet on record.' }
       : { state: 'na', note: 'No creator wallet on record.' };
   } else if (facts.creator_bought === null) {
-    checks.creator_bought = { state: 'unread', note: 'First-minute trades could not be read in full.' };
+    checks.creator_bought = { state: 'unread', note: facts.first_minute_read ? 'Too many first-minute trades to read in full.' : noFirstMinute };
   } else if (facts.creator_bought) {
     checks.creator_bought = { state: 'fail', reason: 'creator-bought' };
   } else {
@@ -66,9 +67,11 @@ export function screen(facts, cfg, version) {
 
   // 4. Do the buyers look copy-pasted?
   if (!facts.first_minute_read) {
-    checks.copy_paste_buyers = { state: 'unread', note: 'First-minute trades could not be read.' };
+    checks.copy_paste_buyers = { state: 'unread', note: noFirstMinute };
   } else if (facts.lot && facts.lot.wallets >= s.lotMinWallets && facts.lot.volume_share >= s.lotMinVolumeShare) {
     checks.copy_paste_buyers = { state: 'fail', reason: 'copy-paste-buyers', value: facts.lot.wallets, share: facts.lot.volume_share };
+  } else if (!facts.first_minute_complete) {
+    checks.copy_paste_buyers = { state: 'unread', note: 'Too many first-minute trades to read in full.' };
   } else {
     checks.copy_paste_buyers = { state: 'pass', value: facts.lot?.wallets ?? 0 };
   }

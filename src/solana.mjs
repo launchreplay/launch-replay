@@ -43,12 +43,16 @@ export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeout
       const asked = group.filter((g) => g.address);
       const r = asked.length ? await rpc('getMultipleAccounts', [asked.map((g) => g.address), { encoding: 'jsonParsed', commitment: 'confirmed' }]) : { ok: true, result: { value: [] } };
       if (!r.ok) return { ok: false, error: r.error };
-      const byAddress = new Map(asked.map((g, k) => [g.address, r.result?.value?.[k] ?? null]));
+      const value = r.result?.value;
+      if (!Array.isArray(value) || value.length !== asked.length) return { ok: false, error: 'balance answer did not match the request' };
+      const byAddress = new Map(asked.map((g, k) => [g.address, value[k]]));
       for (const g of group) {
         if (!g.address) { out.push({ w: g.w, balance: null }); continue; }
-        const info = byAddress.get(g.address)?.data?.parsed?.info;
-        const ours = info && info.owner === g.w && info.mint === mint;
-        out.push({ w: g.w, balance: ours ? Number(info.tokenAmount?.uiAmount ?? 0) : 0 });
+        const account = byAddress.get(g.address);
+        if (account === null) { out.push({ w: g.w, balance: 0 }); continue; } // no token account: holds nothing
+        const info = account?.data?.parsed?.info;
+        const amount = info && info.owner === g.w && info.mint === mint ? Number(info.tokenAmount?.uiAmountString) : NaN;
+        out.push({ w: g.w, balance: Number.isFinite(amount) ? amount : null }); // an account we cannot parse is unread
       }
     }
     return { ok: true, wallets: out };
@@ -64,7 +68,8 @@ export function parseMintAccount(value) {
   const exts = Array.isArray(info.extensions) ? info.extensions : [];
   const hostile = [];
   for (const e of exts) {
-    const s = e?.state ?? {};
+    if (!e) continue;
+    const s = e.state ?? {};
     if (e.extension === 'permanentDelegate' && s.delegate) hostile.push('permanent-delegate');
     if (e.extension === 'transferHook' && s.programId) hostile.push('transfer-hook');
     if (e.extension === 'transferFeeConfig') {
@@ -82,7 +87,7 @@ export function parseMintAccount(value) {
     supply: Number(info.supply) / 10 ** decimals,
     mint_authority: info.mintAuthority ?? null,
     freeze_authority: info.freezeAuthority ?? null,
-    extensions: exts.map((e) => e.extension),
+    extensions: exts.filter(Boolean).map((e) => e.extension),
     hostile_extensions: hostile,
   };
 }

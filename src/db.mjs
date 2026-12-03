@@ -66,6 +66,14 @@ export function openDb(file) {
       ORDER BY first_seen_at`),
   };
 
+  function tx(fn) {
+    db.exec('BEGIN IMMEDIATE');
+    let out;
+    try { out = fn(); } catch (e) { try { db.exec('ROLLBACK'); } catch { /* keep the first error */ } throw e; }
+    db.exec('COMMIT');
+    return out;
+  }
+
   return {
     raw: db,
     close: () => db.close(),
@@ -75,15 +83,23 @@ export function openDb(file) {
     // Count a call BEFORE it is made. Returns { allowed, n }. Past the hard stop nothing is counted or sent.
     bumpCalls(vendor, hardStop) {
       const key = `calls:${vendor}`;
-      db.exec('BEGIN IMMEDIATE');
-      try {
+      return tx(() => {
         const n = Number(q.kvGet.get(key)?.value ?? 0);
-        if (n >= hardStop) { db.exec('COMMIT'); return { allowed: false, n }; }
+        if (n >= hardStop) return { allowed: false, n };
         q.kvSet.run(key, String(n + 1));
-        db.exec('COMMIT');
         return { allowed: true, n: n + 1 };
-      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      });
     },
+    // The count never goes down: used to catch up with CoinGecko's own meter after a restart on a fresh store.
+    callsAtLeast(vendor, n) {
+      return tx(() => {
+        const key = `calls:${vendor}`;
+        const have = Number(q.kvGet.get(key)?.value ?? 0);
+        if (Number.isFinite(n) && n > have) q.kvSet.run(key, String(Math.floor(n)));
+        return Math.max(have, Number.isFinite(n) ? Math.floor(n) : 0);
+      });
+    },
+    tx,
     callCount: (vendor) => Number(q.kvGet.get(`calls:${vendor}`)?.value ?? 0),
     logCall: (c) => { q.call.run(c.at, c.vendor, c.endpoint, c.status ?? null, c.ms ?? null, c.note ?? null); },
 

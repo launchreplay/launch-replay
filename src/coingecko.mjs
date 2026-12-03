@@ -46,7 +46,7 @@ export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fet
       if (status >= 200 && status < 300 && body !== null) return { ok: true, status, body };
       const retryable = status === 429 || status >= 500 || status === 0;
       if (retryable && attempt < budget.maxRetries) {
-        await sleep(status === 429 ? Math.max(retryAfter * 1000, 5000 * (attempt + 1)) : 1500 * (attempt + 1));
+        await sleep(status === 429 ? Math.min(60_000, Math.max(retryAfter * 1000, 5000 * (attempt + 1))) : 1500 * (attempt + 1));
         continue;
       }
       return { ok: false, status, body };
@@ -74,7 +74,8 @@ export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fet
         const r = await get('trades_range', `${net(network)}/pools/${pool}/trades/range`, { from: fromSec, to: toSec, per_page: perPage, cursor });
         if (!r.ok) return { rows, pages, truncated: true, error: r.status };
         pages++;
-        for (const d of r.body.data ?? []) rows.push(d.attributes);
+        if (!Array.isArray(r.body.data)) return { rows, pages, truncated: true, error: 'malformed' };
+        for (const d of r.body.data) if (d?.attributes) rows.push(d.attributes);
         cursor = r.body.meta?.next_cursor ?? null;
         if (!cursor) return { rows, pages, truncated: false, error: null };
         if (pages >= maxPages) return { rows, pages, truncated: true, error: null };

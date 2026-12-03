@@ -8,6 +8,8 @@ const stripNet = (id, network) => (typeof id === 'string' && id.startsWith(netwo
 const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const chunk = (arr, n) => Array.from({ length: Math.ceil(arr.length / n) }, (_, i) => arr.slice(i * n, i * n + n));
 const sec = (ms) => Math.floor(ms / 1000);
+const list = (v) => (Array.isArray(v) ? v.filter(Boolean) : []); // a malformed answer becomes an empty list, never a crash
+const byAddress = (body) => new Map(list(body?.data).map((d) => [d.attributes?.address, d.attributes ?? null]));
 
 export function compactTrade(a) {
   return { t: a.block_timestamp, w: a.tx_from_address, kind: a.kind, from: a.from_token_address, to: a.to_token_address,
@@ -15,7 +17,7 @@ export function compactTrade(a) {
 }
 
 export function poolRefFromMegafilter(row, network) {
-  const a = row.attributes ?? {};
+  const a = row?.attributes ?? {};
   return {
     pool: a.address,
     name: a.name ?? null,
@@ -49,16 +51,22 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       });
       if (!r.ok) { error = r.status; break; }
       pages++;
-      const rows = r.body.data ?? [];
+      const rows = list(r.body?.data);
       let unknownOnPage = 0;
       for (const row of rows) {
         const ref = poolRefFromMegafilter(row, network);
         if (!ref.pool) continue;
         seen++;
         if (db.poolGet(ref.pool) || fresh.some((f) => f.pool === ref.pool)) continue;
-        unknownOnPage++;
         const ageSec = (now() - Date.parse(ref.created_at)) / 1000;
-        if (!(ageSec >= d.minAgeSec)) { waiting++; continue; } // picked up on a later tick, once its first minute is over
+        if (!Number.isFinite(ageSec)) { // no usable creation time: stored with the reason, never left to hang
+          db.poolPut({ ...ref, first_seen_at: iso(), admitted: false, reason: 'created-at-unread' });
+          continue;
+        }
+        // Too young: picked up on a later tick, once its first minute is over. These sit at the top of the
+        // newest-first list, so they are no reason to read another page.
+        if (ageSec < d.minAgeSec) { waiting++; continue; }
+        unknownOnPage++;
         fresh.push(ref);
       }
       if (rows.length < 20 || unknownOnPage === 0) break;
@@ -83,7 +91,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     for (const group of chunk(direct, 50)) {
       const r = await cg.poolsMulti(network, group.map((g) => g.pool));
       if (!r.ok) { errors++; continue; } // not stored, so the next tick tries again
-      const byAddr = new Map((r.body.data ?? []).map((d) => [d.attributes?.address, d.attributes]));
+      const byAddr = byAddress(r.body);
       for (const ref of group) {
         const attrs = byAddr.get(ref.pool) ?? null;
         const money = attrs ? realMoneyUsd(attrs) : null;
@@ -116,8 +124,9 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
 
     // The first minute of trading never changes, so a later look reuses what the first look read.
     let first;
-    const t0 = stage === 't0' ? null : db.snapshotGet(ref.pool, 't0')?.packet ?? null;
-    if (t0?.trades?.first && !t0.trades.first.error) first = t0.trades.first;
+    const t0row = stage === 't0' ? null : db.snapshotGet(ref.pool, 't0');
+    const t0 = t0row?.packet ?? null;
+    if (t0?.trades?.first && !t0.trades.first.error) first = { ...t0.trades.first, reused_from: 't0', t0_hash: t0row?.packet_hash ?? null };
     else {
       const to = Math.min(created + w.firstWindowSec, until);
       const a = await cg.tradesRange(network, ref.pool, created, to, { perPage: w.perPage, maxPages: w.tradePagesFirst });
@@ -146,7 +155,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       pool_data: attrs ?? null,
       token_info: ti,
       top_holders: th ? { last_updated_at: th.last_updated_at ?? null,
-        holders: (th.holders ?? []).map((h) => ({ rank: h.rank, address: h.address, label: h.label ?? null, amount: h.amount, percentage: h.percentage })) } : null,
+        holders: list(th.holders).map((h) => ({ rank: h.rank, address: h.address, label: h.label ?? null, amount: h.amount, percentage: h.percentage })) } : null,
       trades: { first },
       mint_account: mint,
       cohort_balances: balances,
@@ -155,11 +164,19 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
   }
 
   function judge(ref, packet) {
-    const stored = db.snapshotPut(ref.pool, packet.stage, packet.at, packet);
+    // Work out the result first, then store the snapshot and the result together or not at all.
     const facts = deriveFacts(packet, cfg);
     const result = screen(facts, cfg, version.screener);
-    db.screenPut({ pool: ref.pool, stage: packet.stage, at: packet.at, version: result.version, status: result.status,
-      reason: result.reason, checks: result.checks, facts, packet_hash: stored.hash });
+    // The first minute of trading is stored once, with the first look. Later looks point back to it.
+    let toStore = packet;
+    if (packet.stage !== 't0' && packet.trades?.first?.reused_from) {
+      toStore = { ...packet, trades: { first: { ...packet.trades.first, rows: [] } } };
+    }
+    db.tx(() => {
+      const stored = db.snapshotPut(ref.pool, packet.stage, packet.at, toStore);
+      db.screenPut({ pool: ref.pool, stage: packet.stage, at: packet.at, version: result.version, status: result.status,
+        reason: result.reason, checks: result.checks, facts, packet_hash: stored.hash });
+    });
     log(`${packet.stage} ${ref.name ?? ref.pool} -> ${result.status}: ${reasonText(result)}`);
     return result;
   }
@@ -174,7 +191,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       for (const group of chunk(due, 50)) {
         const r = await cg.poolsMulti(network, group.map((g) => g.pool));
         if (!r.ok) { errors++; continue; }
-        const byAddr = new Map((r.body.data ?? []).map((d) => [d.attributes?.address, d.attributes]));
+        const byAddr = byAddress(r.body);
         for (const ref of group) {
           try { judge(ref, await snapshot(ref, stage, byAddr.get(ref.pool) ?? null)); done++; }
           catch (e) { if (e instanceof BudgetError) throw e; errors++; log(`error ${stage} ${ref.pool}: ${e.message}`); }
@@ -186,8 +203,13 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
 
   async function tick({ maxSnapshots = Infinity } = {}) {
     const at = iso();
-    const d = await discover();
-    const a = await admit(d.fresh);
+    // Each step is fenced off: one bad answer must not cost the steps after it.
+    const step = async (name, fn, fallback) => {
+      try { return await fn(); }
+      catch (e) { if (e instanceof BudgetError) throw e; log(`error in ${name}: ${e.message}`); return { ...fallback, errors: (fallback.errors ?? 0) + 1 }; }
+    };
+    const d = await step('discover', discover, { fresh: [], pages: 0, seen: 0, waiting: 0, capped: false, error: 'crashed' });
+    const a = await step('admit', () => admit(d.fresh), { admitted: [], errors: 0 });
     let snapshots = 0, errors = a.errors + (d.error ? 1 : 0);
     const counts = { flagged: 0, passed: 0, unknown: 0 };
 
@@ -195,19 +217,26 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     const todo = [...a.admitted];
     const fresh = new Set(todo.map((x) => x.ref.pool));
     const pending = db.pendingT0(new Date(now() - cfg.snapshot.retryT0Min * 60_000).toISOString()).filter((p) => !fresh.has(p.pool));
-    for (const group of chunk(pending, 50)) {
-      const r = await cg.poolsMulti(network, group.map((g) => g.pool));
-      if (!r.ok) { errors++; continue; }
-      const byAddr = new Map((r.body.data ?? []).map((x) => [x.attributes?.address, x.attributes]));
-      for (const ref of group) todo.push({ ref, attrs: byAddr.get(ref.pool) ?? null });
-    }
+    const retry = await step('retry', async () => {
+      const out = [];
+      let failed = 0;
+      for (const group of chunk(pending, 50)) {
+        const r = await cg.poolsMulti(network, group.map((g) => g.pool));
+        if (!r.ok) { failed++; continue; }
+        const byAddr = byAddress(r.body);
+        for (const ref of group) out.push({ ref, attrs: byAddr.get(ref.pool) ?? null });
+      }
+      return { out, errors: failed };
+    }, { out: [], errors: 0 });
+    todo.push(...retry.out);
+    errors += retry.errors;
 
     for (const { ref, attrs } of todo) {
       if (snapshots >= maxSnapshots) break;
       try { counts[judge(ref, await snapshot(ref, 't0', attrs)).status]++; snapshots++; }
       catch (e) { if (e instanceof BudgetError) throw e; errors++; log(`error t0 ${ref.pool}: ${e.message}`); }
     }
-    const later = await laterLooks(maxSnapshots - snapshots);
+    const later = await step('later looks', () => laterLooks(maxSnapshots - snapshots), { done: 0, errors: 0 });
     errors += later.errors;
     const summary = { at, pages: d.pages, seen: d.seen, fresh: d.fresh.length, waiting: d.waiting, admitted: a.admitted.length,
       snapshots: snapshots + later.done, later: later.done, errors, capped: d.capped, ...counts, calls: cg.calls() };

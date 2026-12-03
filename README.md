@@ -37,7 +37,7 @@ Needs Node 24 or newer. There are no packages to install.
 
 ```
 cp .env.example .env      # then put your CoinGecko API key in .env
-npm test                  # 36 offline tests, no network
+npm test                  # offline tests, no network
 node src/cli.mjs usage    # CoinGecko's call meter next to our own count
 node src/cli.mjs tick     # one pass: find new pools, check them, store everything
 node src/cli.mjs report   # what is in the local store

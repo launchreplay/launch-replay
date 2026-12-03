@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.mjs';
 import { createLogger } from '../src/logger.mjs';
-import { parseMintAccount } from '../src/solana.mjs';
+import { parseMintAccount, createSolana } from '../src/solana.mjs';
 import { cfg, SOL, SUPPLY, memoryDbClock } from './helpers.mjs';
 
 const T = Date.parse('2026-12-03T10:05:00Z');
@@ -98,7 +98,10 @@ test('thirty minutes later the pool is looked at again, reusing the first trades
   const s = await logger.tick();
   assert.equal(s.later, 1);
   const t30 = db.snapshotGet('PoolOk', 't30').packet;
-  assert.equal(t30.trades.first.rows.length, 9);
+  assert.deepEqual([t30.trades.first.rows.length, t30.trades.first.reused_from], [0, 't0']); // stored once, with the first look
+  assert.equal(t30.trades.first.t0_hash, db.snapshotGet('PoolOk', 't0').packet_hash);
+  const facts30 = JSON.parse(db.raw.prepare("SELECT facts FROM screens WHERE stage = 't30'").get().facts);
+  assert.equal(facts30.early_buyers, 9); // but the result was worked out from the full first minute
   assert.equal(calls.filter((c) => c[0] === 'trades').length, 0); // the first minute is not read twice
   assert.equal(t30.cohort_balances.wallets.length, 9); // but the balances are read again
   assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM screens WHERE stage = 't30'").get().n, 1);
@@ -149,4 +152,40 @@ test('a first look that crashes is retried on the next tick, then given up on', 
   w2.state.failBalances = false;
   w2.clock.advance(11 * 60_000);
   assert.equal((await w2.logger.tick()).snapshots, 0);
+});
+
+test('a pool with no creation time is stored with the reason, and young pools do not cause extra pages', async () => {
+  const { db, state, logger, calls } = world();
+  const broken = mfRow('PoolNoDate', 'MintN', 'pumpswap', 200);
+  broken.attributes.pool_created_at = null;
+  state.megafilter = [broken, ...Array.from({ length: 19 }, (_, i) => mfRow(`PoolYoung${i}`, `MintY${i}`, 'pumpswap', 20))];
+  const s = await logger.tick();
+  assert.equal(db.poolGet('PoolNoDate').reason, 'created-at-unread');
+  assert.equal(s.waiting, 19);
+  assert.deepEqual(calls.filter((c) => c[0] === 'megafilter'), [['megafilter', 1]]);
+});
+
+test('malformed answers do not crash the tick or the later looks', async () => {
+  const { state, logger, clock } = world();
+  state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200)];
+  state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  await logger.tick();
+  clock.advance(31 * 60_000);
+  state.megafilter = { not: 'a list' };
+  const s = await logger.tick();
+  assert.equal(s.later, 1);
+  state.megafilter = [null, { attributes: null }, 7];
+  assert.equal((await logger.tick()).errors, 0);
+});
+
+test('a balance answer that is short or malformed is a failed read, never zero balances', async () => {
+  const wallets = ['11111111111111111111111111111111', 'So11111111111111111111111111111111111111112'];
+  const mint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const withAnswer = (result) => createSolana({ rpcUrl: 'http://rpc.test', fetchImpl: async () => ({ status: 200, json: async () => ({ result }) }) });
+  assert.equal((await withAnswer({ value: [null] }).tokenBalances(mint, 'token', wallets)).ok, false);
+  assert.equal((await withAnswer({}).tokenBalances(mint, 'token', wallets)).ok, false);
+  const good = await withAnswer({ value: [null, { data: { parsed: { info: { owner: wallets[1], mint, tokenAmount: { uiAmountString: '12.5' } } } } }] }).tokenBalances(mint, 'token', wallets);
+  assert.deepEqual(good.wallets.map((w) => w.balance), [0, 12.5]);
+  const odd = await withAnswer({ value: [{ data: ['base64'] }, { data: { parsed: { info: { owner: 'SomeoneElse', mint } } } }] }).tokenBalances(mint, 'token', wallets);
+  assert.deepEqual(odd.wallets.map((w) => w.balance), [null, null]);
 });

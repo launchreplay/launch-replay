@@ -49,23 +49,38 @@ try {
       console.error('The loop only runs on the remote box. Set LONGTAIL_HOST=remote there. Use "tick" for a single pass.');
       process.exit(2);
     }
-    const { logger } = net();
-    let stop = false;
-    process.on('SIGINT', () => { stop = true; });
-    process.on('SIGTERM', () => { stop = true; });
+    const { cg, logger } = net();
+    // Our own count starts at zero on a fresh store. CoinGecko's meter knows about calls made elsewhere
+    // with the same key, so start from whichever is higher.
+    const meter = await cg.usage();
+    const theirs = Number(meter.body?.api_key_current_total_monthly_calls ?? meter.body?.current_total_monthly_calls);
+    if (meter.ok && Number.isFinite(theirs)) log('call count: ours', db.callsAtLeast('coingecko', theirs), '| CoinGecko says', theirs);
+    else log('WARNING could not read the CoinGecko meter; relying on our own count of', cg.calls());
+
+    let stop = false, wake = () => {};
+    const halt = () => { stop = true; wake(); };
+    process.on('SIGINT', halt);
+    process.on('SIGTERM', halt);
     while (!stop) {
       const started = Date.now();
       try { log('tick', JSON.stringify(await logger.tick())); }
       catch (e) { if (e instanceof BudgetError) throw e; log('tick failed:', e.message); }
       const wait = CONFIG.discovery.everyMs - (Date.now() - started);
-      if (wait > 0 && !stop) await new Promise((r) => setTimeout(r, wait));
+      if (wait > 0 && !stop) await new Promise((r) => { const t = setTimeout(r, wait); wake = () => { clearTimeout(t); r(); }; });
     }
+    log('stopped');
   } else if (cmd === 'report') {
     const q = (sql) => db.raw.prepare(sql).all();
     console.log('calls by endpoint:', q(`SELECT vendor, endpoint, COUNT(*) n, SUM(status BETWEEN 200 AND 299) ok FROM api_calls GROUP BY 1, 2 ORDER BY n DESC`));
     console.log('pools:', q(`SELECT admitted, reason, COUNT(*) n FROM pools GROUP BY 1, 2 ORDER BY n DESC`));
     console.log('screens:', q(`SELECT stage, screener_version v, status, reason, COUNT(*) n FROM screens GROUP BY 1, 2, 3, 4 ORDER BY n DESC`));
     console.log('ticks:', q(`SELECT COUNT(*) n, SUM(capped) capped, SUM(errors) errors, MIN(at) first, MAX(at) last FROM ticks`));
+    // Looks that never happened. They are gaps in coverage and are reported as such, never filled in later.
+    const late = new Date(Date.now() - 60 * 60_000).toISOString();
+    console.log('missed first looks:', db.raw.prepare(`SELECT COUNT(*) n FROM pools p WHERE admitted = 1 AND first_seen_at < ?
+      AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.stage = 't0')`).get(late).n);
+    console.log('missed 30-minute looks:', db.raw.prepare(`SELECT COUNT(*) n FROM snapshots s WHERE s.stage = 't0' AND s.at < ?
+      AND NOT EXISTS (SELECT 1 FROM snapshots x WHERE x.pool = s.pool AND x.stage = 't30')`).get(late).n);
   } else {
     console.log('commands: usage | dexes | tick [--max N] | run | report');
   }
