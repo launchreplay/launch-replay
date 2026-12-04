@@ -241,15 +241,8 @@ a.srow:hover { background: var(--surface-2); }
 .lookup input:focus { border-color: var(--s-price); }
 .lookup .btn { border-radius: 12px; white-space: nowrap; }
 .lookup-note { font-size: 14px; color: var(--muted); margin-top: 8px; min-height: 1.5em; max-width: 520px; }
-.hero-file { position: relative; min-width: 0; padding-top: 34px; }
-.hero-file .eg { position: absolute; top: 4px; right: 4px; font-size: 13px; color: var(--muted); }
 
 /* ---------- a launch's file */
-.files { display: grid; gap: 52px 18px; margin-top: 56px; }
-@media (min-width: 900px) { .files { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-.file { position: relative; background: var(--surface); border: 1px solid var(--hair); border-radius: 0 16px 16px 16px; padding: 16px 16px 14px; min-width: 0; }
-.file .tab { position: absolute; left: -1px; bottom: 100%; margin: 0; background: var(--surface); border: 1px solid var(--hair); border-bottom: 0; border-radius: 10px 10px 0 0; padding: 5px 14px 4px; font-family: var(--display); font-weight: 700; font-size: 17px; line-height: 1.4; letter-spacing: -0.01em; max-width: 78%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.file .fmeta { color: var(--muted); font-size: 13.5px; }
 .fas { margin: 10px 0 0; display: grid; }
 .fa { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 2px 10px; padding: 10px 0; border-top: 1px solid var(--hair); }
 .fa dt { grid-column: 2; font-size: 13px; color: var(--muted); }
@@ -279,8 +272,6 @@ a.srow:hover { background: var(--surface-2); }
 .fstamp i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--neutral-bar); }
 .fstamp.dead i { background: var(--stop); }
 .fstamp.alive i { background: var(--s-price); }
-.fopen { margin-top: 10px; font-size: 14.5px; }
-.fopen a { color: var(--ink-2); text-underline-offset: 3px; }
 .card .fas { margin-top: 2px; }
 .card .fas .fa:first-child { border-top: 0; }
 
@@ -321,3 +312,64 @@ body:has(#home:not([hidden])) .mast .search { display: none; }
   .filetop .fas { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 28px; }
   .filetop .fas .fa { border-top: 0; }
 }
+
+/* ---------- a launch as a card: a backdrop made from the launch, its figures as tiles, the whole card one link */
+.files { display: grid; gap: 18px; margin-top: 22px; }
+.file { --tone: #9085e9; position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--surface); color: var(--ink); text-decoration: none;
+  border: 1px solid var(--hair); border-radius: 18px; transition: transform 0.18s var(--ease), border-color 0.18s, box-shadow 0.18s; }
+.file.tone-dead { --tone: #e66767; } .file.tone-alive { --tone: #4bcc00; } .file.tone-warn { --tone: #e0a02a; } .file.tone-ok { --tone: #3fb5a3; } .file.tone-unk { --tone: #9085e9; }
+a.file:hover, a.file:focus-visible { transform: translateY(-3px); border-color: color-mix(in srgb, var(--tone) 60%, transparent); box-shadow: 0 14px 34px -18px var(--tone); }
+/* The backdrop is dark in both themes, like a picture. Two glows and a field of slanted lines, placed by the launch's address. */
+.fbanner { position: relative; height: 150px; color: #eef3f5; overflow: hidden; isolation: isolate;
+  background: #0b1014; /* stands on its own where the tinted layers below are not understood */
+  background:
+    radial-gradient(60% 90% at var(--x1) var(--y1), color-mix(in srgb, var(--tone) 55%, transparent), transparent 70%),
+    radial-gradient(50% 80% at var(--x2) var(--y2), color-mix(in srgb, var(--tone) 28%, #6b5cf6 22%), transparent 72%),
+    repeating-linear-gradient(var(--ang), rgba(255, 255, 255, 0.045) 0 1px, transparent 1px var(--gap)),
+    #0b1014; }
+.fbanner::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(180deg, rgba(8, 12, 15, 0.72), rgba(8, 12, 15, 0) 46%, rgba(8, 12, 15, 0.35)); }
+.fb-line { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
+.fb-ln { fill: none; stroke: var(--tone); stroke-width: 2.2; stroke-linejoin: round; filter: drop-shadow(0 0 6px var(--tone)); }
+.fb-area { fill: var(--tone); opacity: 0.16; }
+.fb-cut { stroke: #ff8a8a; stroke-width: 2; stroke-dasharray: 3 4; }
+.fb-top { position: absolute; z-index: 2; left: 14px; right: 14px; top: 12px; display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.fb-top .av { flex: none; width: 38px; height: 38px; border-radius: 30%; background: rgba(255, 255, 255, 0.12); color: #eef3f5; }
+.fb-who { min-width: 0; }
+.fname { margin: 0; font-family: var(--display); font-weight: 700; font-size: 21px; line-height: 1.15; letter-spacing: -0.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.6); }
+.fwhen { font-size: 12.5px; color: rgba(238, 243, 245, 0.78); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-bot { position: absolute; z-index: 2; left: 14px; right: 14px; bottom: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.fcall { font-size: 12.5px; font-weight: 600; color: rgba(238, 243, 245, 0.88); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
+.fchip { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; font-weight: 650; font-size: 13.5px; line-height: 1.25;
+  background: rgba(8, 12, 15, 0.72); border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent); border-radius: 999px; padding: 5px 11px 5px 9px; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.fchip i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 8px var(--tone); }
+.fwhy { font-size: 12.5px; font-weight: 650; line-height: 1.25; color: color-mix(in srgb, var(--tone) 55%, #ffffff); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.7); }
+/* six figures, two across */
+.ftiles { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--hair); border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); }
+.ft { display: flex; flex-direction: column; gap: 3px; background: var(--surface); padding: 11px 14px 12px; min-width: 0; }
+.ft dt { font-size: 12.5px; line-height: 1.3; color: var(--muted); }
+.ft dd { margin: 0; font-family: var(--display); font-weight: 700; font-size: 25px; line-height: 1.05; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.ft dd small { display: block; font-family: var(--sans); font-weight: 500; font-size: 12.5px; line-height: 1.3; letter-spacing: 0; color: var(--ink-2); margin-top: 3px; }
+.ft.bad dd { color: var(--stop); } .ft.ok dd { color: var(--s-price); } .ft.unk dd { color: var(--muted); }
+.ft.bad dd small, .ft.ok dd small, .ft.unk dd small { color: var(--ink-2); }
+.flike { padding: 11px 14px 0; font-size: 13.5px; line-height: 1.4; color: var(--ink-2); }
+.flike b { color: var(--ink); }
+.fgo { margin-top: auto; padding: 12px 14px 14px; }
+.fgo span { display: block; text-align: center; font-weight: 650; font-size: 15px; border-radius: 11px; padding: 9px 12px; background: var(--surface-2); color: var(--ink); transition: background 0.18s, color 0.18s; }
+a.file:hover .fgo span, a.file:focus-visible .fgo span { background: var(--brand); color: var(--brand-ink); }
+@media (min-width: 900px) { .files { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.hero-file { min-width: 0; }
+.hero-file .fbanner { height: 176px; }
+/* the opening's second way in */
+.hero .or { margin-top: 14px; font-size: 15px; color: var(--ink-2); }
+.hero .or a { font-weight: 600; text-underline-offset: 3px; }
+.picks-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 18px; }
+.picks-head h2 { font-family: var(--display); font-weight: 700; font-size: clamp(26px, 4.2vw, 36px); line-height: 1.08; letter-spacing: -0.02em; }
+@media (prefers-reduced-motion: reduce) { .file { transition: none; } a.file:hover { transform: none; } }
+/* On a phone the starting launches sit side by side and are swiped through, the next one showing at the edge. */
+@media (max-width: 899px) {
+  #picks { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; -webkit-overflow-scrolling: touch; margin-inline: -16px; padding: 4px 16px 14px; scrollbar-width: thin; }
+  #picks > .file { flex: 0 0 84%; scroll-snap-align: center; }
+}
+.ft dd { overflow-wrap: anywhere; }
+@media (max-width: 899px) { .ft dd { font-size: 21px; } .ft { padding-inline: 12px; } #picks > .file { flex-basis: 86%; } }
+@media (max-width: 899px) { .fbanner { height: 168px; } }

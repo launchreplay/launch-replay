@@ -93,13 +93,23 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.match(index, /<h1>.*The record on.*new Solana tokens\..*<\/h1>/);
     assert.ok(index.includes('Every pool that opens with $10k or comes off a launchpad sale is read two minutes in'));
     assert.match(index, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours\./);
-    const latest = index.split('id="latest-files"')[1].split('<p class="more">')[0];
-    assert.equal(latest.split('<article class="file">').length - 1, 2);
-    for (const pool of ['PoolPassed', 'PoolHalf']) assert.ok(latest.includes(`launch.html?p=${pool}`), pool);
-    for (const pool of ['PoolFlagged', 'PoolDrained', 'PoolUnknown', 'PoolMissed', 'PoolLateFlag', 'PoolMixed']) assert.ok(!latest.includes(`launch.html?p=${pool}`), pool);
-    // each file answers the same questions, from what the first look read
-    for (const q of ['Who can take the money out', 'Who made it', 'Who bought first']) assert.equal(latest.split(`<dt>${q}</dt>`).length - 1, 2, q);
-    assert.ok(latest.includes('12 wallets in the first minute.'));
+    // Up to three launches to start with, each a card that is one link, each there for a counted reason. The flagged one
+    // is the example beside the opening, so it is not offered twice. With no other pool emptied and no maker with a
+    // record, the places go to the one still trading and to launches that got through both looks.
+    const picks = index.split('id="picks"')[1].split('</section>')[0];
+    assert.equal(picks.split('<a class="file ').length - 1, 2); // only two launches qualify in this small store
+    assert.ok(picks.includes('launch.html?p=PoolPassed') && picks.includes('Still trading at its latest reading'));
+    // The only pool that was emptied is the example beside the opening. Its label is a superlative, so it is not
+    // handed to some other launch.
+    assert.ok(!picks.includes('The biggest pool that was emptied') && !picks.includes('Its maker had the most earlier pools'));
+    assert.ok(index.includes('Picked from the last 24 hours.'));
+    assert.ok(picks.includes('launch.html?p=PoolHalf') && picks.includes('Got through both looks'));
+    for (const pool of ['PoolFlagged', 'PoolDrained', 'PoolUnknown', 'PoolMissed', 'PoolLateFlag', 'PoolMixed']) assert.ok(!picks.includes(`launch.html?p=${pool}`), pool);
+    // each card carries the same six figures, from what the first look read
+    for (const q of ['Pool at the first look', 'One wallet can take out', 'First-minute buyers', 'Repeat first buyers']) assert.equal(picks.split(`<dt>${q}</dt>`).length - 1, 2, q);
+    assert.ok(picks.includes('<dd>12<small>wallets, held'));
+    // the starting launches come before the record's claims, straight after the opening
+    assert.ok(index.indexOf('id="picks"') < index.indexOf('class="how"'));
     assert.match(index, /href="launches\.html">See all 8 launches</);
     // eight launches are far too few to make a statement about the record, so none is made
     assert.ok(!index.includes('What the record shows') && !index.includes('When the money'));
@@ -133,14 +143,16 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.ok(rowOf(board, 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('<small class="lbl">In the pool</small>$15k'));
 
     // the example file is the flagged launch: one wallet could take all the money out, and at minute 12 it did
-    const example = index.split('class="hero-file')[1].split('</article>')[0];
-    assert.ok(example.includes('launch.html?p=PoolFlagged'));
-    assert.ok(example.includes('<dd>One wallet, all of it</dd>'));
+    const example = index.split('class="hero-file')[1].split('</a>')[0];
+    assert.ok(example.includes('href="launch.html?p=PoolFlagged'));
+    assert.ok(example.includes('<dt>One wallet can take out</dt><dd>100%<small>of the money</small></dd>'));
     assert.ok(example.includes('Money taken out at minute 12'));
-    assert.ok(example.includes('flagged, minute 3'));
-    // With candles on record it draws the first hour. Trades in the emptied pool printed prices that mean nothing, so
-    // the line stops before the removal: three points (minutes 0, 3 and 5), never the ones from minutes 12 and 59.
-    assert.equal(/<polyline class="ln" points="([^"]+)"/.exec(example)[1].split(' ').length, 3);
+    // With candles on record its backdrop carries the first hour. Trades in the emptied pool printed prices that mean
+    // nothing, so the line stops before the removal: three points (minutes 0, 3 and 5), never the ones from minutes 12
+    // and 59. 1x is the first trade, so the peak is 3x even though that minute closed at 2.
+    assert.equal(/<polyline class="fb-ln" points="([^"]+)"/.exec(example)[1].split(' ').length, 3);
+    assert.ok(example.includes('<dt>First-hour peak</dt><dd>3.0x<small>before minute 12</small></dd>'));
+    assert.ok(!index.includes('0.00x'));
     const pulled = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));
     assert.deepEqual([pulled.candles.length, pulled.candles[0].series, pulled.candles[0].rows.length], [1, 'm1', 5]);
     // only the minute, its opening price and its closing price are published
@@ -151,6 +163,14 @@ test('the site builds from a store, counts what is there, and never prints a hol
       assert.ok(!/\bundefined\b|\bNaN\b|>null</.test(html), `${file} prints a hole`);
     }
     assert.ok(index.includes('&lt;img src=x onerror=alert(1)&gt;'));
+
+    // The one-page preview carries the data of every launch a card on it links to, the picks and the example included.
+    const one1 = join(dir, 'single');
+    assert.equal(spawnSync(process.execPath, [BUILD, path, '--out', one1, '--single'], { encoding: 'utf8' }).status, 0);
+    const page = readFileSync(join(one1, 'index.html'), 'utf8'), carried = JSON.parse(readFileSync(join(one1, 'launches.json'), 'utf8')).launches;
+    const linked = [...page.matchAll(/<a class="file [^"]+" href="launch\.html\?p=([A-Za-z0-9]+)"/g)].map((m) => m[1]);
+    assert.ok(linked.length >= 3);
+    for (const pool of linked) assert.ok(Object.hasOwn(carried, pool), `${pool} has a card and no data`);
 
     // the site speaks about the product, never as "we": no page and no script text says we, our or us
     const said = (html) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'");

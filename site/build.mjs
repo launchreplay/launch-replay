@@ -181,7 +181,7 @@ const board = {
   keep: BOARD_KEEP,
 };
 // A row for the report card says what the first look said. A row for the board also says where the launch sits now.
-const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, i: imageBy.get(s.pool) ?? undefined, q: sparkFor(s.pool, s.created_at, removedAt(s)) ?? undefined, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
+const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, i: imageBy.get(s.pool) ?? undefined, q: sparkFor(s.pool, s.created_at, wasPulled(s) ? removedAt(s) : null) ?? undefined, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
   o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
 const boardRow = (s) => ({ ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30 });
 const SHOWN_FLAGGED = SINGLE ? 120 : 300;
@@ -324,11 +324,22 @@ const feed = {
 rmSync(out, { recursive: true, force: true });
 const heroData = hero ? launchFile(hero) : null;
 const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, versions: cards.map((c) => c.version), current: versions[0] ?? 'not set', api: API };
-// The landing page shows the files of the three newest launches that got through. The full list has its own page.
-const LANDING_FILES = 3;
+// The landing page offers three launches to start with. Each is there for a reason that is counted, never chosen by hand.
 const byPoolAll = new Map(all.map((s) => [s.pool, s]));
-const latestFiles = boardRows.filter((r) => r.g === 'through').slice(0, LANDING_FILES).map((r) => launchFile(byPoolAll.get(r.p)));
-const home = landingPage({ board, files: latestFiles, hero: heroData, tail: tailBars, tailUnsized, checks: aboutChecks(CONFIG), claims, gap, ctx });
+// A label is a superlative, so it only ever goes on the launch that is the one: if that launch is already the example
+// or another pick, the label is not handed to the runner-up.
+const taken = new Set(hero ? [hero.pool] : []);
+const pick = (why, list) => { const s = list[0]; if (!s || taken.has(s.pool)) return null; taken.add(s.pool); return { why, doc: launchFile(s) }; };
+const fill = (why, list) => { const s = list.find((x) => !taken.has(x.pool)); if (!s) return null; taken.add(s.pool); return { why, doc: launchFile(s) }; };
+const emptiedToday = day.filter((s) => s.outcome?.class === 'emptied' && s.money !== null).sort((a, b) => b.money - a.money);
+const poolsBefore = (s) => (s.first.facts?.born?.maker_is_wallet === true ? s.first.facts?.maker_record?.pools_before ?? 0 : 0);
+const busiestMaker = day.filter((s) => poolsBefore(s) >= 2).sort((a, b) => poolsBefore(b) - poolsBefore(a));
+const stillTrading = day.filter((s) => s.outcome?.class === 'standing').sort((a, b) => HORIZONS.indexOf(b.outcome.horizon) - HORIZONS.indexOf(a.outcome.horizon) || (b.money ?? 0) - (a.money ?? 0));
+const through = boardRows.filter((r) => r.g === 'through').map((r) => byPoolAll.get(r.p));
+const picks = [pick('The biggest pool that was emptied', emptiedToday), pick('Its maker had the most earlier pools', busiestMaker), fill('Still trading at its latest reading', stillTrading)].filter(Boolean);
+// Places left free go to the newest launches that got through both looks.
+while (picks.length < 3) { const more = fill('Got through both looks', through); if (!more) break; picks.push(more); }
+const home = landingPage({ board, picks, hero: heroData, tail: tailBars, tailUnsized, checks: aboutChecks(CONFIG), claims, gap, ctx });
 const boardHtml = boardPage({ board, rows: boardRows, shownFlagged: SHOWN_FLAGGED, ctx });
 const cardBody = (c) => reportPage({ card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
 // The mark, the tab icon and the hero art.
@@ -342,7 +353,7 @@ if (SINGLE) {
   // Every view in one page. Only launches that have a row on it get their data, in one file beside the page.
   mkdirSync(out, { recursive: true });
   copyImages();
-  const shown = new Set([...boardRows.map((r) => r.p), ...(mainCard ? gradedRecent(mainCard.version).map((r) => r.p) : []), ...(hero ? [hero.pool] : [])]);
+  const shown = new Set([...boardRows.map((r) => r.p), ...(mainCard ? gradedRecent(mainCard.version).map((r) => r.p) : []), ...(hero ? [hero.pool] : []), ...picks.map((p) => p.doc.pool)]);
   const byPool = new Map(all.map((s) => [s.pool, s]));
   const launches = {}, index = {};
   for (const pool of shown) { const s = byPool.get(pool); if (!s) continue; launches[pool] = launchFile(s); index[pool] = pool; if (s.mint) index[s.mint] = pool; }

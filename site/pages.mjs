@@ -238,7 +238,7 @@ function gapSection(g) {
 }
 
 // The landing page: what this is, one launch's file, what the record shows, and the newest launches that got through.
-export function landingPage({ board, files = [], hero = null, tail, tailUnsized = 0, checks, claims = null, gap = null, ctx }) {
+export function landingPage({ board, picks = [], hero = null, tail, tailUnsized = 0, checks, claims = null, gap = null, ctx }) {
   return `  <main class="view" id="home">
     <section class="hero${hero ? '' : ' solo'}">
       <div class="hero-art" aria-hidden="true"><img class="art-d" src="assets/img/hero-dark.webp" alt="" loading="lazy" decoding="async"><img class="art-l" src="assets/img/hero-light.webp" alt="" loading="lazy" decoding="async"></div>
@@ -247,26 +247,26 @@ export function landingPage({ board, files = [], hero = null, tail, tailUnsized 
         <p class="sub fade" style="--d: 0.3s">Who made it, what that wallet made before, who bought first, and how it ended. Every pool that opens with ${usd(ctx.cfg.floorUsd)} or comes off a launchpad sale is read two minutes in, kept, and checked again.</p>
         <form class="lookup fade" id="lookup" style="--d: 0.42s"><input id="lookupinput" type="text" aria-label="Token or pool address" autocomplete="off" spellcheck="false" placeholder="Paste a token address"><button class="btn" type="submit">Look it up</button></form>
         <p class="lookup-note fade" id="lookup-note" role="status" style="--d: 0.5s">Not a buy signal. Most new tokens lose their money, flagged or not.</p>
+        <p class="or fade" style="--d: 0.56s">Or start with <a href="#latest">a launch from the last 24 hours</a>.</p>
       </div>
-      ${hero ? `<div class="hero-file fade" style="--d: 0.5s"><p class="eg">One launch's file</p>${CARD.card(hero, { href: `launch.html?p=${hero.pool}`, tag: 'h2' })}</div>` : ''}
+      ${hero ? `<div class="hero-file fade" style="--d: 0.5s">${CARD.card(hero, { href: `launch.html?p=${hero.pool}`, tag: 'h2', why: 'One launch, as an example' })}</div>` : ''}
+    </section>
+
+    <section id="latest">
+      <div class="picks-head">
+        <h2>Start with one of these</h2>
+        <a class="btn quiet" href="launches.html">See all ${n(board.checked)} launches</a>
+      </div>
+      <p class="what">Picked from the last 24 hours. <b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches got through in the last 24 hours. Nothing failed, and at least half the money was still there at the second look.</p>
+      ${CAVEAT}
+      ${picks.length ? `<div class="files" id="picks">
+${picks.map((p) => CARD.card(p.doc, { href: `launch.html?p=${p.doc.pool}`, why: p.why })).join('\n')}
+      </div>` : '<p class="empty">No launches in the last 24 hours.</p>'}
     </section>
 
     ${claimsSection(claims, ctx)}
 
     ${gapSection(gap)}
-
-    <section id="latest">
-      <div class="sec-head">
-        <h2>Newest launches that got through</h2>
-        <p class="what"><b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches got through in the last 24 hours. Nothing failed, and at least half the money was still there at the second look.</p>
-        <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span></p>
-      </div>
-      ${CAVEAT}
-      ${files.length ? `<div class="files" id="latest-files">
-${files.map((d) => CARD.card(d, { href: `launch.html?p=${d.pool}` })).join('\n')}
-      </div>` : '<p class="empty">Nothing got through in the last 24 hours.</p>'}
-      <p class="more"><a class="btn quiet" href="launches.html">See all ${n(board.checked)} launches</a></p>
-    </section>
 
     <details class="how">
       <summary>The nine checks <span>at minute 2, and again 30 to 60 minutes later</span></summary>

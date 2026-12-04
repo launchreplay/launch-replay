@@ -274,12 +274,13 @@
     const pts = rows.map((r) => ({ m: (r[0] - t0) / 60, o: Number(r[1]), c: Number(r[2]) })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61 && (cut === null || p.m < cut)).sort((a, b) => a.m - b.m);
     if (pts.length < 3) return '';
     const W = CW, H = 170, padL = 14, padR = 14, top = 14, bottom = 24;
-    const base = pts[0].o, max = Math.max(base, ...pts.map((p) => p.c)), x = (m) => padL + (Math.min(60, Math.max(0, m)) / 60) * (W - padL - padR), y = (c) => H - bottom - (c / max) * (H - top - bottom);
+    // 1x is the first trade, unless the pool opened far below its price: then it is the price after the first minute.
+    const far = pts[0].c / pts[0].o > 20, base = far ? pts[0].c : pts[0].o, max = Math.max(base, ...pts.map((p) => p.c)), x = (m) => padL + (Math.min(60, Math.max(0, m)) / 60) * (W - padL - padR), y = (c) => H - bottom - (c / max) * (H - top - bottom);
     let line = `M${x(pts[0].m).toFixed(1)} ${y(base).toFixed(1)} L${x(pts[0].m).toFixed(1)} ${y(pts[0].c).toFixed(1)}`;
     for (let i = 1; i < pts.length; i++) line += ` L${x(pts[i].m).toFixed(1)} ${y(pts[i - 1].c).toFixed(1)} L${x(pts[i].m).toFixed(1)} ${y(pts[i].c).toFixed(1)}`;
     const peak = pts.reduce((a, b) => (b.c > a.c ? b : a)), end = pts[pts.length - 1];
     const times = (v) => { const k = v / base; return k < 0.01 ? 'under 0.01x' : `${k.toFixed(k >= 10 ? 0 : k >= 1 ? 1 : 2)}x`; };
-    const baseSay = pts[0].m <= 1.5 ? '1x is its first trade' : `1x is its price at minute ${Math.round(pts[0].m)}, the first on record`;
+    const baseSay = far ? '1x is its price after the first minute' : pts[0].m <= 1.5 ? '1x is its first trade' : `1x is its price at minute ${Math.round(pts[0].m)}, the first on record`;
     const marks = looks.filter((l) => l.min !== null && l.min <= 60).map((l) => `<line class="head-l" x1="${x(l.min).toFixed(1)}" x2="${x(l.min).toFixed(1)}" y1="${top}" y2="${H - bottom}"></line>`).join('');
     // The minute the money was taken out, when the record has it, and the stretch after the last trade.
     const pulled = pullMin !== null && Number.isFinite(pullMin) && pullMin <= 60 ? `<line class="pull-l" x1="${x(pullMin).toFixed(1)}" x2="${x(pullMin).toFixed(1)}" y1="${top}" y2="${H - bottom}"></line>` : '';
@@ -454,7 +455,8 @@
     const stillGoing = !last || !DEAD.includes(last.class);
     const proof = [...readings].reverse().map((r, i) => `<li class="${r.cls}${i === 0 ? ' now' : ''}"><span class="at">${esc(r.at)}</span><div><p class="head">${r.head}</p>${r.body ? `<p class="body">${r.body}</p>` : ''}${r.change ? `<p class="chg">${esc(r.change)}</p>` : ''}${r.first ? '<p class="chg plain">First reading. Fixed when it was made.</p>' : ''}</div></li>`);
     if (due && stillGoing && !late) proof.unshift(`<li class="pending"><span class="at">${H_AT[due]}</span><div><p class="head">Next reading.</p></div></li>`);
-    const pullMin = d.outcomes.map((o) => o.pulls?.first_remove_min).find((m) => m !== null && m !== undefined) ?? d.liquidity?.first_remove_min ?? null;
+    // The minute the money was taken out, for a launch that was pulled. A removal alone is not a pull (see card.js).
+    const pullMin = window.LR_CARD ? window.LR_CARD.pullMinute(d) : null;
 
     const checks = CHECKS.map(([key, passText, failText]) => {
       const c = latest.checks[key];
