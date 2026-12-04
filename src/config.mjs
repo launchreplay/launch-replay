@@ -30,7 +30,15 @@
 //       liquidity token, so the pool's own account and every position on it are read from Solana. Fails when one wallet
 //       can take out half or more, or the pool has nothing left; passes only when more than half is locked for good and
 //       the money is still there. A removal by the address the pool names as its creator counts as the maker pulling.
-export const VERSION = { screener: 'v0.10', packet: 10 };
+// v0.11: "can someone pull the liquidity" is now read on Raydium's concentrated-liquidity pools too: the pool's own
+//       account, every position on it, and whether the wallet that made the pool still holds the biggest ones. A share
+//       is a share of the money in the positions at the pool's price. A pool a wallet made there, with no launchpad
+//       in the token's list of pools, has no bonding-curve stage.
+//       "A copy" also fails a token whose name and ticker are both those of one of the 250 biggest coins on CoinGecko
+//       when CoinGecko does not list the token as that coin.
+//       Tracing who paid for the first buyers' wallets gets more time, reads version-1 transactions, and is finished
+//       at the 30-minute look for any wallet the first look did not get to, counted as the wallet stood at the first look.
+export const VERSION = { screener: 'v0.11', packet: 11 };
 
 export const CONFIG = {
   network: 'solana',
@@ -91,6 +99,11 @@ export const CONFIG = {
   liquidity: { eventDexes: ['pumpswap', 'meteora-damm-v2'], eventsPerPage: 50 },
   // Meteora DAMM v2: positions kept per look, and how many of the biggest have their holder looked up.
   dammV2: { positionsKept: 20, holdersFor: 3 },
+  // Raydium concentrated liquidity: the same two numbers.
+  clmm: { positionsKept: 20, holdersFor: 3 },
+  // A token that carries a big coin's name. The list of the biggest coins is one CoinGecko call, read again once a
+  // day. A list older than maxAgeDays is not used. A name or ticker shorter than minLength is never matched.
+  listedNames: { top: 250, refreshHours: 24, retryMin: 60, maxAgeDays: 7, minLength: 3 },
   quoteDecimals: { SOL: 9, USDC: 6, USDT: 6 },
   // The first hour's price, minute by minute, for a launch's page: one CoinGecko call per launch once the hour is over.
   // Launches older than maxAgeHours are not gone back for. A pass stops after a few failed calls and tries again later.
@@ -105,7 +118,12 @@ export const CONFIG = {
     // Listing a wallet's last 25 transactions takes a tenth of a second on the public endpoint; listing 1,000 can take ten.
     // So an early buyer or holder is only traced when it is a throwaway wallet: fewer than this many transactions ever.
     buyerHistory: 25,
-    lookBudgetMs: 8000, // Solana time one look may spend on tracing; wallets left over are unread
+    // Solana time one look may spend on tracing; wallets left over are unread. Eleven wallets at two spaced reads each
+    // need about seven seconds before any waiting on the node, and 8 seconds left three in ten of them unread.
+    lookBudgetMs: 14_000,
+    // The 30-minute look finishes any wallet the first look did not get to. It lists this many transactions, because
+    // the wallet may have kept trading since, and counts only those from before the first look.
+    lateHistory: 100,
     makersPerTick: 2, // pool makers traced with the slower read at the end of each pass
     // The pool's maker is worth the slower read, and gets it at the 30-minute look, where a slow answer delays nothing.
     // With this many transactions or more it is not traced back to its start. A payer with this many is a service

@@ -224,7 +224,7 @@ function world() {
     historyLength: async (w) => { state.sized.push(w); if (state.failSize) return { ok: false, error: 'timeout' }; return { ok: true, w, sigs: w === 'Exchange' ? 1000 : 30, long: w === 'Exchange' }; },
   };
   const logger = createLogger({ cg, sol, db, cfg: structuredClone(cfg), version: { screener: 'test', packet: 8 }, now: clock.now });
-  const look = (pool, stage = 't0') => { const r = db.raw.prepare('SELECT status, reason, facts FROM screens WHERE pool = ? AND stage = ?').get(pool, stage); return { status: r.status, reason: r.reason, facts: JSON.parse(r.facts) }; };
+  const look = (pool, stage = 't0') => { const r = db.raw.prepare('SELECT status, reason, facts, checks FROM screens WHERE pool = ? AND stage = ?').get(pool, stage); return { status: r.status, reason: r.reason, facts: JSON.parse(r.facts), checks: JSON.parse(r.checks) }; };
   return { db, clock, state, logger, look };
 }
 
@@ -386,11 +386,75 @@ test('a payer we could not size, and tracing that runs out of time, both leave t
   assert.deepEqual([a.look('PoolA').status, a.look('PoolA').reason, a.look('PoolA').facts.links.undecided_groups], ['unknown', 'unread:linked_buyers', 1]);
 
   const b = world();
-  b.state.slowTraceMs = 5000; // each trace takes five seconds: the allowance for one look is eight
+  b.state.slowTraceMs = 5000; // each trace takes five seconds: the allowance for one look is fourteen
   b.state.pools = [['PoolA', 'MintA', 'Alpha / SOL']];
   await b.logger.tick();
   const k = b.look('PoolA').facts.links;
-  assert.deepEqual([k.asked, k.traced, b.look('PoolA').reason], [4, 2, 'unread:linked_buyers']);
+  assert.deepEqual([k.asked, k.traced, b.look('PoolA').reason], [4, 3, 'unread:linked_buyers']);
+
+  // The 30-minute look finishes the wallet that was left over, and the sizing of a payer nobody could size before.
+  b.state.slowTraceMs = 0;
+  b.state.pools = [];
+  b.clock.advance(31 * 60_000);
+  await b.logger.tick();
+  const k30 = b.look('PoolA', 't30');
+  assert.deepEqual([k30.facts.links.asked, k30.facts.links.traced, k30.checks.linked_buyers.state], [4, 4, 'pass']);
+
+  a.state.failSize = false;
+  a.state.pools = [];
+  a.clock.advance(31 * 60_000);
+  await a.logger.tick();
+  // 'Unsizable' turns out to be an ordinary wallet that paid for three of the buyers: a group, found half an hour late.
+  assert.deepEqual([a.look('PoolA', 't30').reason, a.look('PoolA', 't30').facts.links.largest_group], ['linked-buyers', 3]);
+
+  // A wallet that still cannot be traced at the 30-minute look stays unread.
+  const c = world();
+  c.state.failTrace.add('B2');
+  c.state.pools = [['PoolA', 'MintA', 'Alpha / SOL']];
+  await c.logger.tick();
+  c.state.pools = [];
+  c.clock.advance(31 * 60_000);
+  await c.logger.tick();
+  assert.deepEqual([c.look('PoolA', 't30').facts.links.traced, c.look('PoolA', 't30').checks.linked_buyers.state], [3, 'unread']);
+});
+
+test('a late trace counts a wallet\'s history as it stood at the first look, and reads version-1 transactions', async () => {
+  const calls = [];
+  const rpc = (answers) => async (_url, req) => {
+    const { method, params } = JSON.parse(req.body);
+    calls.push([method, params[1]?.limit ?? params[1]?.maxSupportedTransactionVersion]);
+    const a = typeof answers[method] === 'function' ? answers[method](params) : answers[method];
+    return { status: 200, json: async () => a };
+  };
+  const T0 = 1796270000;
+  // 40 transactions: 30 of them after the first look, 10 before it.
+  const sigs = (n, after) => Array.from({ length: n }, (_, i) => ({ signature: `sig${i}`, blockTime: i < after ? T0 + 600 - i : T0 - 100 - i }));
+  const tx = (payer) => ({ result: { transaction: { message: { accountKeys: [{ pubkey: payer }] } } } });
+
+  const late = await createSolana({ rpcUrl: 'http://x', fetchImpl: rpc({ getSignaturesForAddress: { result: sigs(40, 30) }, getTransaction: tx('Payer') }) })
+    .firstFunder('Wallet', 25, { asOf: T0, fetch: 100 });
+  assert.deepEqual([late.ok, late.sigs, late.long, late.funder], [true, 10, false, 'Payer']); // ten by the first look: a throwaway then
+  assert.deepEqual(calls[0], ['getSignaturesForAddress', 100]);
+
+  // Without the cut-off the same wallet reads as having a history. That is the first look's rule, unchanged.
+  const plain = await createSolana({ rpcUrl: 'http://x', fetchImpl: rpc({ getSignaturesForAddress: { result: sigs(25, 0) } }) }).firstFunder('Wallet', 25);
+  assert.deepEqual([plain.long, plain.sigs], [true, 25]);
+  // 30 before the first look: a real history then, however late we ask.
+  const busy = await createSolana({ rpcUrl: 'http://x', fetchImpl: rpc({ getSignaturesForAddress: { result: sigs(60, 30) } }) }).firstFunder('Wallet', 25, { asOf: T0, fetch: 100 });
+  assert.deepEqual([busy.ok, busy.long, busy.sigs], [true, true, 30]);
+  // The list came back full with fewer than 25 from before the first look: its start is out of reach. Unread.
+  const full = await createSolana({ rpcUrl: 'http://x', fetchImpl: rpc({ getSignaturesForAddress: { result: sigs(100, 90) } }) }).firstFunder('Wallet', 25, { asOf: T0, fetch: 100 });
+  assert.deepEqual([full.ok, full.error], [false, 'history too long for a late trace']);
+
+  // A first transaction in a newer format: the node refuses and names the version it wants, and that is asked for once.
+  calls.length = 0;
+  const refuse = (version) => ({ error: { code: -32015, message: `Transaction version (${version}) is not supported by the requesting client. Please try the request again with the following configuration parameter: "maxSupportedTransactionVersion": ${version}` } });
+  const newer = await createSolana({ rpcUrl: 'http://x', fetchImpl: rpc({ getSignaturesForAddress: { result: sigs(3, 0) },
+    getTransaction: (params) => (params[1].maxSupportedTransactionVersion >= 2 ? tx('Payer') : refuse(2)) }) }).firstFunder('Wallet', 25);
+  assert.deepEqual([newer.ok, newer.funder], [true, 'Payer']);
+  assert.deepEqual(calls.map((c) => c[1]), [25, 1, 2]); // version 1 is asked for first
+  const never = await createSolana({ rpcUrl: 'http://x', fetchImpl: rpc({ getSignaturesForAddress: { result: sigs(3, 0) }, getTransaction: () => refuse(2) }) }).firstFunder('Wallet', 25);
+  assert.equal(never.ok, false);
 });
 
 test('pool makers are traced a few at a time, last in the pass, and a maker that will not read is left alone after three tries', async () => {
@@ -460,4 +524,48 @@ test('the name record knows when we were not watching', () => {
     if (m >= 40 && m <= 70) put(blind, at, m < 56 ? 0 : 1, m < 56 ? null : 'megafilter network'); else put(blind, at);
   }
   assert.ok(Math.abs(blind.sameName('X / SOL', 'M', '2026-12-03T10:00:00Z', '2026-12-03T08:00:00Z', '2026-12-03T10:00:00Z').longest_gap_min - 34) < 0.01);
+});
+
+test('a late trace does not take a kept "long history" on trust, and does not finish a list the first look never built', async () => {
+  // B0 and B1 share a payer. B2 shares it too, but could not be traced at the first look.
+  const a = world();
+  for (const w of ['B0', 'B1', 'B2']) a.state.payers.set(w, 'OneHand');
+  a.state.failTrace.add('B2');
+  a.state.pools = [['PoolA', 'MintA', 'Alpha / SOL']];
+  await a.logger.tick();
+  assert.deepEqual([a.look('PoolA').reason, a.look('PoolA').facts.links.traced], ['unread:linked_buyers', 3]);
+  // Before the 30-minute look, a look at some other launch finds B2 busy and keeps that. It was not busy at our first look.
+  a.db.funderPut({ w: 'B2', funder: null, first_at: null, sigs: 25, long: true }, new Date(a.clock.now() + 600_000).toISOString());
+  a.state.failTrace.clear();
+  a.state.pools = [];
+  a.clock.advance(31 * 60_000);
+  await a.logger.tick();
+  // B2 is read again as it stood at the first look, and the group of three is found.
+  assert.deepEqual([a.look('PoolA', 't30').reason, a.look('PoolA', 't30').facts.links.largest_group], ['linked-buyers', 3]);
+  assert.equal(a.db.funderGet('B2').long, true); // what was kept about B2 is left as it was
+
+  // The same wallet, and this time the read at the 30-minute look fails: unread, never "busy, so nobody's business".
+  const b = world();
+  for (const w of ['B0', 'B1', 'B2']) b.state.payers.set(w, 'OneHand');
+  b.state.failTrace.add('B2');
+  b.state.pools = [['PoolA', 'MintA', 'Alpha / SOL']];
+  await b.logger.tick();
+  b.db.funderPut({ w: 'B2', funder: null, first_at: null, sigs: 25, long: true }, new Date(b.clock.now() + 600_000).toISOString());
+  b.state.pools = [];
+  b.clock.advance(31 * 60_000);
+  await b.logger.tick();
+  assert.deepEqual([b.look('PoolA', 't30').checks.linked_buyers.state, b.look('PoolA', 't30').facts.links.traced], ['unread', 3]);
+});
+
+test('a node that refuses the newer transaction version outright is asked the old way once', async () => {
+  const asked = [];
+  const fetchImpl = async (_url, req) => {
+    const { method, params } = JSON.parse(req.body);
+    if (method === 'getSignaturesForAddress') return { status: 200, json: async () => ({ result: [{ signature: 'sig0', blockTime: 1796270000 }] }) };
+    asked.push(params[1].maxSupportedTransactionVersion);
+    return { status: 200, json: async () => (params[1].maxSupportedTransactionVersion === 0
+      ? { result: { transaction: { message: { accountKeys: [{ pubkey: 'Payer' }] } } } } : { error: { code: -32602, message: 'Invalid params: invalid value for maxSupportedTransactionVersion' } }) };
+  };
+  const r = await createSolana({ rpcUrl: 'http://x', fetchImpl }).firstFunder('Wallet', 25);
+  assert.deepEqual([r.ok, r.funder, asked], [true, 'Payer', [1, 0]]);
 });

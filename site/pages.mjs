@@ -243,7 +243,7 @@ export function aboutChecks(cfg) {
     ['Can someone take the money out of the pool?', `Fails if one wallet can take out ${p(s.lpHeldMaxShare)} or more of the pool's money, or already has.`, 'Solana: pool account, positions · CoinGecko: money in and out of the pool'],
     ['Did one wallet buy up the launchpad sale?', `Some tokens sell on a launchpad before they trade freely. Fails if one wallet came out of that sale with ${p(s.curveWalletMaxShare)} or more of all the tokens.`, 'CoinGecko: trades during the launchpad sale'],
     ['Are the first buyers one group?', 'Fails if several of the first buyers got their money from the same wallet.', 'Solana: first transaction of each wallet'],
-    ['Is it a copy?', 'Fails if another token launched under the same name in the last day.', 'CoinGecko: new pools list · Launch Replay\'s own record'],
+    ['Is it a copy?', `Fails if another token launched under the same name in the last day. Also fails if it uses the name and ticker of one of the ${cfg.listedNames?.top ?? 250} biggest coins and CoinGecko doesn't list it as that coin.`, 'CoinGecko: new pools list, biggest coins by market value · Launch Replay\'s own record'],
     ['Do the early buyers hold too much?', `Fails if first-minute buyers still hold more than ${p(s.earlyBuyersMaxShare)} of all the tokens.`, 'CoinGecko: first-minute trades · Solana: balances'],
     ['Did the creator buy their own launch?', 'Fails if the creator bought in the first minute.', 'CoinGecko: token info, first-minute trades'],
     ['Did a batch of wallets buy the same amount?', 'Fails if five or more wallets bought the exact same amount.', 'CoinGecko: first-minute trades'],

@@ -65,6 +65,8 @@ export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fet
     get,
     calls: () => db.callCount('coingecko'),
     usage: () => get('key', '/key'),
+    // The biggest coins by market value, biggest first: one call for up to 250 of them.
+    topCoins: (n = 250) => get('coins_markets', '/coins/markets', { vs_currency: 'usd', order: 'market_cap_desc', per_page: n, page: 1 }),
     dexes: (network, page = 1) => get('dexes', `${net(network)}/dexes`, { page }),
     megafilter: (params) => get('megafilter', '/onchain/pools/megafilter', params),
     poolsMulti: (network, addresses) => get('pools_multi', `${net(network)}/pools/multi/${addresses.join(',')}`, { include_composition: true, include_volume_breakdown: true }),

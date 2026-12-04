@@ -186,3 +186,35 @@ test('a store with no looks in it does not build a site of zeros', () => {
     assert.equal(existsSync(join(out, 'index.html')), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a trace the first look ran out of time for, finished at the second look, counts as read on the board; nothing else does', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-site-'));
+  try {
+    const untraced = (p) => { p.funding.wallets[3] = { w: p.funding.wallets[3].w, error: 'out of time', roles: ['early-buyer'] }; return p; };
+    const first = [];
+    const path = store(dir, (db) => {
+      db.tickPut({ at: '2026-12-03T12:00:00.000Z', pages: 2, seen: 40, fresh: 3, admitted: 3, snapshots: 3, errors: 0, capped: false, note: null });
+      // The first look could not trace one wallet. The second look traced it, and everything else read clean both times.
+      // (change runs at both looks, so the second look puts the traced wallet back.)
+      first.push(launch(db, { pool: 'PoolLateAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintLateAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'LATETRACE', createdAt: '2026-12-03T10:30:00Z', sol30: 100,
+        change: untraced, change30: (p) => { p.funding.wallets[3] = { w: p.funding.wallets[3].w, sigs: 12, long: false, funder: 'SomeonesPayer', roles: ['early-buyer'], finished_at: 't30' }; return p; } }));
+      // The second look could not trace it either.
+      first.push(launch(db, { pool: 'PoolBlindAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintBlindAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'STILLBLIND', createdAt: '2026-12-03T10:31:00Z', sol30: 100, change: untraced }));
+      // The first look also could not look the name up. The second look read both, and the name check stays unread.
+      first.push(launch(db, { pool: 'PoolNameAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintNameAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'NONAME', createdAt: '2026-12-03T10:32:00Z', sol30: 100,
+        change: (p) => { const keep = p.name_record; untraced(p); p.name_record = null; p.kept_name = keep; return p; },
+        change30: (p) => { p.name_record = p.kept_name; p.funding.wallets[3] = { w: p.funding.wallets[3].w, sigs: 12, long: false, funder: 'SomeonesPayer', roles: ['early-buyer'] }; return p; } }));
+    });
+    assert.deepEqual(first, ['unknown', 'unknown', 'unknown']); // what each first look said, which is what the report card grades
+    const out = join(dir, 'dist');
+    const r = build(path, out);
+    assert.equal(r.status, 0, r.stderr);
+    const board = readFileSync(join(out, 'launches.html'), 'utf8');
+    const rowOf = (pool) => board.split(`launch.html?p=${pool}`)[1]?.split('</a>')[0] ?? '';
+    assert.match(rowOf('PoolLate'), /No red flags/);
+    assert.ok(!/Couldn't check everything/.test(rowOf('PoolLate')));
+    assert.match(rowOf('PoolBlind'), /Couldn't check everything/);
+    assert.match(rowOf('PoolName'), /Couldn't check everything/);
+    assert.match(board, / 1 had no red flags\. 2 couldn't be fully checked\./);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

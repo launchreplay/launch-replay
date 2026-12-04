@@ -144,7 +144,8 @@
     ['liquidity_pullable', 'Nobody can take the money out of the pool', (c) => (c.reason === 'liquidity-pulled' ? 'Money has been taken out of the pool' : `One wallet can take ${pct(c.value)} of the money out of the pool`)],
     ['curve_holders', 'No one wallet bought up the launchpad sale', (c) => `One wallet came out of the launchpad sale with ${pct(c.value)} of all the tokens`],
     ['linked_buyers', 'The first buyers weren\'t paid for by one wallet', (c) => `${c.value ?? 'Several'} of the first buyers were paid for by the same wallet`],
-    ['copy', 'No earlier launch under this name on record', (c) => (c.value === 1 ? 'This name was launched once already in the day before' : `This name was launched ${c.value} times already in the day before`)],
+    ['copy', 'No earlier launch under this name on record', (c) => (c.reason === 'borrowed-name' ? `Uses the name and ticker of ${c.coin}, one of the ${c.top ?? 250} biggest coins, but CoinGecko doesn't list this token as ${c.coin}`
+      : c.value === 1 ? 'This name was launched once already in the day before' : `This name was launched ${c.value} times already in the day before`)],
     ['early_buyers', (c) => `First buyers still hold ${pct(c.value)} of all the tokens`, (c) => `First buyers still hold ${pct(c.value)} of all the tokens, over the ${pct(c.limit)} limit`],
     ['creator_bought', 'The creator didn\'t buy in the first minute', () => 'The creator bought their own launch'],
     ['copy_paste_buyers', 'No batch of same-size buys', (c) => `${c.value ?? 'Several'} wallets bought exactly the same amount`],

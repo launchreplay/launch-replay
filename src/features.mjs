@@ -181,6 +181,7 @@ export function deriveFacts(packet, cfg) {
     liquidity: liquidity(packet, b, num(pd?.quote_token_price_usd), cfg),
     maker_record: makerRecord(packet),
     copy: copyFacts(packet),
+    listed_name: listedName(packet),
     links: links(packet, { boughtBy, supply, creator, maker: b.maker_is_wallet === true ? b.maker : null, topBuyers: buyers.slice(0, cfg.funding.buyers).map((x) => x.w) }),
     flow: {
       pool_supply_share: share(num(pd?.base_token_balance)), // how much of the supply sits in the pool; the rest is in somebody's hands
@@ -280,11 +281,14 @@ export function earlyBuyers(poolRows, curveRows, mint) {
 //   no-curve-seen / unread  we could not tell
 export function born(packet, cfg) {
   const ps = packet.pumpswap?.ok ? packet.pumpswap : null;
+  // The pool's own account, on the venues where it names a maker that had to sign for it: PumpSwap and Raydium's
+  // concentrated-liquidity pools. Meteora DAMM v2 names a creator too, but that address did not have to sign.
+  const made = ps ?? (packet.raydium_clmm?.ok ? packet.raydium_clmm : null);
   const tp = packet.token_pools?.ok && Array.isArray(packet.token_pools.pools) ? packet.token_pools : null;
   const lpd = packet.token_info?.launchpad_details ?? packet.pool_data?.launchpad_details ?? null;
   const curvePool = tp ? tp.pools.find((p) => p && p.address !== packet.pool.address && cfg.discovery.excludeDexes.includes(p.dex)) ?? null : null;
-  const makerIsWallet = ps ? (typeof ps.creator_keypair === 'boolean' ? ps.creator_keypair : null) : null;
-  const curveEvidence = !!curvePool || (!!lpd && typeof lpd === 'object') || (makerIsWallet === false && !!ps.coin_creator);
+  const makerIsWallet = made ? (typeof made.creator_keypair === 'boolean' ? made.creator_keypair : null) : null;
+  const curveEvidence = !!curvePool || (!!lpd && typeof lpd === 'object') || (makerIsWallet === false && !!ps?.coin_creator);
   let route = 'unread';
   if (makerIsWallet === true) route = 'direct';
   else if (curveEvidence) route = 'curve';
@@ -295,9 +299,9 @@ export function born(packet, cfg) {
   const poolMs = Date.parse(packet.pool.created_at), curveMs = Date.parse(curvePool?.created_at);
   return {
     route, venue: packet.pool.dex ?? null,
-    maker: ps?.creator ?? null, maker_is_wallet: makerIsWallet, coin_creator: ps?.coin_creator ?? null, pool_index: ps?.index ?? null,
+    maker: made?.creator ?? null, maker_is_wallet: makerIsWallet, coin_creator: ps?.coin_creator ?? null, pool_index: ps?.index ?? null,
     // "No curve" needs both: the pool's own account read, and the token's list of pools read with no curve in it.
-    curve_expected: curveEvidence ? true : (ps && tp ? false : null),
+    curve_expected: curveEvidence ? true : (made && tp ? false : null),
     curve_pool: curvePool?.address ?? null, curve_venue: curvePool?.dex ?? null,
     minutes_on_curve: Number.isFinite(poolMs) && Number.isFinite(curveMs) ? (poolMs - curveMs) / 60_000 : null,
     curve_trades: curvePool?.tx_h24 ?? null, // CoinGecko's 24-hour counts for the curve: a floor when the curve ran longer
@@ -318,11 +322,15 @@ function liquidity(packet, b, quotePriceUsd, cfg) {
   // A Meteora DAMM v2 pool: positions in place of liquidity tokens. Present (read or failed) only on that venue.
   const dvSeen = packet.damm_v2 !== null && packet.damm_v2 !== undefined;
   const dv = packet.damm_v2?.ok ? packet.damm_v2 : null;
-  const positions = dv ? dammPositions(dv, big) : null;
+  // A Raydium concentrated-liquidity pool: positions as well, each over its own price range.
+  const clSeen = packet.raydium_clmm !== null && packet.raydium_clmm !== undefined;
+  const cl = packet.raydium_clmm?.ok ? packet.raydium_clmm : null;
+  let positions = dv ? dammPositions(dv, big) : cl ? clmmPositions(cl, big) : null;
 
   // The money in the pool, read from the pool's own token account at the same moment as the liquidity tokens.
   // On DAMM v2 it is the pool account's own count of what it holds.
-  const moneyRow = lp && Array.isArray(lp.pool_balances) ? lp.pool_balances.find((x) => x && x.mint === packet.pool.quote_mint) ?? null : null;
+  const poolBalances = lp && Array.isArray(lp.pool_balances) ? lp.pool_balances : cl && Array.isArray(cl.pool_balances) ? cl.pool_balances : null;
+  const moneyRow = poolBalances ? poolBalances.find((x) => x && x.mint === packet.pool.quote_mint) ?? null : null;
   let units = moneyRow && typeof moneyRow.amount === 'number' && Number.isFinite(moneyRow.amount) ? moneyRow.amount : null;
   if (dv && Array.isArray(dv.amounts)) {
     const raw = big(dv.amounts.find((x) => x && x.mint === packet.pool.quote_mint)?.raw);
@@ -331,6 +339,12 @@ function liquidity(packet, b, quotePriceUsd, cfg) {
   }
   const money = units !== null && quotePriceUsd !== null ? units * quotePriceUsd : null;
   const maker = b.maker ?? dv?.creator ?? null;
+  // Raydium: "no position holds anything" is only a pull when the pool's own token account agrees that the money has
+  // gone. The pool's liquidity figure counts what is in range, so it can be zero with the money still there, and a
+  // node that is behind answers with an empty list. Money still there, or unread: the list is one we cannot use.
+  if (cl && positions?.pool_liquidity_zero === true && !(money !== null && Number.isFinite(cfg?.floorUsd) && money < cfg.floorUsd)) {
+    positions = { ...positions, pool_liquidity_zero: money === null ? null : false, positions_read: false, positions_mismatch: money !== null };
+  }
 
   // Liquidity taken out, in units of the pool's own money. CoinGecko's dollar figure counts both sides of the pool.
   let events = null;
@@ -360,9 +374,9 @@ function liquidity(packet, b, quotePriceUsd, cfg) {
     };
   }
   return {
-    kind: dvSeen ? 'positions' : 'tokens', // how this venue keeps track of who owns the liquidity
+    kind: dvSeen || clSeen ? 'positions' : 'tokens', // how this venue keeps track of who owns the liquidity
     maker, // the wallet whose removals count as the maker's: the pool's maker, or on DAMM v2 the address the pool names as its creator
-    ...(positions ?? (dvSeen ? { pool_read: false } : {})),
+    ...(positions ?? (dvSeen || clSeen ? { pool_read: false } : {})),
     read: !!(ps && lp && minted !== null), // do we know who holds the pool's liquidity tokens
     lp_outstanding: minted !== null ? minted > 0n : null, // false: no liquidity tokens exist, so nobody can redeem any
     lp_redeemable_share: ratio(minted, counted),
@@ -411,6 +425,65 @@ function dammPositions(dv, big) {
     free_share: ratio(sums[0], of), timed_share: ratio(sums[1], of), // free to take out now; locked on a timer
     top_free_share: top ? ratio(top.free, of) : 0, top_free_holder: top?.holder ?? null, top_free_holder_is_wallet: top?.is_wallet ?? null,
     top_free_positions: top?.n ?? 0, holders_read: !p.holders_error };
+}
+
+// Raydium concentrated liquidity, in the same terms as DAMM v2 so one set of rules reads both. Nothing is locked inside
+// the pool on this venue, so every position is free to take out. A share here is a share of the money the positions
+// hold at the pool's current price: liquidity figures cannot be compared across different price ranges.
+function clmmPositions(cl, big) {
+  const out = {
+    pool_read: true, pool_creator: cl.creator ?? null, pool_creator_is_wallet: cl.creator_keypair ?? null,
+    pool_liquidity_zero: null, locked_share: 0,
+    positions_read: false, positions: null, free_share: null, timed_share: null,
+    top_free_share: null, top_free_holder: null, top_free_holder_is_wallet: null, top_free_positions: null, holders_read: null,
+  };
+  const p = cl.positions?.ok ? cl.positions : null;
+  const rows = p && Array.isArray(p.rows) ? p.rows : null;
+  const inRange = big(cl.liquidity), held = p ? big(p.sum_liquidity) : null, total = p ? num(p.sum_money) : null;
+  if (!rows || inRange === null || held === null || total === null || rows.some((r) => num(r?.money) === null)) return out;
+  if (held === 0n) {
+    // No position holds anything. If the pool still says it has liquidity in range, the list is one we cannot use:
+    // a node that is behind answers with an empty list. Otherwise whoever provided the liquidity has taken it all out.
+    if (inRange > 0n) return { ...out, positions_mismatch: true };
+    return { ...out, pool_liquidity_zero: true, positions_read: true, positions: num(p.count) };
+  }
+  const read = { ...out, pool_liquidity_zero: false, positions_read: true, positions: num(p.count), free_share: 1, timed_share: 0, holders_read: !p.holders_error };
+  // Liquidity, but none of it is money at this price (every position sits wholly on the token's side). No share to give.
+  if (!(total > 0)) return read;
+  const groups = new Map();
+  for (const r of rows) {
+    const key = typeof r.holder === 'string' ? `h:${r.holder}` : `p:${r.position}`;
+    const g = groups.get(key) ?? { money: 0, holder: typeof r.holder === 'string' ? r.holder : null, is_wallet: typeof r.holder === 'string' ? r.holder_keypair ?? null : null, n: 0 };
+    g.money += num(r.money); g.n++;
+    groups.set(key, g);
+  }
+  const top = [...groups.values()].sort((x, y) => y.money - x.money)[0] ?? null;
+  // Rounded down, and never over 1, so a share just under a line cannot be read as on it.
+  const share = (x) => Math.min(1, Math.floor((x / total) * 1e9) / 1e9);
+  return { ...read, top_free_share: top ? share(top.money) : 0, top_free_holder: top?.holder ?? null, top_free_holder_is_wallet: top?.is_wallet ?? null, top_free_positions: top?.n ?? 0 };
+}
+
+// Does the token carry the name and the ticker of one of the biggest coins? Both of the token's two fields have to
+// land on the same coin, each on that coin's name or its ticker. One field alone is not enough: plenty of ordinary
+// words are some coin's ticker. Letters and digits only, and nothing shorter than minLength.
+// `coins` is the list biggest first, so the biggest coin that fits is the one named.
+export function borrowedName(name, symbol, coins, minLength = 3) {
+  const norm = (s) => (typeof s === 'string' ? s.toLowerCase().replace(/[^a-z0-9]/g, '') : '');
+  const n = norm(name), s = norm(symbol);
+  if (n.length < minLength || s.length < minLength || !Array.isArray(coins)) return null;
+  for (const c of coins) {
+    const cn = norm(c?.name), cs = norm(c?.symbol);
+    const lands = (v) => (cn.length >= minLength && v === cn) || (cs.length >= minLength && v === cs);
+    if (lands(n) && lands(s)) return { id: c.id ?? null, name: c.name ?? null, symbol: c.symbol ?? null, rank: num(c.rank) };
+  }
+  return null;
+}
+
+// What the look recorded about the token's name against CoinGecko's list of the biggest coins.
+function listedName(packet) {
+  const l = packet.listed_name;
+  if (!l || typeof l !== 'object' || l.error || !l.list_at) return null; // no list to look in
+  return { list_at: l.list_at, top: num(l.top), is_listed: l.is_listed === true, match: l.match && typeof l.match === 'object' && typeof l.match.name === 'string' ? l.match : null };
 }
 
 // How the pool's first minute traded: wallets that bought and sold straight back, and how concentrated the buying was.

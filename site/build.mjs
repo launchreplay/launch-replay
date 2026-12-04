@@ -90,6 +90,7 @@ const minutesIn = (p, at) => { const a = Date.parse(at), c = Date.parse(p.create
 //   board_status  the least good thing any look said: flagged, then couldn't read everything, then passed.
 //   place         where it sits on the board (see BOARD_KEEP).
 const WAIT_MIN = 65; // the 30-minute look is taken 30 to 60 minutes after the first one; past this it was missed
+const SETTLED_LATER = ['linked_buyers']; // checks a later look can finish for an earlier one (see summary)
 function summary(pool) {
   const p = pools.get(pool), looks = looksBy.get(pool) ?? []; // oldest first
   if (!p || !looks.length) return null;
@@ -102,7 +103,14 @@ function summary(pool) {
   const reason = (l) => { try { return reasonText({ status: l.status, reason: l.reason, checks: l.checks }); } catch { return null; } };
   const why = said.status === 'flagged' ? reason(said) : null;
   const unreadIn = (l) => CHECK_ORDER.filter((c) => l.checks[c]?.state === 'unread');
-  const unsure = looks.find((l) => l.status === 'unknown') ?? null;
+  // One check is about something that cannot change after the launch: who paid for the first buyers' wallets. When the
+  // first look ran out of time on it and a later look finished the same tracing, it has been read. Every other check
+  // left unread at any look stays unread on the board: what a later look sees can have changed since the launch.
+  // Read at the later look: a pass, or every wallet traced and none of them new enough to have a payer on record.
+  // "Not traced" is not a reading.
+  const settled = (c) => c?.state === 'pass' || (c?.state === 'na' && c.throwaway === 0);
+  const stillUnread = (l) => unreadIn(l).filter((c) => !(SETTLED_LATER.includes(c) && looks.some((m) => m.at > l.at && settled(m.checks[c]))));
+  const unsure = looks.find((l) => l.status === 'unknown' && stillUnread(l).length > 0) ?? null;
   const boardStatus = flaggedAt ? 'flagged' : unsure ? 'unknown' : 'passed';
 
   const m0 = num(first.facts?.real_money_usd), m30 = t30 ? num(t30.facts?.real_money_usd) : null;
@@ -117,7 +125,7 @@ function summary(pool) {
   return {
     pool, mint: p.mint, name: tokenName(p.name), dex: p.dex, created_at: p.created_at, version: first.version,
     status: said.status, reason: said.status === 'flagged' ? said.reason : null, why, unread: said.status === 'unknown' ? unreadIn(said) : [],
-    board_status: boardStatus, board_unread: boardStatus === 'unknown' ? unreadIn(unsure) : [],
+    board_status: boardStatus, board_unread: boardStatus === 'unknown' ? stillUnread(unsure) : [],
     flagged_min: flaggedAt ? minutesIn(p, flaggedAt.at) : null, first_look_min: minutesIn(p, first.at),
     money: num(first.facts?.real_money_usd), held: num(first.facts?.held_onchain), bought: num(first.facts?.first_minute_bought_share),
     // The share the early buyers hold is only a finding when that check came back as a pass or a fail. Unread, it can be an undercount.

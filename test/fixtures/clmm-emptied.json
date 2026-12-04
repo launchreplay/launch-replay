@@ -1,0 +1,106 @@
+{
+ "captured": "2026-12-04",
+ "pool": "5a4scpVwwMxDEDdxJbVaJHo66BouCCKgJCsDjsGDqVF6",
+ "mint": "Ghcb1MnoocnyDiApmggeWDtUSEyZgy2HdPt219EbXFpu",
+ "calls": [
+  {
+   "method": "getAccountInfo",
+   "body": {
+    "jsonrpc": "2.0",
+    "result": {
+     "context": {
+      "apiVersion": "4.4.2",
+      "slot": 477243884
+     },
+     "value": {
+      "data": [
+       "9+3j9dfD3kb/gW5mYww7tyTcWeSfbMQwbmA6aqzKBvo+NOK0CtWXnY3U1AVQZz0NgpEytbc+3ncn5EC1kQ4dHn29en3pTohbssb6evO+2606PWXzaqvJdDGxu+TC0vbg5HymAgNFL11h6UbGGczsx7coPmgj94d3LXGx3xmg6SbrSJvri+e2wcKX1eeSh90zPZUutnJI/tW3GYIoq+1H/yWer6rmoLg88o9z8O5zDXnUph0y984LIXZi9qtFQS+ASdzSpxIL2WdZpSt/0Ei2hzM6vZbvVE1uJCzn5lcM+SDYULmzlMU/HaIGBgEAAAAAAAAAAAAAAAAAAAAAAO+HEIwo7qUBCAAAAAAAAACGogAAAAAAAAAAAAAAAAAAAAAAAAAAAABhIv0xAAAAAAAAAAAAAAAAAAAAAAAAAACzk6oJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADU1AVQZz0NgpEytbc+3ncn5EC1kQ4dHn29en3pTohbsgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1NQFUGc9DYKRMrW3Pt53J+RAtZEOHR59vXp96U6IW7IAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAANTUBVBnPQ2CkTK1tz7edyfkQLWRDh0efb16felOiFuyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOPbOAMAAAAAAAAAAAAAAABQBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+       "base64"
+      ],
+      "executable": false,
+      "lamports": 8493760,
+      "owner": "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK",
+      "rentEpoch": 18446744073709552000,
+      "space": 1544
+     }
+    },
+    "id": 1
+   }
+  },
+  {
+   "method": "getProgramAccounts",
+   "body": {
+    "jsonrpc": "2.0",
+    "result": [],
+    "id": 1
+   }
+  },
+  {
+   "method": "getMultipleAccounts",
+   "body": {
+    "jsonrpc": "2.0",
+    "result": {
+     "context": {
+      "apiVersion": "4.4.2",
+      "slot": 477243890
+     },
+     "value": [
+      {
+       "data": {
+        "parsed": {
+         "info": {
+          "isNative": false,
+          "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "owner": "5a4scpVwwMxDEDdxJbVaJHo66BouCCKgJCsDjsGDqVF6",
+          "state": "initialized",
+          "tokenAmount": {
+           "amount": "2",
+           "decimals": 6,
+           "uiAmount": 0.000002,
+           "uiAmountString": "0.000002"
+          }
+         },
+         "type": "account"
+        },
+        "program": "spl-token",
+        "space": 165
+       },
+       "executable": false,
+       "lamports": 1488440,
+       "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+       "rentEpoch": 18446744073709552000,
+       "space": 165
+      },
+      {
+       "data": {
+        "parsed": {
+         "info": {
+          "isNative": false,
+          "mint": "Ghcb1MnoocnyDiApmggeWDtUSEyZgy2HdPt219EbXFpu",
+          "owner": "5a4scpVwwMxDEDdxJbVaJHo66BouCCKgJCsDjsGDqVF6",
+          "state": "initialized",
+          "tokenAmount": {
+           "amount": "216231842",
+           "decimals": 6,
+           "uiAmount": 216.231842,
+           "uiAmountString": "216.231842"
+          }
+         },
+         "type": "account"
+        },
+        "program": "spl-token",
+        "space": 165
+       },
+       "executable": false,
+       "lamports": 1488440,
+       "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+       "rentEpoch": 18446744073709552000,
+       "space": 165
+      }
+     ]
+    },
+    "id": 1
+   }
+  }
+ ]
+}

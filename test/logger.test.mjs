@@ -40,7 +40,10 @@ function world(useCfg = cfg) {
   };
   const sol = {
     mintAccount: async () => ({ ok: true, source: 'solana-rpc', program: 'token', supply: SUPPLY, decimals: 6, mint_authority: null, freeze_authority: null, extensions: [], hostile_extensions: [] }),
-    firstFunder: async (w) => ({ ok: true, w, sigs: 12, long: false, funder: `Payer-of-${w}`, first_at: '2026-11-01T00:00:00.000Z' }),
+    firstFunder: async (w, _limit, late) => {
+      if (late) { (state.lateTraces ??= []).push([w, late]); if (state.failLateTraces) return { ok: false, error: 'timeout' }; }
+      return { ok: true, w, sigs: 12, long: false, funder: `Payer-of-${w}`, first_at: '2026-11-01T00:00:00.000Z' };
+    },
     historyLength: async (w) => ({ ok: true, w, sigs: 12, long: false }),
     // A wallet made each PumpSwap pool and burned its liquidity tokens.
     pumpswapPool: async () => ({ ok: true, index: 1, creator: 'Maker', creator_keypair: true, lp_mint: 'Lp', lp_supply: '1000', coin_creator: null }),
@@ -115,10 +118,15 @@ test('thirty minutes later the pool is looked at again, and its first minute is 
   const facts30 = JSON.parse(db.raw.prepare("SELECT facts FROM screens WHERE stage = 't30'").get().facts);
   assert.equal(facts30.early_buyers, 9); // worked out from the settled list
   assert.deepEqual(facts30.first_minute_listing, { reread: true, at_first_look: 5, now: 9, missing_at_first_look: 4, dropped_since_first_look: 0 });
-  // Four buyers turned up that the first look never traced, one of them among the six biggest: no call on linked buyers.
+  // Four buyers turned up that the first look never traced, one of them among the six biggest. This look traces it,
+  // counting its history as it stood at the first look, so linked buyers is read in full.
   const checks30 = JSON.parse(db.raw.prepare("SELECT checks FROM screens WHERE stage = 't30'").get().checks);
-  assert.equal(checks30.linked_buyers.state, 'unread');
-  assert.equal(facts30.links.top_buyers_not_asked, 1);
+  assert.equal(checks30.linked_buyers.state, 'pass');
+  assert.equal(facts30.links.top_buyers_not_asked, 0);
+  const late = t30.funding.wallets.filter((x) => x.finished_at === 't30');
+  assert.deepEqual([late.length, late[0].roles, t30.funding.finished_at, t30.funding.finished], [1, ['early-buyer'], 't30', 1]);
+  const firstLookSec = Math.floor(Date.parse(db.snapshotGet('PoolOk', 't0').packet.at) / 1000);
+  assert.deepEqual(state.lateTraces, [[late[0].w, { asOf: firstLookSec, fetch: cfg.funding.lateHistory }]]);
   // The card reads this through the store: this first look did not have the whole minute.
   const fromStore = [...db.cardRows('h1', cfg.outcomes.version, 'test')];
   assert.deepEqual([fromStore.length, fromStore[0].fm_reread, fromStore[0].fm_missing, fromStore[0].fm_dropped], [1, 1, 4, 0]);
@@ -341,4 +349,22 @@ test('a look records when the pool\'s money was read, which is before the look i
   const a = db.snapshotGet('PoolOk', 't0').packet, b = db.snapshotGet('PoolTwo', 't0').packet;
   assert.equal(a.pool_data_at, b.pool_data_at); // one read of the money for both
   assert.deepEqual([Date.parse(a.at) - Date.parse(a.pool_data_at), Date.parse(b.at) - Date.parse(b.pool_data_at)], [0, 7000]);
+});
+
+test('a first look that could not read the first minute built no list of wallets, and the second look does not make one up', async () => {
+  const { db, state, logger, clock } = world();
+  state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200)];
+  state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  state.failTrades = true;
+  await logger.tick();
+  assert.deepEqual(db.snapshotGet('PoolOk', 't0').packet.funding.wallets, []);
+  state.failTrades = false;
+  state.megafilter = [];
+  clock.advance(31 * 60_000);
+  await logger.tick();
+  // The minute reads now, and its buyers are known. The creator was never on a list, so tracing only the buyers
+  // would look like a full answer. Nothing is traced, and the check stays unread.
+  const t30 = db.snapshotGet('PoolOk', 't30').packet;
+  const checks30 = JSON.parse(db.raw.prepare("SELECT checks FROM screens WHERE stage = 't30'").get().checks);
+  assert.deepEqual([t30.trades.first.rows.length > 0, t30.funding.wallets, t30.funding.finished_at ?? null, state.lateTraces ?? null, checks30.linked_buyers.state], [true, [], null, null, 'unread']);
 });

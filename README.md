@@ -14,10 +14,10 @@ Each check ends as pass, fail, unread or not applicable. An unread check is neve
 
 | Check | What we read | Fails when |
 |---|---|---|
-| Someone can pull the liquidity | The pool's own account on Solana. On PumpSwap it names the wallet that made the pool, and we read that wallet's share of the pool's liquidity tokens. On Meteora DAMM v2 there are no liquidity tokens, so we read every position on the pool and who holds the biggest ones. Later looks also read who has taken liquidity out | One wallet holds half or more of the liquidity and is free to take it out, or liquidity has already been taken out |
+| Someone can pull the liquidity | The pool's own account on Solana. On PumpSwap it names the wallet that made the pool, and we read that wallet's share of the pool's liquidity tokens. On Meteora DAMM v2 there are no liquidity tokens, so we read every position on the pool and who holds the biggest ones. On Raydium's concentrated-liquidity pools we read every position too, and whether the wallet that made the pool still holds the biggest ones. Later looks also read who has taken liquidity out | One wallet holds half or more of the liquidity and is free to take it out, or liquidity has already been taken out |
 | One wallet bought up the bonding curve | Every trade on the token's bonding curve. What each wallet bought there, less what it sold there, is what it held when the token graduated | One wallet left the curve with 30% or more of the supply. It still fails if that wallet has sold since |
 | The first buyers are one group | The wallet that paid for each wallet's first transaction, read on Solana for the creator, the six biggest early buyers and the three biggest holders at graduation | Three of them were paid for by one wallet, or two if one is the creator or the pool's maker. A payer with a long history of its own, such as an exchange, links nobody |
-| It's a copy | Every pool we have seen, by the token's name, whatever it is priced in | A different token was launched under the same name in the day before |
+| It's a copy | Every pool we have seen, by the token's name, whatever it is priced in. Also CoinGecko's list of the 250 biggest coins, read once a day | A different token was launched under the same name in the day before. Or the token's name and ticker are both those of one of the 250 biggest coins, and CoinGecko doesn't list the token as that coin |
 | Early buyers hold too much | Every wallet that bought in the pool's first minute, and in the first minute of the bonding curve if the token came off one. Then what those wallets hold on Solana right now | They hold more than 30% of the supply |
 | The creator bought their own launch | The creator wallet, against the pool's first-minute buyers | The creator is one of them |
 | Copy-paste buyers | The sizes of first-minute buys | Five or more wallets bought the same amount, for 30% or more of the buying |
@@ -30,7 +30,7 @@ A flag says what can happen, or what already has. It is not a forecast, and a pa
 
 Most new pools in this universe are made by a wallet that keeps the liquidity, so most launches are flagged by the first check. That is what the data says, and it matches how most of them end. What separates the rest is the job of the report card.
 
-The numbers above are version `v0.10`, set by hand. They live in [`src/config.mjs`](src/config.mjs). A version is frozen once it has made calls on live data; changing a number means a new version, graded on its own.
+The numbers above are version `v0.11`, set by hand. They live in [`src/config.mjs`](src/config.mjs). A version is frozen once it has made calls on live data; changing a number means a new version, graded on its own.
 
 ## How a pool was born
 
@@ -87,7 +87,10 @@ A wallet's history is read once, at the launch. Nothing it does afterwards is ad
 - We read at most 3,000 trades of a bonding curve. A busier curve is a partial read: it can fail the curve check and can't pass it.
 - Holdings at graduation come from trades on the curve. Tokens a buyer passed to another wallet still count against the buyer.
 - Wallet histories are not read for a PumpSwap pool its maker can pull.
-- Who holds a pool's liquidity is read on PumpSwap and on Meteora DAMM v2. On other venues that check is unread, so those launches can't pass yet.
+- Who holds a pool's liquidity is read on PumpSwap, on Meteora DAMM v2 and on Raydium's concentrated-liquidity pools. On other venues that check is unread, so those launches can't pass yet.
+- On a Raydium concentrated-liquidity pool nothing is locked inside the pool itself, so that check can fail or stay unread there, and can't pass. A share is a share of the money the positions hold at the pool's current price. The only holder we look for is the wallet that made the pool: the public Solana endpoint refuses the read that would name any other holder, so a position that wallet has passed on is "holder unknown".
+- The big-coin part of the copy check needs the token's name and its ticker to both land on the same coin among CoinGecko's 250 biggest. A token that matches on only one of the two is missed on purpose: plenty of ordinary words are some coin's ticker. A token that shares both with a big coin by chance is flagged. If the list can't be read for a week, this part says nothing.
+- A wallet the first look had no time to trace is traced at the 30-minute look, with its history counted as it stood at the first look. If it has made 100 or more transactions by then, it stays unread.
 - On Meteora DAMM v2 a launch passes that check only when more than half of the pool's liquidity is locked for good and the pool still holds $10k of real money. It fails when one wallet holds positions that are free to take out half or more, or when the pool has nothing left. Anything in between is unread: liquidity spread over several holders, locked on a timer, held by a program we don't name yet, or in a position whose holder we couldn't see. We look up who holds the three biggest positions that aren't locked for good, and add up positions held by the same wallet. Liquidity split across two or more wallets isn't caught, and neither are a wallet's smaller positions past those three.
 - A Meteora DAMM v2 pool names a creator, and that address owns the first position. A removal by that address counts as the maker taking liquidity out, as on PumpSwap. Whoever paid to open the pool chose that address; it didn't have to sign.
 - How a Meteora pool was made (by a wallet, or moved over from a launchpad) is not read yet, and neither is its maker's record.

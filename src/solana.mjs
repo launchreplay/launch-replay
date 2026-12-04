@@ -155,6 +155,71 @@ export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeout
     return { ...parsed, positions };
   }
 
+  // A Raydium concentrated-liquidity pool has no liquidity token either. Each provider holds a position over a price
+  // range, and whoever holds the position's NFT can take it out. Nothing is locked inside the pool itself.
+  // Three reads: the pool's own account; every position on it; then, in one read, what the pool's two token accounts
+  // hold and whether the wallet that made the pool still holds the NFT of each of the biggest positions.
+  // The public endpoint refuses the read that would find an NFT's holder from the NFT alone, so the pool's maker is
+  // the only holder looked for. An NFT that is not in the maker's own account leaves the holder unknown.
+  async function clmmPool(pool, mint, { holdersFor = 3, keep = 20 } = {}) {
+    const r = await rpc('getAccountInfo', [pool, { encoding: 'base64', commitment: 'confirmed' }]);
+    if (!r.ok) return { ok: false, error: r.error };
+    const parsed = parseClmmPool(r.result?.value, mint);
+    if (!parsed.ok) return parsed;
+
+    // Only the first 97 bytes of each position are asked for: the NFT, the pool, the price range and the liquidity.
+    let positions;
+    const g = await rpc('getProgramAccounts', [RAYDIUM_CLMM_PROGRAM, { encoding: 'base64', commitment: 'confirmed',
+      dataSlice: { offset: 0, length: 97 }, filters: [{ dataSize: 281 }, { memcmp: { offset: 41, bytes: pool } }] }]);
+    if (!g.ok) positions = { ok: false, error: g.error };
+    else if (!Array.isArray(g.result)) positions = { ok: false, error: 'position answer was not a list' };
+    else {
+      const moneyFirst = parsed.mint1 === mint; // the money is whichever of the pool's two tokens is not the one launched
+      const all = [];
+      for (const row of g.result) {
+        const p = parseClmmPosition(row, pool);
+        const a = p ? clmmAmounts(p.liquidity, p.tick_lower, p.tick_upper, parsed.sqrt_price_x64) : null;
+        if (!a) { positions = { ok: false, error: p ? 'a position could not be sized' : 'a position could not be read' }; break; }
+        all.push({ ...p, money: moneyFirst ? a.amount0 : a.amount1, token: moneyFirst ? a.amount1 : a.amount0 });
+      }
+      if (!positions) {
+        all.sort((a, b) => b.money - a.money || (BigInt(b.liquidity) > BigInt(a.liquidity) ? 1 : BigInt(b.liquidity) < BigInt(a.liquidity) ? -1 : 0));
+        positions = { ok: true, count: all.length, sum_money: all.reduce((s, p) => s + p.money, 0),
+          sum_liquidity: all.reduce((s, p) => s + BigInt(p.liquidity), 0n).toString(),
+          rows: all.slice(0, keep).map((p) => ({ ...p, holder: null, holder_keypair: null })), holders_error: null };
+      }
+    }
+
+    const ask = positions.ok ? positions.rows.filter((p) => BigInt(p.liquidity) > 0n).slice(0, holdersFor) : [];
+    let nftAccounts = [];
+    try { nftAccounts = ask.flatMap((p) => [TOKEN_PROGRAM, TOKEN_2022_PROGRAM].map((program) => tokenAccountAddress(parsed.creator, p.nft_mint, program))); }
+    catch { nftAccounts = null; }
+    const asked = [...parsed.vaults, ...(nftAccounts ?? [])];
+    const m = await rpc('getMultipleAccounts', [asked, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
+    const value = m.ok ? m.result?.value : null;
+    if (!m.ok || !Array.isArray(value) || value.length !== asked.length) {
+      const error = m.ok ? 'balance answer did not match the request' : m.error;
+      if (positions.ok && ask.length) positions.holders_error = error;
+      return { ...parsed, pool_balances: null, balances_error: error, positions };
+    }
+    // The pool's own token accounts. One we cannot parse is left empty, never read as zero.
+    const balances = parsed.vaults.map((address, i) => {
+      const info = value[i]?.data?.parsed?.info;
+      const amount = Number(info?.tokenAmount?.uiAmountString);
+      return { address, mint: typeof info?.mint === 'string' ? info.mint : null, amount: info && Number.isFinite(amount) ? amount : null };
+    });
+    if (nftAccounts === null) positions.holders_error = 'could not address the position accounts';
+    else ask.forEach((p, i) => {
+      for (const account of value.slice(2 + i * 2, 4 + i * 2)) {
+        const info = account?.data?.parsed?.info;
+        if (info && info.mint === p.nft_mint && info.owner === parsed.creator && String(info.tokenAmount?.amount) === '1') {
+          p.holder = parsed.creator; p.holder_keypair = parsed.creator_keypair;
+        }
+      }
+    });
+    return { ...parsed, pool_balances: balances, balances_error: null, positions };
+  }
+
   // How many liquidity tokens exist, how many of them one wallet holds, and what the pool's own two token accounts
   // hold at that same moment. No liquidity tokens with the money still in the pool means nobody can take it out.
   // No liquidity tokens and no money means somebody already did. One read.
@@ -188,23 +253,38 @@ export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeout
 
   // Who paid for a wallet's very first transaction, which is nearly always the transfer that funded it.
   // A wallet with a long history is not traced: finding its start would take many reads.
-  async function firstFunder(wallet, longHistory = 1000) {
-    const s = await rpc('getSignaturesForAddress', [wallet, { limit: longHistory, commitment: 'confirmed' }]);
+  //
+  // `asOf` (seconds) is for a trace made some time after the launch: only transactions up to that moment count toward
+  // the wallet's history, so it is judged as it stood then. `fetch` is how many transactions such a late trace lists,
+  // since the wallet may have kept trading in between.
+  async function firstFunder(wallet, longHistory = 1000, { asOf = null, fetch = longHistory } = {}) {
+    const limit = Math.max(longHistory, fetch);
+    const s = await rpc('getSignaturesForAddress', [wallet, { limit, commitment: 'confirmed' }]);
     if (!s.ok) return { ok: false, error: s.error };
     if (!Array.isArray(s.result)) return { ok: false, error: 'signature answer was not a list' };
     const n = s.result.length;
     // Every wallet we ask about has signed at least one transaction, so an empty list is a lagging node, not an answer.
     if (n === 0) return { ok: false, error: 'no transactions listed' };
-    if (n >= longHistory) return { ok: true, w: wallet, sigs: n, long: true, funder: null, first_at: null };
+    // A row with no time on it is counted: leaving it out could make a long history look short.
+    const counted = asOf === null ? n : s.result.filter((x) => !Number.isFinite(x?.blockTime) || x.blockTime <= asOf).length;
+    if (counted >= longHistory) return { ok: true, w: wallet, sigs: counted, long: true, funder: null, first_at: null };
+    // The list came back full, so the wallet's first transaction is further back than we read.
+    if (n >= limit) return { ok: false, error: 'history too long for a late trace' };
     const oldest = s.result[n - 1];
     if (typeof oldest?.signature !== 'string') return { ok: false, error: 'signature answer could not be read' };
-    const t = await rpc('getTransaction', [oldest.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'confirmed' }]);
+    const read = (v) => rpc('getTransaction', [oldest.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: v, commitment: 'confirmed' }]);
+    let t = await read(TX_VERSION);
+    // A newer transaction format than we asked for: the node's refusal names the version it wants. Ask once more with it.
+    const wants = t.ok ? null : Number(/Transaction version \((\d+)\) is not supported/.exec(String(t.error))?.[1]);
+    if (Number.isInteger(wants) && wants > TX_VERSION && wants <= 16) t = await read(wants);
+    // A node that does not know the version we ask for refuses the request itself. Ask the old way once.
+    else if (!t.ok && !Number.isInteger(wants) && /invalid param|maxSupportedTransactionVersion/i.test(String(t.error))) t = await read(0);
     if (!t.ok) return { ok: false, error: t.error };
     const payer = t.result?.transaction?.message?.accountKeys?.[0]?.pubkey;
     if (typeof payer !== 'string') return { ok: false, error: 'first transaction could not be read' };
     const at = Number.isFinite(oldest.blockTime) ? new Date(oldest.blockTime * 1000).toISOString() : null;
     // A wallet that paid for its own first transaction was funded some other way; we do not know by whom.
-    return { ok: true, w: wallet, sigs: n, long: false, funder: payer === wallet ? null : payer, first_at: at };
+    return { ok: true, w: wallet, sigs: counted, long: false, funder: payer === wallet ? null : payer, first_at: at };
   }
 
   // Does a wallet have a long history? An exchange or a service pays for thousands of wallets, and that links nobody.
@@ -215,8 +295,12 @@ export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeout
     return { ok: true, w: wallet, sigs: s.result.length, long: s.result.length >= longHistory };
   }
 
-  return { mintAccount, tokenBalances, accountKinds, pumpswapPool, dammV2Pool, lpState, firstFunder, historyLength, rpc };
+  return { mintAccount, tokenBalances, accountKinds, pumpswapPool, dammV2Pool, clmmPool, lpState, firstFunder, historyLength, rpc };
 }
+
+// The newest transaction format asked for by default. Version 1 transactions were on mainnet by 2026-12-03, and a read
+// that asks for less is refused when a wallet's first transaction is one of them.
+const TX_VERSION = 1;
 
 export function parseMintAccount(value) {
   const info = value?.data?.parsed?.info;
@@ -320,4 +404,58 @@ export function parseDammV2Position(row, pool) {
 // The account a position's NFT is created in. Its address follows from the NFT.
 export function dammNftAccount(nftMint) {
   return b58encode(findProgramAddress([Buffer.from('position_nft_account'), b58decode(nftMint)], b58decode(DAMM_V2_PROGRAM)));
+}
+
+export const RAYDIUM_CLMM_PROGRAM = 'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK';
+const CLMM_POOL_TAG = 'f7ede3f5d7c3de46', CLMM_POSITION_TAG = '466f967ee60f1975';
+
+// Layout checked against five live pools on 2026-12-04: 8 bytes of tag, 1 bump, the fee settings' address, then the
+// wallet that made the pool at 41 (it signed the creation of the one pool whose first transaction was read), the two
+// tokens at 73 and 105, the pool's two token accounts at 137 and 169, both tokens' decimals at 233, the liquidity in
+// range at 237, the square root of the price at 253 and the current tick at 269.
+// The tag and one of the two tokens must match, or the layout is not trusted.
+export function parseClmmPool(value, mint) {
+  if (!value || typeof value !== 'object' || !Array.isArray(value.data) || typeof value.data[0] !== 'string') return { ok: false, error: 'no pool account' };
+  if (value.owner !== RAYDIUM_CLMM_PROGRAM) return { ok: false, error: 'not a Raydium concentrated-liquidity pool account' };
+  const buf = Buffer.from(value.data[0], 'base64');
+  if (buf.length < 273) return { ok: false, error: 'pool account is shorter than expected' };
+  if (buf.subarray(0, 8).toString('hex') !== CLMM_POOL_TAG) return { ok: false, error: 'pool layout did not match' };
+  const at = (o) => b58encode(buf.subarray(o, o + 32));
+  const creator = at(41), mint0 = at(73), mint1 = at(105);
+  if ((mint0 !== mint && mint1 !== mint) || mint0 === mint1) return { ok: false, error: 'pool layout did not match' };
+  const sqrtPrice = u128(buf, 253);
+  if (sqrtPrice === 0n) return { ok: false, error: 'pool layout did not match' };
+  return {
+    ok: true, source: 'solana-rpc',
+    creator, creator_keypair: onCurve(creator), // true: a wallet made this pool. false: a program did.
+    mint0, mint1, vaults: [at(137), at(169)], decimals: [buf[233], buf[234]], tick_spacing: buf.readUInt16LE(235),
+    liquidity: u128(buf, 237).toString(), // only what is in range at the current price, so zero does not mean empty
+    sqrt_price_x64: sqrtPrice.toString(), tick: buf.readInt32LE(269),
+  };
+}
+
+// One row of the list of positions: the first 97 bytes of a position account.
+// 8 bytes of tag, 1 bump, the NFT, the pool, the two ends of the price range, then the liquidity.
+export function parseClmmPosition(row, pool) {
+  const data = row?.account?.data;
+  if (typeof row?.pubkey !== 'string' || !Array.isArray(data) || typeof data[0] !== 'string' || row.account.owner !== RAYDIUM_CLMM_PROGRAM) return null;
+  const buf = Buffer.from(data[0], 'base64');
+  if (buf.length < 97 || buf.subarray(0, 8).toString('hex') !== CLMM_POSITION_TAG) return null;
+  if (b58encode(buf.subarray(41, 73)) !== pool) return null;
+  return { position: row.pubkey, nft_mint: b58encode(buf.subarray(9, 41)),
+    tick_lower: buf.readInt32LE(73), tick_upper: buf.readInt32LE(77), liquidity: u128(buf, 81).toString() };
+}
+
+// What a position holds of each of the pool's two tokens at the pool's current price, in the tokens' smallest units.
+// Below its range a position is all in the first token, above it all in the second, and inside it a mix.
+// Ordinary floating-point numbers: good to about one part in a billion, which is plenty for a share of a pool.
+export function clmmAmounts(liquidity, tickLower, tickUpper, sqrtPriceX64) {
+  let L, p;
+  try { L = Number(BigInt(liquidity)); p = Number(BigInt(sqrtPriceX64)) / 2 ** 64; } catch { return null; }
+  if (!Number.isInteger(tickLower) || !Number.isInteger(tickUpper) || tickUpper <= tickLower) return null;
+  const a = 1.0001 ** (tickLower / 2), b = 1.0001 ** (tickUpper / 2);
+  if (!(L >= 0) || !(p > 0) || !Number.isFinite(a) || !Number.isFinite(b) || !(a > 0)) return null;
+  if (p <= a) return { amount0: L * (1 / a - 1 / b), amount1: 0 };
+  if (p >= b) return { amount0: 0, amount1: L * (b - a) };
+  return { amount0: L * (1 / p - 1 / b), amount1: L * (p - a) };
 }

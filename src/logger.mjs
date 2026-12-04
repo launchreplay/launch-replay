@@ -1,7 +1,7 @@
 // The logger: find new pools, drop the ones with too little real money, take a snapshot of the rest,
 // run the checks, and store everything. One pass is a "tick".
 import { BudgetError } from './coingecko.mjs';
-import { deriveFacts, earlyBuyers, curveWallets, curveSum } from './features.mjs';
+import { deriveFacts, earlyBuyers, curveWallets, curveSum, borrowedName } from './features.mjs';
 import { moneySide } from './outcomes.mjs';
 import { screen, reasonText } from './screener.mjs';
 
@@ -154,14 +154,19 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
   // Who paid for a wallet's first transaction, and whether that payer has a long history of its own.
   // Both are kept for good, so a wallet is traced once however many launches it turns up in.
   // `limit`: how far back we are willing to look. A wallet with that many transactions or more is not traced.
-  async function fundedBy(wallet, limit) {
+  async function fundedBy(wallet, limit, late = undefined) {
     let f = db.funderGet(wallet);
     // Kept as "too long" under a smaller limit than we are willing to use now: look again.
     if (f && f.long && f.sigs < limit) f = null;
-    if (!f) {
-      f = await guarded(() => sol.firstFunder(wallet, limit));
-      if (!f.ok) return { w: wallet, error: f.error ?? 'failed' };
-      db.funderPut(f, iso());
+    // A late trace counts the wallet as it stood at the first look. A kept "long history" may have been written since
+    // then, by a look at another launch, so it is read again. That answer is used for this look only: what is kept
+    // stays as it is.
+    const recheck = !!late && !!f && f.long === true;
+    if (!f || recheck) {
+      const r = await guarded(() => (late ? sol.firstFunder(wallet, limit, late) : sol.firstFunder(wallet, limit)));
+      if (!r.ok) return { w: wallet, error: r.error ?? 'failed' };
+      if (!recheck) db.funderPut(r, iso());
+      f = r;
     }
     // Kept from a longer look than this one allows: for this purpose it is not a throwaway, and its payer is not used.
     const long = f.long === true || f.sigs >= limit;
@@ -177,6 +182,55 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       db.sizePut(size, iso());
     }
     return size.long === true;
+  }
+
+  // A payer only matters if it paid for two or more of the wallets. Only then is it worth asking whether it is a
+  // service. null means we asked and could not tell, which is not the same as "not a service".
+  async function sizePayers(wallets, known, inTime) {
+    const count = new Map();
+    for (const x of wallets) if (x.funder && !known.has(x.funder)) count.set(x.funder, (count.get(x.funder) ?? 0) + 1);
+    for (const [payer, n] of count) {
+      if (n < 2) continue;
+      // Already settled at an earlier look: the answer is kept, and a wallet traced since then takes it too.
+      const settled = wallets.find((x) => x.funder === payer && typeof x.funder_long === 'boolean')?.funder_long;
+      const service = typeof settled === 'boolean' ? settled : inTime() ? await isService(payer) : null;
+      for (const x of wallets) if (x.funder === payer) x.funder_long = service;
+    }
+  }
+
+  // The 30-minute look finishes the tracing the first look did not get to: wallets left unread there, and big early
+  // buyers that only showed up once the first minute was read in full. Who paid for a wallet's first transaction never
+  // changes, and the wallet's history is counted as it stood at the first look, so a late trace says nothing the
+  // first look could not have said. A wallet that still cannot be traced stays unread.
+  async function finishTracing(funding, firstLookAt, topBuyers, maker, stage) {
+    const have = Array.isArray(funding.wallets) ? funding.wallets.filter((x) => x && typeof x.w === 'string') : [];
+    // The first look asked about nobody (its read of the first minute failed, say). Its list was never built, so the
+    // creator and the holders at graduation are not on it, and tracing a few buyers now would look like a full answer.
+    if (!have.length) return funding;
+    const fresh = topBuyers.filter((w) => !have.some((x) => x.w === w));
+    const undecided = have.some((x) => x.funder && x.funder_long === null);
+    if (!have.some((x) => x.error) && !fresh.length && !undecided) return funding;
+    const asOf = sec(Date.parse(firstLookAt));
+    if (!Number.isFinite(asOf)) return funding;
+    const late = { asOf, fetch: cfg.funding.lateHistory };
+    const started = now();
+    const inTime = () => now() - started < cfg.funding.lookBudgetMs;
+    const wallets = [];
+    let finished = 0;
+    for (const x of have) {
+      if (!x.error || !inTime()) { wallets.push({ ...x }); continue; }
+      const r = await fundedBy(x.w, cfg.funding.buyerHistory, late);
+      wallets.push({ ...r, roles: x.roles ?? [], finished_at: stage });
+      if (!r.error) finished++;
+    }
+    for (const w of fresh) {
+      if (!inTime()) break; // left unasked, which the screener reads as unread
+      const r = await fundedBy(w, cfg.funding.buyerHistory, late);
+      wallets.push({ ...r, roles: ['early-buyer'], finished_at: stage });
+      if (!r.error) finished++;
+    }
+    await sizePayers(wallets, new Set([...wallets.map((x) => x.w), maker].filter(Boolean)), inTime);
+    return { ...funding, wallets, finished_at: stage, finished };
   }
 
   // What we have kept about who paid for a pool maker's first transaction, and what our own record says about that
@@ -256,6 +310,40 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       if (start === from) break;
     }
     return { rows, pages, truncated: false, error: null };
+  }
+
+  // CoinGecko's biggest coins, biggest first: one call, read again once a day and kept in the store. A failed read is
+  // tried again after an hour, and until then the last list is used. A list older than a week is not used.
+  let topCoinsTriedAt = 0;
+  async function topCoins() {
+    const L = cfg.listedNames;
+    let kept = null;
+    try { kept = JSON.parse(db.kvGet('top_coins') ?? 'null'); } catch { kept = null; }
+    const age = kept?.at ? now() - Date.parse(kept.at) : Infinity;
+    if (!(age < L.refreshHours * 3_600_000) && now() - topCoinsTriedAt >= L.retryMin * 60_000) {
+      topCoinsTriedAt = now();
+      const r = await cg.topCoins(L.top);
+      const coins = r.ok && Array.isArray(r.body) ? r.body.filter((c) => c && typeof c.id === 'string' && typeof c.name === 'string' && typeof c.symbol === 'string')
+        .map((c) => ({ id: c.id, symbol: c.symbol, name: c.name, rank: num(c.market_cap_rank) })) : [];
+      // A short list is a bad answer, never a smaller top: half the size asked for is the least that is kept.
+      if (coins.length >= L.top / 2) { kept = { at: iso(), top: L.top, coins }; db.kvSet('top_coins', JSON.stringify(kept)); }
+      else log(`top coins not read: ${r.ok ? `${coins.length} usable rows` : `status ${r.status}`}`);
+    }
+    return kept?.at && Array.isArray(kept.coins) && now() - Date.parse(kept.at) < L.maxAgeDays * 86_400_000 ? kept : null;
+  }
+
+  // The token's name and ticker against that list. A token CoinGecko itself lists as a coin is that coin, so it is
+  // not matched. With no list, or no token details, nothing is said.
+  async function listedName(ti) {
+    if (!ti || typeof ti !== 'object') return { error: 'token-info-unread' };
+    const list = await guarded(() => topCoins());
+    if (!list || list.ok === false) return { error: 'no-list' };
+    // Whether CoinGecko lists this token as a coin is a field of its own. If the answer has no such field at all,
+    // we cannot tell the real coin from a borrowed name, and say nothing.
+    if (!('coingecko_coin_id' in ti)) return { error: 'listing-unread' };
+    const isListed = typeof ti.coingecko_coin_id === 'string' && ti.coingecko_coin_id !== '';
+    return { list_at: list.at, top: list.top, name: ti.name ?? null, symbol: ti.symbol ?? null, is_listed: isListed,
+      match: isListed ? null : borrowedName(ti.name, ti.symbol, list.coins, cfg.listedNames.minLength) };
   }
 
   // Every pool the token trades in, cut down. A launchpad's bonding curve shows up here as a pool of its own.
@@ -387,6 +475,19 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       else if (dammV2.positions?.holders_error) errors.damm_holders = dammV2.positions.holders_error;
     }
 
+    // A Raydium concentrated-liquidity pool: positions too, and the pool's account names the wallet that made it.
+    let clmm = null;
+    if (ref.dex === 'raydium-clmm') {
+      clmm = await guarded(() => sol.clmmPool(ref.pool, ref.mint, { holdersFor: cfg.clmm.holdersFor, keep: cfg.clmm.positionsKept }));
+      if (!clmm.ok) errors.raydium_clmm = clmm.error;
+      else if (clmm.positions && !clmm.positions.ok) errors.clmm_positions = clmm.positions.error;
+      else if (clmm.positions?.holders_error) errors.clmm_holders = clmm.positions.holders_error;
+      if (clmm.ok && clmm.balances_error) errors.clmm_balances = clmm.balances_error;
+    }
+    // The wallet that made the pool, where the pool's own account names one that signed for it.
+    const madeBy = pumpswap?.ok ? pumpswap : clmm?.ok ? clmm : null;
+    const makerWallet = madeBy && madeBy.creator_keypair === true ? madeBy.creator : null;
+
     // What the biggest early buyers hold right now, straight from Solana. Curve buyers count as early buyers.
     const buyers = first.error ? [] : earlyBuyers(first.rows, curveFirst && !curveFirst.error ? curveFirst.rows : [], ref.mint);
     let balances = { ok: false, error: 'not read' };
@@ -407,16 +508,23 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
 
     // Who the early buyers and the pool's maker are is read once, with the first look, so that nothing
     // a wallet does after the launch can leak into what we say about it at the launch.
-    let profiles = null, repeat = null, makerRecord = null, funding = null, nameRecord = null;
+    let profiles = null, repeat = null, makerRecord = null, funding = null, nameRecord = null, listed = null;
     if (t0 && !firstLook) {
       profiles = t0.buyer_profiles ? { ...t0.buyer_profiles, reused_from: 't0' } : null;
       repeat = t0.repeat_buyers ? { ...t0.repeat_buyers, reused_from: 't0' } : null;
       makerRecord = t0.maker_record ? { ...t0.maker_record, reused_from: 't0' } : null;
       funding = t0.funding ? { ...t0.funding, reused_from: 't0' } : null;
       nameRecord = t0.name_record ? { ...t0.name_record, reused_from: 't0' } : null;
+      listed = t0.listed_name ? { ...t0.listed_name, reused_from: 't0' } : null;
+      // Tracing the first look ran out of time for is finished here.
+      if (funding && !funding.skipped && !first.error) {
+        funding = await finishTracing(funding, t0.at, buyers.slice(0, cfg.funding.buyers).map((b) => b.w), makerWallet, stage);
+      }
     } else {
       const checked = buyers.slice(0, cfg.fingerprint.recordBuyers).map((b) => b.w);
-      const maker = pumpswap?.ok && pumpswap.creator_keypair === true ? pumpswap.creator : null;
+      const maker = makerWallet;
+      // Does the token carry a big coin's name and ticker? Read against CoinGecko's list of the biggest coins.
+      listed = await listedName(info.ok ? info.body.data?.attributes : null);
       makerRecord = { maker, ...(maker ? db.makerRecord(maker, ref.pool, createdIso, at) : {}),
         buyers_checked: checked.length, operators_among_buyers: checked.length ? db.operatorsAmong(checked, ref.pool, createdIso, at) : [] };
 
@@ -448,16 +556,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
         for (const [wallet, r] of roles) {
           funding.wallets.push({ ...(inTime() ? await fundedBy(wallet, cfg.funding.buyerHistory) : { w: wallet, error: 'out of time' }), roles: [...new Set(r)] });
         }
-        // A payer only matters if it paid for two or more of these wallets. Only then is it worth asking whether it is a
-        // service. null means we asked and could not tell, which is not the same as "not a service".
-        const known = new Set([...roles.keys(), maker].filter(Boolean));
-        const count = new Map();
-        for (const x of funding.wallets) if (x.funder && !known.has(x.funder)) count.set(x.funder, (count.get(x.funder) ?? 0) + 1);
-        for (const [payer, n] of count) {
-          if (n < 2) continue;
-          const service = inTime() ? await isService(payer) : null;
-          for (const x of funding.wallets) if (x.funder === payer) x.funder_long = service;
-        }
+        await sizePayers(funding.wallets, new Set([...roles.keys(), maker].filter(Boolean)), inTime);
       }
 
       if (!first.error) {
@@ -473,8 +572,8 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
 
     // Who paid for the pool maker's first transaction, as far as we have traced it by this look. Read from what is kept.
     // The pools and pulls counted against that payer are those from before this pool, as known at its first look.
-    if (!firstLook && pumpswap?.ok && pumpswap.creator_keypair === true) {
-      funding = { ...(funding ?? { wallets: [], skipped: 'not traced at the first look' }), maker: makerPayer(pumpswap.creator, ref.pool, createdIso, t0?.at ?? at), maker_read_at: stage };
+    if (!firstLook && makerWallet) {
+      funding = { ...(funding ?? { wallets: [], skipped: 'not traced at the first look' }), maker: makerPayer(makerWallet, ref.pool, createdIso, t0?.at ?? at), maker_read_at: stage };
     }
 
     // Who added and removed liquidity. Nothing is listed for the pool's creation itself, so this is read from the later looks.
@@ -514,13 +613,13 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       trades: { first, curve_first: curveFirst },
       curve_holders: curveHolders,
       mint_account: mint,
-      pumpswap, lp, damm_v2: dammV2,
+      pumpswap, lp, damm_v2: dammV2, raydium_clmm: clmm,
       liquidity_events: events,
       cohort_balances: balances,
       buyer_profiles: profiles,
       repeat_buyers: repeat,
       maker_record: makerRecord,
-      funding, name_record: nameRecord,
+      funding, name_record: nameRecord, listed_name: listed,
       holder_kinds: kinds,
       errors,
     };

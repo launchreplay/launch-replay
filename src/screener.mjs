@@ -112,7 +112,9 @@ export function screen(facts, cfg, version) {
   if (pulled) {
     checks.liquidity_pullable = { state: 'fail', reason: 'liquidity-pulled', ...pulledFact };
   } else if (L?.kind === 'positions') {
-    // Meteora DAMM v2: no liquidity token. Whoever holds a position can take out the part of it that is not locked.
+    // Meteora DAMM v2 and Raydium concentrated liquidity: no liquidity token. Whoever holds a position can take out
+    // the part of it that is not locked. On Raydium nothing is locked inside the pool, so this can fail there or stay
+    // unread, and cannot pass.
     const half = s.lpHeldMaxShare;
     if (!L.pool_read) checks.liquidity_pullable = { state: 'unread', note: 'The pool\'s own account could not be read.' };
     else if (L.pool_liquidity_zero) checks.liquidity_pullable = { state: 'fail', reason: 'liquidity-pulled', ...pulledFact, left_usd: L.pool_money_onchain_usd ?? null };
@@ -188,11 +190,15 @@ export function screen(facts, cfg, version) {
 
   // 9. Is it a copy? The same name, on a different token, launched in the day before this one.
   //    Only our own record can say so, and it starts on 3 December 2026.
-  const C = facts.copy;
-  if (!C) {
-    checks.copy = { state: 'unread', note: 'Earlier launches under this name could not be looked up.' };
-  } else if (C.recent >= 1) {
+  //    Also a copy: a token whose name and ticker are both those of one of the biggest coins on CoinGecko, when
+  //    CoinGecko does not list this token as that coin. With no list to look in, this part says nothing either way.
+  const C = facts.copy, B = facts.listed_name;
+  if (C && C.recent >= 1) {
     checks.copy = { state: 'fail', reason: 'copy', value: C.recent, all: C.earlier, minutes_since_first: C.minutes_since_first };
+  } else if (B?.match && !B.is_listed) {
+    checks.copy = { state: 'fail', reason: 'borrowed-name', coin: B.match.name, ticker: B.match.symbol ?? null, top: B.top ?? null, value: C?.recent ?? null };
+  } else if (!C) {
+    checks.copy = { state: 'unread', note: 'Earlier launches under this name could not be looked up.' };
   } else if (!C.covered) {
     // We have not been watching for a whole day yet, so "none found" only covers part of it.
     checks.copy = { state: 'na', value: 0, all: C.earlier, record_since: C.record_since, note: 'Our record does not yet go back the full day before this launch.' };
@@ -222,6 +228,7 @@ export function reasonText(result) {
     case 'linked-creator': return `${c.linked_buyers.value} wallets, the creator's among them, were paid for by the same hand`;
     case 'linked-buyers': return `${c.linked_buyers.value} of the biggest early buyers were paid for by the same wallet`;
     case 'copy': return c.copy.value === 1 ? 'This name was launched once already in the last day' : `This name was launched ${c.copy.value} times already in the last day`;
+    case 'borrowed-name': return `Uses the name and ticker of ${c.copy.coin}, a top-${c.copy.top ?? 250} coin, but CoinGecko doesn't list this token as ${c.copy.coin}`;
     case 'early-buyers': return `Early buyers hold ${pct(c.early_buyers.value)} of the supply`;
     case 'creator-bought': return 'The creator bought their own launch';
     case 'copy-paste-buyers': return `${c.copy_paste_buyers.value} wallets bought the same amount in the first minute`;
