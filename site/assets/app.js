@@ -66,6 +66,12 @@
     : fetch(`data/launch/${pool}.json`).then((r) => (r.ok ? r.json() : Promise.reject(new Error('missing')))));
   const goLaunch = (pool) => { if (SINGLE) location.hash = `launch-${pool}`; else location.href = `launch.html?p=${encodeURIComponent(pool)}`; };
 
+  // ---- token pictures: one that loads hides the letter under it, one that fails gives way to the letter
+  const picOk = (img) => img.parentElement?.classList.add('ok');
+  document.addEventListener('load', (e) => { if (e.target?.classList?.contains('ti')) picOk(e.target); }, true);
+  document.addEventListener('error', (e) => { if (e.target?.classList?.contains('ti')) e.target.remove(); }, true);
+  for (const img of document.querySelectorAll('img.ti')) { if (img.complete) { if (img.naturalWidth > 0) picOk(img); else img.remove(); } }
+
   // ---- search by token or pool address
   $('#search')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -294,7 +300,7 @@
     }).join('');
 
     root.innerHTML = `<a class="back" href="launches.html">← All launches</a>
-      <div class="t-head"><span class="av">${esc(d.name.charAt(0).toUpperCase())}</span>
+      <div class="t-head"><span class="av">${esc(d.name.charAt(0).toUpperCase())}${typeof d.image === 'string' && /^(https:\/\/(assets\.geckoterminal\.com|coin-images\.coingecko\.com)\/[\w\-./~]+|assets\/tok\/[\w.]+)$/.test(d.image) ? `<img class="ti" src="${esc(d.image)}" alt="" decoding="async" referrerpolicy="no-referrer">` : ''}</span>
         <div><h2>${esc(d.name)}</h2><p class="meta">Pool opened ${when(d.created_at)} on ${esc(VENUES[d.dex] ?? d.dex)}</p></div>${pill}</div>
       <div class="say-wrap"><p class="say">${esc(headline(d, last))}</p><p class="lede">${lede}</p>${twins}</div>
       <div class="t-grid">

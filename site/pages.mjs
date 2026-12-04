@@ -52,6 +52,7 @@ export function layout({ page, title, body, ctx, single = null }) {
 <meta name="viewport" content="width=device-width, initial-scale=1${single ? '' : ', viewport-fit=cover'}">
 <title>${esc(title)}</title>
 <meta name="description" content="Launch Replay checks new Solana tokens two minutes after they start trading, then goes back to see what happened to each one.">
+<link rel="icon" type="image/png" href="assets/img/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Inter:wght@400;500;600;700&display=swap">
 ${single ? `<style>${single.css}</style>` : '<link rel="stylesheet" href="assets/style.css">\n<link rel="stylesheet" href="assets/site.css">'}
@@ -60,7 +61,7 @@ ${single ? `<style>${single.css}</style>` : '<link rel="stylesheet" href="assets
 <body${single ? ' data-single="1"' : ''}>
 <div class="page">
   <header class="mast">
-    <a class="brand" href="index.html">Launch Replay</a>
+    <a class="brand" href="index.html"><span class="mk" aria-hidden="true" style="-webkit-mask-image: url(assets/img/mark.png); mask-image: url(assets/img/mark.png)"></span>Launch Replay</a>
     <nav class="nav" aria-label="Pages">${nav('launches', 'launches.html', 'Launches')}${nav('report', 'report-card.html', 'Report card')}${nav('agents', 'agents.html', 'For agents')}</nav>
     <form class="search" id="search"><input id="searchinput" type="text" aria-label="Find a token" autocomplete="off" spellcheck="false" placeholder="Paste a token address"></form>
     <button class="themebtn" type="button" id="themebtn" aria-label="Switch between light and dark">Light / dark</button>
@@ -98,8 +99,30 @@ const ebCell = (r, limit) => `<span class="ebw"><small class="lbl">First buyers 
   ? '<span class="eb none">not read</span>'
   : `<span class="eb"><span class="track"><span class="fill" style="width:${Math.min(100, (r.h / (limit * 2)) * 100).toFixed(1)}%"></span><span class="limit"></span></span><span class="pc">${pct(r.h, r.h < 0.1 ? 1 : 0)}</span></span>`}</span>`;
 const outCell = (r) => { const o = outcomeWords(r.o); return `<span class="out ${o.cls}">${o.text}<small>${esc(o.small)}</small></span>`; };
+// Token pictures are taken from the market-data provider's own image hosts and nowhere else. Anything that is not a
+// plain https address on one of them is dropped, and the letter shows instead.
+const IMAGE_HOSTS = new Set(['assets.geckoterminal.com', 'coin-images.coingecko.com']);
+export function safeTokenImage(u) {
+  if (typeof u !== 'string' || !u || u.length > 300) return null;
+  let url;
+  try { url = new URL(u); } catch { return null; }
+  if (url.protocol !== 'https:' || !IMAGE_HOSTS.has(url.hostname) || url.username || url.password || url.port) return null;
+  if (!/^\/[\w\-./~]+$/.test(url.pathname) || /missing/i.test(url.pathname)) return null;
+  return `https://${url.hostname}${url.pathname}`;
+}
+// The round badge for a token: its first letter, with its picture over it when there is one.
+export const avatar = (name, img) => `<span class="av">${esc(String(name || '?').trim().charAt(0).toUpperCase())}${img ? `<img class="ti" src="${esc(img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</span>`;
+// The first hour's price as a small line. The row carries heights and one ratio, never a price.
+const timesX = (k) => (k < 0.01 ? 'under 0.01x' : `${k.toFixed(k >= 10 ? 0 : k >= 1 ? 1 : 2)}x`);
+const sparkCell = (q) => {
+  if (!q?.v || q.v.length < 3) return '<span class="spark none"></span>';
+  const W = 120, H = 36, last = q.v.length - 1;
+  const pts = q.v.map((y, i) => `${(1 + (i / last) * (W - 2)).toFixed(1)},${(H - 2 - (Math.min(100, Math.max(0, y)) / 100) * (H - 5)).toFixed(1)}`).join(' ');
+  return `<span class="spark ${q.e >= 1 ? 'up' : 'down'}"><small class="lbl"><span class="lt">Price in its first hour</span><b>${timesX(q.e)}</b></small><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Price in its first hour, ${timesX(q.e)}"><polygon class="sp-a" points="1,${H} ${pts} ${W - 1},${H}"></polygon><polyline class="sp-l" points="${pts}"></polyline></svg></span>`;
+};
 export const launchRow = (r, limit, hidden = false) => `<a class="lrow" href="launch.html?p=${esc(r.p)}" data-s="${esc(r.g ?? r.s)}"${hidden ? ' hidden' : ''}>
-  <span class="tok"><span class="av">${esc((r.n || '?').trim().charAt(0).toUpperCase())}</span><span><span class="nm">${esc(r.n)}</span><br><span class="meta">Launched ${when(r.c)}${r.x > 1 ? ` · 1 of ${r.x} tokens with this name` : ''}</span></span></span>
+  <span class="tok">${avatar(r.n, r.i)}<span><span class="nm">${esc(r.n)}</span><br><span class="meta">Launched ${when(r.c)}${r.x > 1 ? ` · 1 of ${r.x} tokens with this name` : ''}</span></span></span>
+  ${sparkCell(r.q)}
   <span class="money"><small class="lbl">In the pool</small>${usd(r.m)}</span>
   ${ebCell(r, limit)}
   ${outCell(r)}
@@ -127,7 +150,7 @@ function heroFrame(h) {
   const W = 520, H = 170, x = (m) => 14 + (Math.min(60, Math.max(0, m)) / 60) * (W - 28);
   const frame = (sub, plot, note) => `<div class="frame" id="frame">
         <div class="f-head">
-          <span class="av">${esc(h.name.charAt(0).toUpperCase())}</span>
+          ${avatar(h.name, h.image)}
           <span class="who"><b>One launch: ${esc(h.name)}</b><small>${sub}</small></span>
           <span class="pill flag at" style="--at: 0.3s">Flagged at minute ${flagMin}</span>
         </div>
@@ -243,6 +266,7 @@ export function landingPage({ board, rows, hero, tail, tailUnsized = 0, checks, 
   const frame = heroFrame(hero);
   return `  <main class="view" id="home">
     <section class="hero${frame ? '' : ' solo'}">
+      <div class="hero-art" aria-hidden="true"><img class="art-d" src="assets/img/hero-dark.webp" alt="" loading="lazy" decoding="async"><img class="art-l" src="assets/img/hero-light.webp" alt="" loading="lazy" decoding="async"></div>
       <div>
         <h1><span class="rl"><span>Who bought first,</span></span><span class="rl"><span>and are they still holding?</span></span></h1>
         <p class="sub fade" style="--d: 0.3s">Launch Replay checks new Solana tokens for signs of a rug pull, two minutes after they start trading. Then it goes back to see what happened.</p>

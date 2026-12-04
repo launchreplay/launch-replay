@@ -162,6 +162,19 @@ test('the site builds from a store, counts what is there, and never prints a hol
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('a token picture is only ever taken from the market-data provider\'s image hosts', async () => {
+  const { safeTokenImage, avatar } = await import('../site/pages.mjs');
+  assert.equal(safeTokenImage('https://assets.geckoterminal.com/79qorrn4qy185mzz8d839hd7b8c0'), 'https://assets.geckoterminal.com/79qorrn4qy185mzz8d839hd7b8c0');
+  assert.equal(safeTokenImage('https://coin-images.coingecko.com/coins/images/1/large/x.png?1696501400'), 'https://coin-images.coingecko.com/coins/images/1/large/x.png');
+  for (const bad of [null, undefined, 42, '', 'missing.png', 'https://assets.geckoterminal.com/missing.png', 'http://assets.geckoterminal.com/a', 'https://evil.example/a.png',
+    'https://assets.geckoterminal.com.evil.example/a', 'https://user:pw@assets.geckoterminal.com/a', 'https://assets.geckoterminal.com:8443/a', 'javascript:alert(1)',
+    'data:image/svg+xml,<svg onload=alert(1)>', 'https://assets.geckoterminal.com/a"onerror="alert(1)', 'https://assets.geckoterminal.com/a b', 'https://assets.geckoterminal.com/' + 'a'.repeat(400)]) {
+    assert.equal(safeTokenImage(bad), null, `kept ${String(bad).slice(0, 60)}`);
+  }
+  assert.ok(!avatar('<img src=x onerror=alert(1)>', null).includes('<img'), 'a hostile name became markup');
+  assert.ok(avatar('Fine', 'https://assets.geckoterminal.com/abc').includes('referrerpolicy="no-referrer"'));
+});
+
 test('a store with no looks in it does not build a site of zeros', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-site-'));
   try {

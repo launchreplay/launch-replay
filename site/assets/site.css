@@ -141,3 +141,38 @@ a.srow:hover { background: var(--surface-2); }
   .lrow .ebw { grid-column: 1 / -1; grid-row: 4; }
   .lrow .money { grid-column: 2; grid-row: 1; text-align: right; }
 }
+
+/* launch cards: the token's own picture, and its first hour as a line */
+.av { position: relative; overflow: hidden; }
+.av .ti { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.av.ok { color: transparent; }
+.tok .av { width: 44px; height: 44px; font-size: 18px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--hair); }
+.f-head .av, .t-head .av { border-radius: 30%; }
+.tok .nm { font-family: var(--display); font-size: 17px; letter-spacing: -0.01em; }
+.lrow { grid-template-columns: minmax(0, 1.05fr) 172px 72px minmax(0, 0.9fr) minmax(0, 0.95fr) minmax(0, 1.3fr) 16px; transition: background-color 0.15s; }
+.spark { min-width: 0; width: auto; height: auto; }
+.spark svg { display: block; width: 100%; height: 30px; margin-top: 3px; overflow: visible; }
+.spark .lbl { display: flex; gap: 5px; white-space: nowrap; }
+.spark .lbl .lt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.spark .lbl b { flex: none; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.sp-l { fill: none; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.sp-a { stroke: none; opacity: 0.13; }
+.spark.up .sp-l { stroke: var(--s-price); } .spark.up .sp-a { fill: var(--s-price); }
+.spark.down .sp-l { stroke: var(--stop); } .spark.down .sp-a { fill: var(--stop); }
+@media (max-width: 1100px) and (min-width: 761px) {
+  .lrow { grid-template-columns: minmax(0, 1.2fr) 110px 72px minmax(0, 1fr) minmax(0, 1.5fr) 14px; }
+  .lrow .ebw { display: none; }
+}
+@media (max-width: 760px) {
+  .board:not(.flat) { background: transparent; box-shadow: none; border-radius: 0; overflow: visible; }
+  .board:not(.flat) .lrow { background: var(--surface); border-bottom: 0; border-radius: 18px; box-shadow: 0 1px 0 var(--hair); margin-bottom: 10px; padding: 16px; }
+  .board:not(.flat) .empty { background: var(--surface); border-radius: 18px; }
+  .lrow { grid-template-columns: minmax(0, 1fr) auto; }
+  .lrow .money { font-family: var(--display); font-size: 19px; line-height: 1.15; }
+  .lrow .spark { display: block; grid-column: 1 / -1; grid-row: 2; }
+  .lrow .spark.none { display: none; }
+  .lrow .spark svg { height: 48px; }
+  .lrow .out { grid-row: 3; }
+  .lrow .call { grid-row: 4; }
+  .lrow .ebw { grid-row: 5; }
+}

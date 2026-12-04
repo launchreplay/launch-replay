@@ -2,14 +2,15 @@
 // Builds the static site from the collector's store. It only reads the store, and it makes no network calls.
 //   node site/build.mjs [path/to/store.db] [--out site/dist]
 // Every number on the pages is counted here from what the logger stored. Nothing is estimated or filled in.
-import { mkdirSync, writeFileSync, copyFileSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, copyFileSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { openDb } from '../src/db.mjs';
 import { CONFIG } from '../src/config.mjs';
 import { buildCard } from '../src/card.mjs';
 import { reasonText, CHECK_ORDER } from '../src/screener.mjs';
-import { layout, landingPage, boardPage, reportPage, launchShell, aboutChecks, agentsPage } from './pages.mjs';
+import { layout, landingPage, boardPage, reportPage, launchShell, aboutChecks, agentsPage, safeTokenImage } from './pages.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -56,6 +57,32 @@ const hasCandles = q("SELECT name FROM sqlite_master WHERE type = 'table' AND na
 // From each stored candle the site takes the minute, its opening price and its closing price. Nothing else is published.
 const candlesFor = (pool) => (hasCandles ? q('SELECT series, rows FROM candles WHERE pool = ?', pool)
   .map((r) => ({ series: r.series, rows: json(r.rows, []).filter((x) => Array.isArray(x) && x.length >= 5).map((x) => [x[0], x[1], x[4]]) })).filter((c) => c.rows.length) : []);
+
+// The token's picture, as the market-data provider lists it. Kept only from its own image hosts, and never for a
+// token it marks as not safe for work. A later look's picture replaces an earlier one.
+const imageBy = new Map();
+for (const r of q('SELECT pool, packet FROM snapshots ORDER BY id')) {
+  let ti = null;
+  try { ti = JSON.parse(gunzipSync(r.packet).toString('utf8')).token_info; } catch { continue; }
+  if (!ti) continue;
+  if (ti.is_nsfw) { imageBy.set(r.pool, null); continue; }
+  const img = safeTokenImage(ti.image_url);
+  if (img) imageBy.set(r.pool, img);
+}
+// The first hour's price as a shape for a row: up to 31 heights from 0 to 100, and where the hour ended against
+// where it began. The highest minute is always one of the points.
+function sparkFor(pool, created) {
+  const c = candlesFor(pool).find((x) => x.series === 'm1');
+  if (!c) return null;
+  const t0 = Date.parse(created) / 1000;
+  const pts = c.rows.map((r) => ({ m: (r[0] - t0) / 60, o: Number(r[1]), c: Number(r[2]) })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61).sort((a, b) => a.m - b.m);
+  if (pts.length < 5) return null;
+  const vals = [pts[0].o, ...pts.map((p) => p.c)], max = Math.max(...vals), N = 30;
+  const at = [...new Set(Array.from({ length: N + 1 }, (_, i) => Math.round((i * (vals.length - 1)) / N)))];
+  const peak = vals.indexOf(max);
+  if (!at.includes(peak)) { const near = at.reduce((a, b) => (Math.abs(b - peak) < Math.abs(a - peak) ? b : a)); if (near !== 0 && near !== vals.length - 1) at[at.indexOf(near)] = peak; else { at.push(peak); at.sort((a, b) => a - b); } }
+  return { v: at.map((i) => Math.round((vals[i] / max) * 100)), e: Number((vals[vals.length - 1] / vals[0]).toPrecision(3)) };
+}
 
 const minutesIn = (p, at) => { const a = Date.parse(at), c = Date.parse(p.created_at); return Number.isFinite(a) && Number.isFinite(c) ? (a - c) / 60_000 : null; };
 // One launch, from every look we took at it, whichever version of the checks took each one.
@@ -129,7 +156,7 @@ const board = {
   keep: BOARD_KEEP,
 };
 // A row for the report card says what the first look said. A row for the board also says where the launch sits now.
-const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
+const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, i: imageBy.get(s.pool) ?? undefined, q: sparkFor(s.pool, s.created_at) ?? undefined, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
   o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
 const boardRow = (s) => ({ ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30 });
 const SHOWN_FLAGGED = SINGLE ? 120 : 300;
@@ -198,6 +225,7 @@ function launchFile(s) {
       pulls: o.detail?.pulls ? { removes: num(o.detail.pulls.removes), removed_usd: num(o.detail.pulls.removed_usd), first_remove_min: num(o.detail.pulls.first_remove_min), by_maker: o.detail.pulls.by_maker ?? null } : null })),
     tape, tape_whole: t0?.trades?.first ? !t0.trades.first.truncated && !t0.trades.first.error : null,
     candles: candlesFor(s.pool),
+    image: imageBy.get(s.pool) ?? null,
     limit_early: CONFIG.screener.earlyBuyersMaxShare,
     same_name: sameName(s),
   };
@@ -228,9 +256,17 @@ const teaser = tf?.n && tp?.n ? { verdict: tp.lo > tf.hi ? 'So far, yes.' : tp.h
 const home = landingPage({ board, rows: boardRows.filter((r) => r.g === 'through').slice(0, LANDING_ROWS), hero: heroData, tail: tailBars, tailUnsized, checks: aboutChecks(CONFIG), teaser, ctx });
 const boardHtml = boardPage({ board, rows: boardRows, shownFlagged: SHOWN_FLAGGED, ctx });
 const cardBody = (c) => reportPage({ card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
+// The mark, the tab icon and the hero art.
+function copyImages() {
+  const from = join(here, 'assets', 'img');
+  if (!existsSync(from)) return;
+  mkdirSync(join(out, 'assets', 'img'), { recursive: true });
+  for (const f of readdirSync(from)) copyFileSync(join(from, f), join(out, 'assets', 'img', f));
+}
 if (SINGLE) {
   // Every view in one page. Only launches that have a row on it get their data, in one file beside the page.
   mkdirSync(out, { recursive: true });
+  copyImages();
   const shown = new Set([...boardRows.map((r) => r.p), ...(mainCard ? gradedRecent(mainCard.version).map((r) => r.p) : []), ...(hero ? [hero.pool] : [])]);
   const byPool = new Map(all.map((s) => [s.pool, s]));
   const launches = {}, index = {};
@@ -247,6 +283,7 @@ if (SINGLE) {
   mkdirSync(join(out, 'data', 'launch'), { recursive: true });
   mkdirSync(join(out, 'assets'), { recursive: true });
   for (const f of ['style.css', 'site.css', 'app.js']) copyFileSync(join(here, 'assets', f), join(out, 'assets', f));
+  copyImages();
   const index = {};
   for (const s of withPage) {
     writeFileSync(join(out, 'data', 'launch', `${s.pool}.json`), JSON.stringify(launchFile(s)));
