@@ -32,9 +32,12 @@ const round = (x, d = 3) => (x === null || !Number.isFinite(x) ? null : Number(x
 // One launch's first hour, from its minute candles: [unix seconds of the minute, open, close], one per minute that had
 // a trade. `candles` is null when there is no record; an empty list is a record that says nothing traded.
 //   created, look: unix seconds. Returns null when there is no record to read.
-export function firstHour(candles, created, look) {
+//   until: unix seconds of the moment the money was taken out, when that is known and came after the look. A trade
+//   in an emptied pool is not a holder selling: nobody can sell into it. So the record is read up to that moment only.
+export function firstHour(candles, created, look, until = null) {
   if (!Array.isArray(candles) || !Number.isFinite(created) || !Number.isFinite(look)) return null;
-  const rows = candles.filter((r) => Array.isArray(r) && Number.isFinite(r[0]) && r[2] > 0).sort((a, b) => a[0] - b[0]);
+  const stop = Number.isFinite(until) && until > look ? until : Infinity;
+  const rows = candles.filter((r) => Array.isArray(r) && Number.isFinite(r[0]) && r[2] > 0 && r[0] < stop).sort((a, b) => a[0] - b[0]);
   const end = created + HOUR;
   if (look > end) return null; // a first look after the recorded hour: nothing here is about what came after it
   // The price at the first look: the close of the last minute that began at or before it. Never a later one.

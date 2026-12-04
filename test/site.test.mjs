@@ -89,12 +89,20 @@ test('the site builds from a store, counts what is there, and never prints a hol
     const rowOf = (html, pool) => html.split(`launch.html?p=${pool}`)[1]?.split('</a>')[0] ?? null;
     const placeOf = (pool) => new RegExp(`class="lrow" href="launch\\.html\\?p=${pool}[A]+" data-s="(\\w+)"( hidden)?>`).exec(board)?.slice(1) ?? null;
 
-    // the landing page shows only launches that got through, never more than ten, and says how many there were
+    // the landing page opens with what the site is, and shows the files of launches that got through, and says how many there were
+    assert.match(index, /<h1>.*The record on.*new Solana tokens\..*<\/h1>/);
+    assert.ok(index.includes('Every pool that opens with $10k or comes off a launchpad sale is read two minutes in'));
     assert.match(index, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours\./);
-    assert.equal(index.split('class="lrow brief"').length - 1, 2); // the landing page's rows are the short kind
-    assert.ok(!/class="lrow[^"]*"[^>]*data-s="(flagged|gone|wait|unjudged)"/.test(index));
-    assert.ok(!/In the pool|First buyers hold/.test(index.split('id="latest-rows"')[1].split('</div>')[0])); // the short row leaves those to the launch's page
+    const latest = index.split('id="latest-files"')[1].split('<p class="more">')[0];
+    assert.equal(latest.split('<article class="file">').length - 1, 2);
+    for (const pool of ['PoolPassed', 'PoolHalf']) assert.ok(latest.includes(`launch.html?p=${pool}`), pool);
+    for (const pool of ['PoolFlagged', 'PoolDrained', 'PoolUnknown', 'PoolMissed', 'PoolLateFlag', 'PoolMixed']) assert.ok(!latest.includes(`launch.html?p=${pool}`), pool);
+    // each file answers the same questions, from what the first look read
+    for (const q of ['Who can take the money out', 'Who made it', 'Who bought first']) assert.equal(latest.split(`<dt>${q}</dt>`).length - 1, 2, q);
+    assert.ok(latest.includes('12 wallets in the first minute.'));
     assert.match(index, /href="launches\.html">See all 8 launches</);
+    // eight launches are far too few to make a statement about the record, so none is made
+    assert.ok(!index.includes('What the record shows') && !index.includes('When the money'));
 
     // the full list puts every checked launch in exactly one group
     assert.match(board, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours\./);
@@ -124,15 +132,15 @@ test('the site builds from a store, counts what is there, and never prints a hol
     // every number on a row carries its own label
     assert.ok(rowOf(board, 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('<small class="lbl">In the pool</small>$15k'));
 
-    // with candles on record the example card draws the price: a peak of three times the first trade, a tenth at the end
-    assert.match(index, /price in its first hour/);
-    // 1x is the first trade (the first minute's opening price of 1), so the peak is 3x even though that minute closed at 2
-    assert.match(index, />Peak, 3\.0x</);
-    // The money was taken out at minute 12. Trades in the emptied pool printed prices that mean nothing, so the line
-    // stops before the removal: the last figure shown is the one from minute 5, never the 0.004 from minute 59.
-    assert.match(index, />Money taken out, minute 12</);
-    assert.ok(!/at minute 59</.test(index) && !/0\.00x/.test(index));
-    assert.ok(!index.includes('0.00x'));
+    // the example file is the flagged launch: one wallet could take all the money out, and at minute 12 it did
+    const example = index.split('class="hero-file')[1].split('</article>')[0];
+    assert.ok(example.includes('launch.html?p=PoolFlagged'));
+    assert.ok(example.includes('<dd>One wallet, all of it</dd>'));
+    assert.ok(example.includes('Money taken out at minute 12'));
+    assert.ok(example.includes('flagged, minute 3'));
+    // With candles on record it draws the first hour. Trades in the emptied pool printed prices that mean nothing, so
+    // the line stops before the removal: three points (minutes 0, 3 and 5), never the ones from minutes 12 and 59.
+    assert.equal(/<polyline class="ln" points="([^"]+)"/.exec(example)[1].split(' ').length, 3);
     const pulled = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));
     assert.deepEqual([pulled.candles.length, pulled.candles[0].series, pulled.candles[0].rows.length], [1, 'm1', 5]);
     // only the minute, its opening price and its closing price are published
@@ -147,8 +155,13 @@ test('the site builds from a store, counts what is there, and never prints a hol
     // the site speaks about the product, never as "we": no page and no script text says we, our or us
     const said = (html) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'");
     for (const [file, html] of pages(out)) assert.equal(/\b(we|our|ours|us)\b/i.exec(said(html))?.[0] ?? null, null, `${file} says "we"`);
-    const script = readFileSync(new URL('../site/assets/app.js', import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n').replace(/\/\/ [^\n]*/g, '');
-    assert.equal(/\b(we|our|ours|us)\b/i.exec(script)?.[0] ?? null, null, 'the page script says "we"');
+    for (const name of ['app.js', 'card.js']) {
+      const script = readFileSync(new URL(`../site/assets/${name}`, import.meta.url), 'utf8').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n').replace(/\/\/ [^\n]*/g, '');
+      assert.equal(/\b(we|our|ours|us)\b/i.exec(script)?.[0] ?? null, null, `${name} says "we"`);
+    }
+    // the builders' section sits on the agents page, with the feed it talks about
+    assert.ok(readFileSync(join(out, 'agents.html'), 'utf8').includes('Test it against the record.'));
+    assert.ok(!index.includes('Test it against the record.'));
 
     // the report card counts the two graded launches and leaves the third as waiting
     const card = readFileSync(join(out, 'report-card.html'), 'utf8');
@@ -163,6 +176,60 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.deepEqual([blind.status, blind.looks[0].checks.early_buyers.state, blind.outcomes.length, blind.tape.length], ['unknown', 'unread', 0, 0]);
     const index2 = JSON.parse(readFileSync(join(out, 'data', 'index.json'), 'utf8'));
     assert.equal(index2.MintPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA, 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('with enough launches on record, the landing page says what the record shows, counts and misses included', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-site-'));
+  try {
+    const A = (tag, i) => `${tag}${String(i).padStart(2, 'A')}`.padEnd(44, 'A');
+    const path = store(dir, (db) => {
+      db.tickPut({ at: '2026-12-03T20:00:00.000Z', pages: 2, seen: 40, fresh: 3, admitted: 3, snapshots: 3, errors: 0, capped: false, note: null });
+      const six = (pool, createdAt, o) => db.outcomePut({ pool, horizon: 'h6', version: cfg.outcomes.version, at: new Date(Date.parse(createdAt) + 6 * 3_600_000).toISOString(), age_min: 360, late: false, ...o, detail: o.detail ?? {} });
+      for (let i = 0; i < 40; i++) {
+        const pool = A('Pool', i), createdAt = new Date(Date.parse('2026-12-03T08:00:00Z') + i * 60_000).toISOString();
+        if (i < 34) {
+          // one wallet could take the money out: flagged at minute 3, emptied at minute 10
+          launch(db, { pool, mint: A('Mint', i), name: `T${i}`, createdAt, change: (p) => { p.lp = { ...p.lp, mint_supply: '1000', holder_balance: '1000' }; return p; } });
+          // In one of them a little had already been taken out at minute 2, before the look at minute 3. The record
+          // keeps only that first minute, so the pull that followed has no minute of its own.
+          six(pool, createdAt, { class: 'emptied', cause: 'pulled', money_ratio: 0, price_ratio: 1, detail: { pulls: { removes: i === 0 ? 2 : 1, removes_after_first_look: 1, removed_usd: 15000, first_remove_min: i === 0 ? 2 : 10, by_maker: true } } });
+        } else {
+          // clean at the first look: three still trading, two sold down, and one emptied in a way the record cannot tell
+          launch(db, { pool, mint: A('Mint', i), name: `T${i}`, createdAt });
+          // One of the sold-down pools had a small removal at minute 5 along the way. It was not pulled, and is not counted as if it were.
+          six(pool, createdAt, i < 37 ? { class: 'standing', cause: null, money_ratio: 1.1, price_ratio: 1 }
+            : i === 37 ? { class: 'emptied', cause: 'sold-out', money_ratio: 0.02, price_ratio: 0.01, detail: { pulls: { removes: 1, removes_after_first_look: 1, removed_usd: 40, first_remove_min: 5, by_maker: false } } }
+            : i === 38 ? { class: 'emptied', cause: 'sold-out', money_ratio: 0.02, price_ratio: 0.01 } : { class: 'emptied', cause: 'unread', money_ratio: 0.01, price_ratio: 0.01 });
+        }
+      }
+    });
+    const out = join(dir, 'dist');
+    const r = build(path, out);
+    assert.equal(r.status, 0, r.stderr);
+    const index = readFileSync(join(out, 'index.html'), 'utf8');
+    const text = index.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
+    // 37 of 40 had lost their money at six hours; 34 of those 37 had it taken out
+    assert.ok(index.includes('<p class="fig">9<small>in 10</small></p><p class="say">had lost their money six hours after the pool opened.</p>'));
+    assert.ok(text.includes('37 of the 40 launches old enough to grade. 3 were still trading.'));
+    assert.ok(text.includes("34 of 37. 2 were sold down, and for 1 the record can't tell which."));
+    assert.ok(!text.includes('The rest were sold down'));
+    // the flag came at minute 3 and the first money left at minute 10: seven minutes. The one that had a removal
+    // before the look is not timed, and is said so.
+    assert.ok(index.includes('<p class="fig">7<small>minutes</small></p>'));
+    assert.ok(text.includes("A flag came first in 33 of 33. 0 weren't flagged in time. In 1 more, money had started leaving before the first look, so it isn't timed."));
+    // 34 of 40 were flagged: most, and the page says a flag alone says little
+    assert.ok(text.includes('Most launches get a flag at some point, so a flag alone says little.'));
+    // when the money was taken out, with the first look marked; no claim about the price without the trades to count
+    assert.ok(text.includes('When the money starts to leave'));
+    assert.ok(!text.includes("The price doesn't warn you"));
+    assert.ok(text.includes('First look, minute 3.0'));
+    assert.ok(text.includes('In half of the launches where it was taken out, the first of it left within 10 minutes.'));
+    // only launches whose money was taken out are on the chart: the sold-down pool's small removal at minute 5 is not
+    assert.ok(text.includes('34 launches whose money was taken out; in 34 the first of it left inside the first hour.'));
+    assert.equal(index.split('class="gbar').length - 1, 61);
+    assert.ok(index.includes('<title>Minute 10: 33 pools</title>') && index.includes('<title>Minute 2: 1 pool</title>') && index.includes('<title>Minute 5: 0 pools</title>'));
+    assert.ok(!/\bundefined\b|\bNaN\b|>null</.test(index));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

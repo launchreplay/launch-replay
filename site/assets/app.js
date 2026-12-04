@@ -76,20 +76,25 @@
   document.addEventListener('error', (e) => { if (e.target?.classList?.contains('ti')) e.target.remove(); }, true);
   for (const img of document.querySelectorAll('img.ti')) { if (img.complete) { if (img.naturalWidth > 0) picOk(img); else img.remove(); } }
 
-  // ---- search by token or pool address
-  $('#search')?.addEventListener('submit', async (e) => {
+  // ---- search by token or pool address: the box in the top bar, and the bigger one that opens the landing page
+  // A note that was hidden goes back to hidden once a lookup works; one that holds a standing line gets it back.
+  const lookUp = (form, input, note) => form?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const v = $('#searchinput').value.trim(), note = $('#searchnote');
+    const v = input.value.trim();
     if (!v) return;
+    note.dataset.idle ??= note.hidden ? '' : note.textContent;
+    const settle = () => { if (note.dataset.idle) note.textContent = note.dataset.idle; else note.hidden = true; };
     try {
       const index = await loadIndex();
-      if (Object.hasOwn(index, v)) { note.hidden = true; goLaunch(index[v]); return; }
+      if (Object.hasOwn(index, v)) { settle(); goLaunch(index[v]); return; }
       if (!ADDRESS.test(v)) note.textContent = 'That isn\'t a Solana address. Paste the token\'s address: the long string of letters and numbers.';
-      else if (API) { note.hidden = true; location.href = `launch.html?a=${encodeURIComponent(v)}`; return; }
+      else if (API) { settle(); location.href = `launch.html?a=${encodeURIComponent(v)}`; return; }
       else note.textContent = 'No page for that address. Pages stay up for two days, or longer if the launch wasn\'t flagged.';
     } catch { note.textContent = 'Couldn\'t load the launches. Try again in a moment.'; }
     note.hidden = false;
   });
+  lookUp($('#search'), $('#searchinput'), $('#searchnote'));
+  lookUp($('#lookup'), $('#lookupinput'), $('#lookup-note'));
 
   // ---- the board's filters
   const filters = $('#filters');
@@ -397,12 +402,10 @@
     const status = late ? lastLook.status : d.status;
     const pill = status === 'flagged' ? `<span class="pill flag">${late ? 'Flagged' : `Flagged at minute ${minute(d.flagged_min)}`}</span>` : status === 'passed' ? '<span class="pill solid">No red flags</span>' : '<span class="pill fence">Couldn\'t check everything</span>';
     const onPad = d.born?.minutes_on_curve ?? null;
-    // The wallet that made the pool, and what the record held about it when the first look was taken.
-    const mk = d.maker && typeof d.maker.w === 'string' ? d.maker : null;
-    const mkWho = mk ? `<span class="addr">${esc(mk.w.slice(0, 4))}…${esc(mk.w.slice(-4))}</span>` : '';
-    const mkPast = !mk || mk.pools_before === null ? '' : mk.pools_before === 0 ? ' It was that wallet\'s first pool on record.'
-      : ` That wallet had made ${mk.pools_before} pool${mk.pools_before === 1 ? '' : 's'} before this one${mk.pulls_before ? `, and was on record taking the money out of ${mk.pulls_before}` : ''}.`;
-    const born = d.born?.route === 'curve' ? `Before this pool opened, the token sold on a launchpad${onPad !== null && onPad >= 1 ? ` for ${onPad >= 90 ? `${Math.round(onPad / 60)} hours` : `${Math.round(onPad)} minutes`}` : ''}.` : d.born?.route === 'direct' ? `A wallet created the pool${mk ? ` (${mkWho})` : ''}.${mkPast}` : '';
+    // Who made the pool, and that wallet's record, are in the file card beside the readings.
+    const born = d.born?.route === 'curve' ? `Before this pool opened, the token sold on a launchpad${onPad !== null && onPad >= 1 ? ` for ${onPad >= 90 ? `${Math.round(onPad / 60)} hours` : `${Math.round(onPad)} minutes`}` : ''}.` : '';
+    // The launch's file: who can take the money out, who made it, who bought first. Drawn by the same script as the lists.
+    const fileCard = window.LR_CARD ? `<section class="card filetop"><h3>${late ? 'What this read found' : `What was read at minute ${minute(first.min)}`}</h3>${window.LR_CARD.answers(d, { like: false })}</section>` : '';
     // Which of the token's pools this is. The checks about first buyers only mean something in its first pool.
     const whichPool = !late ? '' : d.launch_pool ? (d.pools_listed > 1 ? `It trades in ${d.list_full ? '20 or more' : d.pools_listed} pools. This is the first.` : '')
       : d.first_pool === 'no' ? 'This isn\'t the token\'s first pool.'
@@ -466,6 +469,7 @@
       <div class="t-head"><span class="av">${esc(d.name.charAt(0).toUpperCase())}${typeof d.image === 'string' && /^(https:\/\/(assets\.geckoterminal\.com|coin-images\.coingecko\.com)\/[\w\-./~]+|assets\/tok\/[\w.]+)$/.test(d.image) ? `<img class="ti" src="${esc(d.image)}" alt="" decoding="async" referrerpolicy="no-referrer">` : ''}</span>
         <div><h2>${esc(d.name)}</h2><p class="meta">Pool opened ${late ? whenYear(d.created_at, latest.at) : when(d.created_at)} on ${esc(VENUES[d.dex] ?? d.dex)}</p></div>${pill}</div>
       <div class="say-wrap"><p class="stamp ${stampCls}"><i aria-hidden="true"></i>${esc(stamp)}</p><p class="say">${esc(sayNow)}</p><p class="lede">${lede}</p>${twins}</div>
+      ${fileCard}
       <div class="t-grid">
         <div class="main-col"><section class="stage">
           <div class="stage-head"><span class="strip-note">${late ? 'This pool\'s first hour, read back' : 'Its first hour, as recorded'}</span><button class="linkbtn" type="button" id="replay">Play it again</button></div>

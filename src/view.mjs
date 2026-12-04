@@ -40,6 +40,13 @@ export function makerView(facts) {
   return b?.maker_is_wallet === true && b.maker ? { w: b.maker, pools_before: num(facts.maker_record?.pools_before), pulls_before: num(facts.maker_record?.pulls_before) } : null;
 }
 
+// The biggest first-minute buyers against the record of earlier launches, as it stood at the look: how many of them
+// had been first-minute buyers before, and how many of five or more launches.
+export function buyersView(facts) {
+  const r = facts?.fingerprint?.repeat;
+  return r ? { checked: num(r.buyers_checked), seen_before: num(r.seen_before), seen_5: num(r.seen_5_or_more), bought_share: num(r.bought_by_seen_before), pools_in_record: num(r.pools_in_record) } : null;
+}
+
 // First-minute trades for the page: [seconds in, dollars, 1 for a buy and 0 for a sell].
 export function tapeOf(rows, createdMs, mint) {
   const tape = [];

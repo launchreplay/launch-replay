@@ -12,7 +12,7 @@ import { BudgetError } from './coingecko.mjs';
 import { deriveFacts } from './features.mjs';
 import { screen, CHECK_ORDER } from './screener.mjs';
 import { candleRows } from './candles.mjs';
-import { lookView, bornView, liquidityView, makerView, tapeOf, whyOf, safeTokenImage, tokenName, minutesIn } from './view.mjs';
+import { lookView, bornView, liquidityView, makerView, buyersView, tapeOf, whyOf, safeTokenImage, tokenName, minutesIn } from './view.mjs';
 
 export const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 // CoinGecko lists a token's pools 20 to a page. A full first page means there may be more, older ones among them.
@@ -281,7 +281,7 @@ export function createLate({ cg, sol, db, cfg, version, logger, now = Date.now, 
         tape: first && !first.error ? tapeOf(first.rows, created * 1000, mint) : [], tape_whole: first ? !first.truncated && !first.error : null,
         candles, image: ti && !ti.is_nsfw ? safeTokenImage(ti.image_url) : null,
         kind: null, like: null, like_rest: null, record_since: null,
-        maker: makerView(facts), limit_early: cfg.screener.earlyBuyersMaxShare, same_name: 1,
+        maker: makerView(facts), buyers: launchPool ? buyersView(facts) : null, limit_early: cfg.screener.earlyBuyersMaxShare, same_name: 1,
         // The token's own pools on CoinGecko's list, launchpad sales left out; whether that list was full; whether the
         // pool read is its first; and a bigger pool, if the one read is not the biggest.
         pools_listed: own.filter((r) => !curve(r)).length, list_full: listFull, launch_pool: launchPool, first_pool: launchPool ? 'yes' : olderListed ? 'no' : 'unknown',

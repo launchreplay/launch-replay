@@ -101,3 +101,20 @@ test('a time that was not observed for some launches is left out of that time\'s
   const o = cohortStats(rows, { minN: 30 }).other;
   assert.deepEqual([o.seen[30], o.seen[55], o.trading[30], o.trading[55]], [60, 30, 1, 1]);
 });
+
+test('a pool whose money was taken out is read up to that moment: trades in the emptied pool are nobody selling', () => {
+  const created = 1_000_000, look = created + 120;
+  // It traded up for ten minutes, the money was taken out at minute 10, and dust trades went on printing junk prices.
+  const candles = [[created + 60, 1, 1], [created + 300, 1, 1.5], [created + 540, 1.5, 2], [created + 660, 2, 0.001], [created + 3000, 0.001, 0.0001]];
+  const whole = firstHour(candles, created, look);
+  assert.equal(whole.trading[30], true); // read to the end, the dust looks like trading
+  assert.ok(whole.last_price < 0.01);
+  const cut = firstHour(candles, created, look, created + 600);
+  assert.equal(cut.trading[5], true);
+  assert.equal(cut.trading[10], false);
+  assert.equal(cut.trading[30], false);
+  assert.equal(cut.stopped_min, 7); // the last real trade, minute 9, seven minutes after the look
+  assert.equal(cut.last_price, 2); // twice the price at the look: it had not fallen first
+  // a removal recorded before the look cuts nothing: its minute is not the pull's
+  assert.deepEqual(firstHour(candles, created, look, created + 60), whole);
+});

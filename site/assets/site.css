@@ -233,3 +233,91 @@ a.srow:hover { background: var(--surface-2); }
 /* the landing page's shorter row */
 @media (min-width: 1101px) { .lrow.brief { grid-template-columns: minmax(0, 1.2fr) 172px minmax(0, 1.1fr) minmax(0, 1.3fr) 16px; } }
 @media (max-width: 1100px) and (min-width: 761px) { .lrow.brief { grid-template-columns: minmax(0, 1.2fr) 150px minmax(0, 1fr) minmax(0, 1.2fr) 16px; } }
+
+/* ---------- the opening: a lookup box, and one launch's file beside it */
+.hero h1 { font-size: clamp(36px, 5.4vw, 58px); line-height: 1; letter-spacing: -0.03em; }
+.lookup { display: flex; gap: 8px; margin-top: 22px; max-width: 520px; }
+.lookup input { flex: 1; min-width: 0; font: inherit; font-size: 16px; color: var(--ink); background: var(--surface); border: 1.5px solid var(--hair); border-radius: 12px; padding: 11px 14px; outline: none; }
+.lookup input:focus { border-color: var(--s-price); }
+.lookup .btn { border-radius: 12px; white-space: nowrap; }
+.lookup-note { font-size: 14px; color: var(--muted); margin-top: 8px; min-height: 1.5em; max-width: 520px; }
+.hero-file { position: relative; min-width: 0; padding-top: 34px; }
+.hero-file .eg { position: absolute; top: 4px; right: 4px; font-size: 13px; color: var(--muted); }
+
+/* ---------- a launch's file */
+.files { display: grid; gap: 52px 18px; margin-top: 56px; }
+@media (min-width: 900px) { .files { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.file { position: relative; background: var(--surface); border: 1px solid var(--hair); border-radius: 0 16px 16px 16px; padding: 16px 16px 14px; min-width: 0; }
+.file .tab { position: absolute; left: -1px; bottom: 100%; margin: 0; background: var(--surface); border: 1px solid var(--hair); border-bottom: 0; border-radius: 10px 10px 0 0; padding: 5px 14px 4px; font-family: var(--display); font-weight: 700; font-size: 17px; line-height: 1.4; letter-spacing: -0.01em; max-width: 78%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file .fmeta { color: var(--muted); font-size: 13.5px; }
+.fas { margin: 10px 0 0; display: grid; }
+.fa { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 2px 10px; padding: 10px 0; border-top: 1px solid var(--hair); }
+.fa dt { grid-column: 2; font-size: 13px; color: var(--muted); }
+.fa dd { grid-column: 2; margin: 0; font-size: 15.5px; line-height: 1.35; font-weight: 500; }
+.fa .gl { grid-row: 1 / span 2; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; margin-top: 2px; }
+.fa .gl.bad { background: var(--stop-wash); color: var(--stop); }
+.fa .gl.ok { background: var(--ok-wash); color: var(--s-price); }
+.fa .gl.unk { background: var(--surface-2); color: var(--muted); }
+.fa .addr { font-family: var(--code); font-size: 0.9em; }
+.marks { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-top: 7px; }
+.marks i { width: 9px; height: 9px; border-radius: 2px; background: var(--neutral-bar); }
+.marks i.x { background: var(--stop); }
+.marks em { font-style: normal; font-size: 12px; color: var(--muted); margin-left: 3px; }
+.meter { display: flex; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; margin-top: 8px; max-width: 260px; }
+.meter i { display: block; height: 100%; background: var(--stop); }
+.meter.two .r5 { background: var(--s-early); }
+.meter.two .r1 { background: var(--s-early); opacity: 0.4; }
+.fhour { margin-top: 4px; border-top: 1px solid var(--hair); padding-top: 12px; }
+.fhour svg { display: block; width: 100%; height: auto; }
+.fhour .ln { fill: none; stroke: var(--s-price); stroke-width: 2; stroke-linejoin: round; }
+.fhour .area { fill: var(--s-price); opacity: 0.1; }
+.fhour .end { stroke: var(--stop); stroke-width: 2; }
+.fhour .flagline { stroke: var(--s-pool); stroke-width: 1; stroke-dasharray: 2 3; }
+.fhour .flagdot { fill: var(--surface); stroke: var(--s-pool); stroke-width: 2.5; }
+.fhour text { font-size: 11.5px; fill: var(--muted); font-family: var(--sans); }
+.fstamp { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 15px; margin-top: 10px; }
+.fstamp i { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--neutral-bar); }
+.fstamp.dead i { background: var(--stop); }
+.fstamp.alive i { background: var(--s-price); }
+.fopen { margin-top: 10px; font-size: 14.5px; }
+.fopen a { color: var(--ink-2); text-underline-offset: 3px; }
+.card .fas { margin-top: 2px; }
+.card .fas .fa:first-child { border-top: 0; }
+
+/* ---------- what the record shows */
+.claims-sec h2, .gap-sec h2 { font-family: var(--display); font-weight: 700; font-size: clamp(26px, 4.2vw, 36px); line-height: 1.08; letter-spacing: -0.02em; }
+.claims { margin-top: 20px; border-top: 1px solid var(--hair); }
+.claims li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px 26px; padding: 20px 0; border-bottom: 1px solid var(--hair); }
+.claims .fig { font-family: var(--display); font-weight: 700; font-size: clamp(44px, 11vw, 68px); line-height: 0.95; letter-spacing: -0.035em; font-variant-numeric: tabular-nums; }
+.claims .fig small { font-size: 0.42em; letter-spacing: -0.01em; font-weight: 650; color: var(--ink-2); margin-left: 4px; }
+.claims .say { font-size: 19px; line-height: 1.35; max-width: 36ch; font-weight: 500; }
+.claims .count { color: var(--muted); font-size: 14px; margin-top: 6px; max-width: 58ch; }
+.claims-sec .fignote a { text-underline-offset: 3px; }
+@media (min-width: 760px) {
+  .claims li { grid-template-columns: minmax(200px, 0.5fr) minmax(0, 1fr); align-items: center; }
+  .claims .count { grid-column: 2; }
+}
+
+/* ---------- when the money was taken out */
+.gap-sec { display: grid; gap: 22px; }
+.gap-sec .lede { margin-top: 12px; max-width: 46ch; }
+.gap-sec .pull { font-family: var(--display); font-weight: 650; font-size: clamp(19px, 3vw, 24px); line-height: 1.22; letter-spacing: -0.015em; max-width: 32ch; margin-top: 18px; }
+.gplot { position: relative; margin-top: 30px; }
+.gplot svg { display: block; width: 100%; height: 180px; }
+.gbar { fill: var(--stop); }
+.gbar.before { fill: var(--neutral-bar); }
+.glook { position: absolute; top: -24px; bottom: 0; border-left: 2px solid var(--s-pool); padding-left: 6px; pointer-events: none; }
+.glook b { font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.gaxis { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); border-top: 1px solid var(--hair); padding-top: 4px; }
+@media (min-width: 860px) { .gap-sec { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 40px; align-items: start; } }
+.build .lede { margin-top: 6px; max-width: 60ch; }
+.meter { gap: 0; }
+figure.gapfig { margin: 0; min-width: 0; }
+/* The landing page opens with its own lookup box, so the one in the top bar steps aside there. */
+body:has(#home:not([hidden])) .mast .search { display: none; }
+/* On a launch's own page the file sits under the headline, above the charts. */
+.filetop { margin-top: 18px; }
+@media (min-width: 900px) {
+  .filetop .fas { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 28px; }
+  .filetop .fas .fa { border-top: 0; }
+}

@@ -1,5 +1,8 @@
 // The pages, as plain template strings. Everything shown comes in as data from build.mjs.
 import { safeTokenImage } from '../src/view.mjs';
+// A launch's file as a card. The same script draws it in the browser, on a launch's own page.
+import './assets/card.js';
+const CARD = globalThis.LR_CARD;
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const usd = (v) => (v === null || v === undefined ? 'not read' : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}m` : v >= 10_000 ? `$${Math.round(v / 1000)}k` : v >= 1000 ? `$${(v / 1000).toFixed(1)}k` : `$${Math.round(v)}`);
@@ -74,7 +77,7 @@ ${body}
     <p>Not financial advice. Built for the Long Tail hackathon (CoinGecko API × Superteam).</p>
   </footer>
 </div>
-${single ? `<script>${single.js}</script>` : '<script src="assets/app.js" defer></script>'}
+${single ? `<script>${single.js}</script>` : '<script src="assets/card.js" defer></script>\n<script src="assets/app.js" defer></script>'}
 </body>
 </html>
 `;
@@ -113,97 +116,15 @@ const sparkCell = (q) => {
 };
 // `brief` is the landing page's row: the name, the first hour, what happened and the call. The money and the first
 // buyers' share are one click away, on the launch's own page and on the full list.
-export const launchRow = (r, limit, hidden = false, brief = false) => `<a class="lrow${brief ? ' brief' : ''}" href="launch.html?p=${esc(r.p)}" data-s="${esc(r.g ?? r.s)}"${hidden ? ' hidden' : ''}>
+export const launchRow = (r, limit, hidden = false) => `<a class="lrow" href="launch.html?p=${esc(r.p)}" data-s="${esc(r.g ?? r.s)}"${hidden ? ' hidden' : ''}>
   <span class="tok">${avatar(r.n, r.i)}<span><span class="nm">${esc(r.n)}</span><br><span class="meta">${when(r.c)}${r.x > 1 ? ` · 1 of ${r.x} with this name` : ''}</span></span></span>
-  ${sparkCell(r.q)}${brief ? '' : `
+  ${sparkCell(r.q)}
   <span class="money"><small class="lbl">In the pool</small>${usd(r.m)}</span>
-  ${ebCell(r, limit)}`}
+  ${ebCell(r, limit)}
   ${outCell(r)}
   <span class="call">${callCell(r)}</span>
   <span class="chev" aria-hidden="true">›</span>
 </a>`;
-
-// The opening frame shows one real launch. With the first hour's candles it draws the price; without them it draws
-// the money in the pool at the times we looked, dashed, because we did not see the pool in between.
-function heroFrame(h) {
-  if (!h) return '';
-  const HMIN = { h1: 60, h6: 360, h24: 1440, d3: 4320, d7: 10080 };
-  const looks = [];
-  for (const l of h.looks) if (l.money !== null && l.min !== null) looks.push({ min: l.min, usd: l.money });
-  for (const o of h.outcomes) if (o.money !== null && o.class !== 'missed') looks.push({ min: HMIN[o.horizon], usd: o.money, end: o });
-  const upTo = looks.filter((p) => p.min <= 61);
-  const first = upTo[0] ?? null, last = upTo[upTo.length - 1] ?? null;
-  const lost = first && last && last !== first && last.usd < first.usd ? 1 - last.usd / first.usd : null;
-  const pull = h.outcomes.find((o) => o.pulls?.first_remove_min !== null && o.pulls?.first_remove_min !== undefined)?.pulls ?? null;
-  const pullAt = pull && pull.first_remove_min > 0 && pull.first_remove_min < 60 ? pull.first_remove_min : null;
-  const flagMin = Math.max(1, Math.round(h.flagged_min));
-  const said = `${esc(tidy(h.why ?? 'It failed a check'))}.`
-    + (pull ? ` Money started leaving the pool at minute ${Math.max(1, Math.round(pull.first_remove_min))}.` : '')
-    + (lost !== null ? ` ${last.end?.horizon === 'h1' ? 'An hour in' : `By minute ${Math.round(last.min)}`}, ${lost > 0.995 ? 'all' : pct(lost)} of the money was gone.` : '');
-  const W = 520, H = 170, x = (m) => 14 + (Math.min(60, Math.max(0, m)) / 60) * (W - 28);
-  const frame = (sub, plot, note) => `<div class="frame" id="frame">
-        <div class="f-head">
-          ${avatar(h.name, h.image)}
-          <span class="who"><b>Example: ${esc(h.name)}</b><small>${sub}</small></span>
-          <span class="pill flag at" style="--at: 0.3s">Flagged at minute ${flagMin}</span>
-        </div>
-        <p class="f-say">${said}</p>
-        <div class="f-plot">${plot}</div>
-        <p class="f-key">${note}</p>
-        <div class="f-foot">
-          <a class="btn quiet" href="launch.html?p=${esc(h.pool)}">Open this launch</a>
-          <span class="credit">Pool data: ${CG}</span>
-        </div>
-      </div>`;
-  const at = (m) => (0.3 + (Math.min(60, Math.max(0, m)) / 60) * 3.1).toFixed(2);
-  const pullTick = pullAt !== null ? `<line x1="${x(pullAt).toFixed(1)}" x2="${x(pullAt).toFixed(1)}" y1="${H - 22}" y2="${H}" style="stroke: var(--stop); stroke-width: 2" vector-effect="non-scaling-stroke"></line>` : '';
-
-  // With candles: the closing price of each minute that had a trade, against the opening price of the first of them.
-  // Between two trades the price did not move, so the line holds level and then steps.
-  const createdSec = Date.parse(h.created_at) / 1000;
-  // A trade in a pool that has already been emptied prints a price that means nothing, so the line stops at the removal.
-  const cs = ((h.candles ?? []).find((c) => c.series === 'm1')?.rows ?? []).map((r) => ({ m: (r[0] - createdSec) / 60, o: r[1], c: r[2] })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61 && (pullAt === null || p.m < pullAt));
-  if (cs.length >= 3) {
-    // 1x is the first trade. When the first minute's own move is huge (a pool that opens far from its price), 1x is the
-    // price after that minute, so the multiples on the chart stay ones a reader can use.
-    const jump = cs[0].c / cs[0].o, late = jump > 20 || jump < 0.05;
-    const base = late ? cs[0].c : cs[0].o, top = Math.max(base, ...cs.map((p) => p.c)) * 1.12, y = (c) => H - 12 - (c / top) * (H - 40);
-    let line = `M${x(cs[0].m).toFixed(1)} ${y(base).toFixed(1)} L${x(cs[0].m).toFixed(1)} ${y(cs[0].c).toFixed(1)}`;
-    for (let i = 1; i < cs.length; i++) line += ` L${x(cs[i].m).toFixed(1)} ${y(cs[i - 1].c).toFixed(1)} L${x(cs[i].m).toFixed(1)} ${y(cs[i].c).toFixed(1)}`;
-    const peak = cs.reduce((a, b) => (b.c > a.c ? b : a)), end = cs[cs.length - 1];
-    // The flag sits at the minute we flagged it, at the last price traded by then.
-    const before = cs.filter((p) => p.m <= h.flagged_min);
-    const flagY = y(before.length ? before[before.length - 1].c : base);
-    const times = (v) => { const k = v / base; return k < 0.01 ? 'under 0.01x' : `${k.toFixed(k >= 10 ? 0 : k >= 1 ? 1 : 2)}x`; };
-    const baseSay = late ? '1x is its price after the first minute.' : cs[0].m <= 1.5 ? '1x is its first trade.' : `1x is its price at minute ${Math.round(cs[0].m)}.`;
-    const plot = `
-          <svg class="f-draw" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Price of ${esc(h.name)} over its first hour: a peak of ${times(peak.c)} at minute ${Math.round(peak.m)}, and ${times(end.c)} at minute ${Math.round(end.m)}. ${baseSay}">
-            <defs><linearGradient id="f-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color: var(--s-price); stop-opacity: 0.3"></stop><stop offset="1" style="stop-color: var(--s-price); stop-opacity: 0.02"></stop></linearGradient></defs>
-            <path d="${line} L${x(end.m).toFixed(1)} ${H} L${x(cs[0].m).toFixed(1)} ${H} Z" fill="url(#f-grad)"></path><path d="${line}" class="f-line"></path>${pullTick}
-          </svg>
-          <span class="f-mark" style="left:${(x(h.flagged_min) / W * 100).toFixed(1)}%; top:${(flagY / H * 100).toFixed(1)}%; --at:${at(h.flagged_min)}s"></span>
-          <span class="f-note" style="left:${Math.min(82, Math.max(18, x(peak.m) / W * 100)).toFixed(1)}%; top:${Math.max(16, y(peak.c) / H * 100 - 4).toFixed(1)}%; --at:${at(peak.m)}s"${pullAt !== null ? ' hidden' : ''}>Peak, ${times(peak.c)}</span>
-          <span class="f-note stop" style="left:${Math.min(86, Math.max(14, x(end.m) / W * 100 - 4)).toFixed(1)}%; top:${Math.max(18, y(end.c) / H * 100 - 6).toFixed(1)}%; --at: 3.4s">${pullAt !== null ? `Money taken out, minute ${Math.round(pullAt)}` : `${times(end.c)} at minute ${Math.round(end.m)}`}</span>`;
-    // When the money was taken out, the chart says so where it happened, and needs no key for multiples.
-    return frame('price in its first hour', plot, pullAt !== null ? 'Red dot: flagged.' : `Red dot: flagged. ${baseSay}`);
-  }
-
-  // Without candles: the money in the pool at our looks.
-  if (upTo.length < 2) return '';
-  const top = Math.max(...upTo.map((p) => p.usd)) * 1.15, y = (u) => H - 12 - (u / top) * (H - 40);
-  const line = upTo.map((p, i) => `${i ? 'L' : 'M'}${x(p.min).toFixed(1)} ${y(p.usd).toFixed(1)}`).join(' ');
-  // Later readings are a share of the money we first saw. In dollars they would carry the SOL price of the first look.
-  const lastSay = last.end ? `${pct(last.usd / first.usd)} of it left at minute ${Math.round(last.min)}` : `${usd(last.usd)} at minute ${Math.round(last.min)}`;
-  const plot = `
-          <svg class="f-draw" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Money in the pool of ${esc(h.name)} at each look in its first hour: ${usd(first.usd)} at minute ${Math.round(first.min)}, then ${esc(lastSay)}">
-            <defs><linearGradient id="f-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color: var(--s-pool); stop-opacity: 0.3"></stop><stop offset="1" style="stop-color: var(--s-pool); stop-opacity: 0.02"></stop></linearGradient></defs>
-            <path d="${line} L${x(last.min).toFixed(1)} ${H} L${x(first.min).toFixed(1)} ${H} Z" fill="url(#f-grad)"></path><path d="${line}" class="f-line pool" stroke-dasharray="5 6"></path>${pullTick}
-          </svg>
-          ${upTo.map((p, i) => `<span class="f-mark${i === 0 ? '' : ' plain'}" style="left:${(x(p.min) / W * 100).toFixed(1)}%; top:${(y(p.usd) / H * 100).toFixed(1)}%; --at:${at(p.min)}s"></span>`).join('')}
-          <span class="f-note" style="left:${Math.min(80, Math.max(20, x(first.min) / W * 100 + 8)).toFixed(1)}%; top:${Math.max(16, y(first.usd) / H * 100 - 5).toFixed(1)}%; --at: 0.5s">${usd(first.usd)} at minute ${Math.round(first.min)}</span>
-          <span class="f-note stop" style="left:${Math.min(84, x(last.min) / W * 100 - 6).toFixed(1)}%; top:${Math.max(18, y(last.usd) / H * 100 - 6).toFixed(1)}%; --at: 3.4s">${esc(lastSay)}</span>`;
-  return frame('money in its pool, first hour', plot, `${pullAt !== null ? 'Red tick: money leaves the pool. ' : ''}Dashed between looks.`);
-}
 
 function tailFigure(tail, floor, unsized = 0) {
   if (tail.length < 5) return '';
@@ -259,23 +180,80 @@ const callKey = () => `<div class="callkey">
       ${CAVEAT}`;
 const CAVEAT = '<p class="caveat">Not a buy signal. Most new tokens lose their money, flagged or not.</p>';
 
-// The landing page: what this is, one real example, ten launches, and whether the screening works.
-export function landingPage({ board, rows, hero, tail, tailUnsized = 0, checks, teaser, proof = null, ctx }) {
-  const limit = ctx.cfg.screener.earlyBuyersMaxShare;
-  const frame = heroFrame(hero);
+// What the whole record shows, as a few counted statements. A statement is only made on 30 launches or more, and
+// each one carries its count. Misses are said beside the hits.
+function claimsSection(c, ctx) {
+  if (!c) return '';
+  const inTen = (k, of) => { const t = Math.round((k / of) * 10); return t >= 1 && t <= 9 ? `${t}<small>in 10</small>` : `${pct(k / of)}`; };
+  const was = (k) => (k === 1 ? 'was' : 'were');
+  const items = [];
+  if (c.six_n >= 30) items.push([inTen(c.six_gone, c.six_n), 'had lost their money six hours after the pool opened.',
+    `${n(c.six_gone)} of the ${n(c.six_n)} launches old enough to grade. ${n(c.six_standing)} ${was(c.six_standing)} still trading.`]);
+  if (c.six_gone >= 30) {
+    // What is left after the pulls: sold down, or emptied in a way the record cannot tell apart.
+    const other = c.six_gone - c.six_taken - c.six_sold;
+    items.push([inTen(c.six_taken, c.six_gone), 'of those had the money taken out by someone.',
+      `${n(c.six_taken)} of ${n(c.six_gone)}. ${n(c.six_sold)} ${was(c.six_sold)} sold down${other > 0 ? `, and for ${n(other)} the record can't tell which` : ''}.`]);
+  }
+  if (c.flagged_first >= 30 && c.lead_median !== null) {
+    const m = Math.max(1, Math.round(c.lead_median)), flaggedShare = c.launches ? c.flagged_any / c.launches : 0;
+    items.push([`${m}<small>minute${m === 1 ? '' : 's'}</small>`, 'is how far ahead the flag came, at the median, when the money was taken out.',
+      `A flag came first in ${n(c.flagged_first)} of ${n(c.timed)}. ${n(c.not_flagged_in_time)} ${c.not_flagged_in_time === 1 ? 'wasn\'t' : 'weren\'t'} flagged in time.${c.untimed ? ` In ${n(c.untimed)} more, money had started leaving before the first look, so ${c.untimed === 1 ? 'it isn\'t' : 'they aren\'t'} timed.` : ''}${flaggedShare >= 0.5 ? ` ${flaggedShare >= 0.9 ? 'Nearly every launch gets' : 'Most launches get'} a flag at some point, so a flag alone says little. What it says is in each launch's file.` : ''}`]);
+  }
+  if (!items.length) return '';
+  return `<section class="claims-sec" id="record">
+      <h2>What the record shows</h2>
+      <ol class="claims">
+${items.map(([fig, say, count]) => `        <li><p class="fig">${fig}</p><p class="say">${say}</p><p class="count">${count}</p></li>`).join('\n')}
+      </ol>
+      <p class="fignote">Counted from every launch checked since ${when(ctx.record_since)}, dead ones included. <a href="report-card.html">See the report card</a></p>
+    </section>`;
+}
+
+// When the first money left the pools that were pulled, minute by minute over the first hour, and where a first look falls.
+function gapSection(g) {
+  if (!g || g.in_first_hour < 30 || g.look_median === null || g.start_median === null) return '';
+  const per = g.per_minute, max = Math.max(...per, 1), W = 610, H = 200;
+  const bars = per.map((v, m) => `<rect class="gbar${m < Math.floor(g.look_median) ? ' before' : ''}" x="${(m * 10 + 1).toFixed(1)}" y="${(H - (v / max) * H).toFixed(1)}" width="8" height="${((v / max) * H).toFixed(1)}"><title>Minute ${m}: ${v} pool${v === 1 ? '' : 's'}</title></rect>`).join('');
+  const lookAt = ((g.look_median * 10) / W) * 100, half = Math.max(1, Math.round(g.start_median));
+  // The heading is a claim, so it is only made when the count carries it: most of the launches that stopped had not fallen first.
+  const nowarn = g.stopped_n >= 30 && g.stopped_above !== null && g.stopped_above !== undefined && g.stopped_above >= 0.5;
+  return `<section class="gap-sec">
+      <div>
+        <h2>${nowarn ? 'The price doesn\'t warn you.' : 'When the money starts to leave'}</h2>
+        <p class="lede">Who can take the money out of a pool is on Solana from its first minute. In half of the launches where it was taken out, the first of it left within ${half} minute${half === 1 ? '' : 's'}.</p>
+        ${nowarn ? `<p class="pull">${n(g.stopped_n)} launches that one wallet could empty stopped trading inside their first hour. In ${pct(g.stopped_above)} of them the last trade was at or above the price at the first look. Trades in a pool that had already been emptied aren't counted.</p>` : ''}
+      </div>
+      <figure class="figure gapfig">
+        <h3>When the money started to leave</h3>
+        <p class="fsub">Pools per minute, over the first hour</p>
+        <div class="gplot">
+          <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Launches whose money was taken out, by the minute the first of it left. In half of them that was within ${half} minute${half === 1 ? '' : 's'}. The first look comes at about minute ${g.look_median.toFixed(1)}.">${bars}</svg>
+          <span class="glook" style="left:${lookAt.toFixed(2)}%"><b>First look, minute ${g.look_median.toFixed(1)}</b></span>
+        </div>
+        <div class="gaxis" aria-hidden="true"><span>pool opens</span><span>15 min</span><span>30 min</span><span>45 min</span><span>60 min</span></div>
+        <p class="fignote">${n(g.pulled)} launches whose money was taken out; in ${n(g.in_first_hour)} the first of it left inside the first hour. Grey bars: before the first look. Pool data: ${CG}.</p>
+      </figure>
+    </section>`;
+}
+
+// The landing page: what this is, one launch's file, what the record shows, and the newest launches that got through.
+export function landingPage({ board, files = [], hero = null, tail, tailUnsized = 0, checks, claims = null, gap = null, ctx }) {
   return `  <main class="view" id="home">
-    <section class="hero${frame ? '' : ' solo'}">
+    <section class="hero${hero ? '' : ' solo'}">
       <div class="hero-art" aria-hidden="true"><img class="art-d" src="assets/img/hero-dark.webp" alt="" loading="lazy" decoding="async"><img class="art-l" src="assets/img/hero-light.webp" alt="" loading="lazy" decoding="async"></div>
       <div>
-        <h1><span class="rl"><span>Who bought first,</span></span><span class="rl"><span>and are they still holding?</span></span></h1>
-        <p class="sub fade" style="--d: 0.3s">Every new Solana token, checked for rug-pull signs two minutes in, then again to see what happened.</p>
-        <div class="cta fade" style="--d: 0.42s">
-          <a class="btn" href="#latest">See the latest launches</a>
-          <a class="btn quiet" href="report-card.html">Does it work?</a>
-        </div>
+        <h1><span class="rl"><span>The record on</span></span><span class="rl"><span>new Solana tokens.</span></span></h1>
+        <p class="sub fade" style="--d: 0.3s">Who made it, what that wallet made before, who bought first, and how it ended. Every pool that opens with ${usd(ctx.cfg.floorUsd)} or comes off a launchpad sale is read two minutes in, kept, and checked again.</p>
+        <form class="lookup fade" id="lookup" style="--d: 0.42s"><input id="lookupinput" type="text" aria-label="Token or pool address" autocomplete="off" spellcheck="false" placeholder="Paste a token address"><button class="btn" type="submit">Look it up</button></form>
+        <p class="lookup-note fade" id="lookup-note" role="status" style="--d: 0.5s">Not a buy signal. Most new tokens lose their money, flagged or not.</p>
       </div>
-      ${frame}
+      ${hero ? `<div class="hero-file fade" style="--d: 0.5s"><p class="eg">One launch's file</p>${CARD.card(hero, { href: `launch.html?p=${hero.pool}`, tag: 'h2' })}</div>` : ''}
     </section>
+
+    ${claimsSection(claims, ctx)}
+
+    ${gapSection(gap)}
 
     <section id="latest">
       <div class="sec-head">
@@ -284,24 +262,11 @@ export function landingPage({ board, rows, hero, tail, tailUnsized = 0, checks, 
         <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span></p>
       </div>
       ${CAVEAT}
-      <div class="board">
-        <div id="latest-rows">
-${rows.map((r) => launchRow(r, limit, false, true)).join('\n')}
-        </div>
-        ${rows.length ? '' : '<p class="empty">Nothing got through in the last 24 hours.</p>'}
-      </div>
+      ${files.length ? `<div class="files" id="latest-files">
+${files.map((d) => CARD.card(d, { href: `launch.html?p=${d.pool}` })).join('\n')}
+      </div>` : '<p class="empty">Nothing got through in the last 24 hours.</p>'}
       <p class="more"><a class="btn quiet" href="launches.html">See all ${n(board.checked)} launches</a></p>
     </section>
-
-    ${proof && proof.six_gone !== null && proof.six_gone !== undefined ? `<section class="figure teaser">
-      <h3>When one wallet could empty the pool, ${pct(proof.six_gone)} of launches had lost their money six hours later.</h3>
-      <p class="lede">${n(proof.six_n)} launches so far.</p>
-      <p class="more"><a class="btn quiet" href="report-card.html">See the report card</a></p>
-    </section>` : teaser ? `<section class="figure teaser">
-      <h3>Does the screening work? ${teaser.verdict}</h3>
-      <p class="lede">An hour later, <b>${n(teaser.fl.k)} of ${n(teaser.fl.n)}</b> flagged launches were still standing (${pct(teaser.fl.rate)}). Of the ones with no red flags, <b>${n(teaser.ps.k)} of ${n(teaser.ps.n)}</b> were (${pct(teaser.ps.rate)}).${teaser.ps.n < 30 ? ` ${n(teaser.ps.n)} is too few to trust yet.` : ''}</p>
-      <p class="more"><a class="btn quiet" href="report-card.html">See the report card</a></p>
-    </section>` : ''}
 
     <details class="how">
       <summary>The nine checks <span>at minute 2, and again 30 to 60 minutes later</span></summary>
@@ -500,6 +465,10 @@ export function agentsPage({ feed, ctx }) {
       <p class="what">Every call, in one file an agent can read.</p>
       <p class="fresh"><span class="live">Updated ${when(ctx.exported_at)}</span><span>${n(feed.calls.length)} calls from the last 24 hours</span></p>
     </div>
+    <section class="figure build">
+      <h3>Building something? Test it against the record.</h3>
+      <p class="lede">Every call and every outcome as JSON, dead launches included. Run a filter over a day of launches and see what it would have kept.</p>
+    </section>
     <div class="a-grid">
       <section class="figure">
         <h3>Latest calls</h3>

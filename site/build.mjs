@@ -14,7 +14,7 @@ import { buildCard } from '../src/card.mjs';
 import { CHECK_ORDER } from '../src/screener.mjs';
 import { lateDoc } from '../src/late.mjs';
 import { kindOf, firstHour, cohortStats } from './cohort.mjs';
-import { lookView, bornView, liquidityView, makerView, tapeOf, whyOf, safeTokenImage, tokenName, minutesIn as minutesBetween } from '../src/view.mjs';
+import { lookView, bornView, liquidityView, makerView, buyersView, tapeOf, whyOf, safeTokenImage, tokenName, minutesIn as minutesBetween } from '../src/view.mjs';
 import { layout, landingPage, boardPage, reportPage, launchShell, aboutChecks, agentsPage } from './pages.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -90,6 +90,11 @@ function sparkFor(pool, created, until = null) {
   return { v: at.map((i) => Math.round((vals[i] / max) * 100)), e: Number((vals[vals.length - 1] / vals[0]).toPrecision(3)) };
 }
 
+// Was the money taken out, at any reading? And the minute the first of it left, when that came after the first look.
+// The record keeps the minute of a pool's first removal of any size. When that one came before the first look, the
+// minute of the pull itself is not on record, and nothing is timed from it.
+const wasPulled = (s) => (outcomesBy.get(s.pool) ?? []).some((o) => o.cause === 'pulled' || o.class === 'pulled');
+const pulledAfterLook = (s) => { const m = removedAt(s); return wasPulled(s) && m !== null && s.first_look_min !== null && m > s.first_look_min ? m : null; };
 const removedAt = (s) => (outcomesBy.get(s.pool) ?? []).map((o) => o.detail?.pulls?.first_remove_min).find((m) => typeof m === 'number' && m > 0) ?? null;
 const minutesIn = (p, at) => minutesBetween(p.created_at, at);
 // One launch, from every look we took at it, whichever version of the checks took each one.
@@ -189,7 +194,8 @@ const drawn = (s) => (candlesFor(s.pool).find((c) => c.series === 'm1')?.rows.le
 // ...and with the removal inside that hour, late enough for the price to have a shape before it.
 const pulledAt = (s) => (outcomesBy.get(s.pool) ?? []).map((o) => o.detail?.pulls?.first_remove_min).find((m) => typeof m === 'number') ?? null;
 const plainStory = (s) => { const m = pulledAt(s); return s.reason === 'liquidity-pullable' && s.outcome?.cause === 'pulled' && drawn(s) && m !== null && m >= 10 && m <= 50; };
-const hero = emptied.sort((a, b) => Number(plainStory(b)) - Number(plainStory(a)) || b.money - a.money)[0] ?? null;
+const hasPast = (s) => (s.first.facts?.maker_record?.pulls_before ?? 0) >= 1;
+const hero = emptied.sort((a, b) => Number(plainStory(b)) - Number(plainStory(a)) || Number(hasPast(b)) - Number(hasPast(a)) || b.money - a.money)[0] ?? null;
 
 // ---------- the long tail: every pool CoinGecko listed in the last three hours, biggest first
 const tailStart = since(3);
@@ -230,10 +236,41 @@ const SIX = { emptied: 'gone', pulled: 'gone', dumped: 'dumped', standing: 'kept
 const cohortRow = (s) => {
   const p = pools.get(s.pool), six = (outcomesBy.get(s.pool) ?? []).find((o) => o.horizon === 'h6') ?? null;
   const b = s.first.facts?.born;
-  return { kind: kindOf(s.first.checks, s.first.facts), hour: firstHour(m1For(s.pool), Date.parse(p.created_at) / 1000, Date.parse(s.first.at) / 1000), kept: s.kept,
+  const created = Date.parse(p.created_at) / 1000, out = pulledAfterLook(s);
+  return { kind: kindOf(s.first.checks, s.first.facts), hour: firstHour(m1For(s.pool), created, Date.parse(s.first.at) / 1000, out === null ? null : created + out * 60), kept: s.kept,
     six: six ? SIX[six.class] ?? null : null, six_removed: six?.cause === 'pulled', maker: b?.maker_is_wallet === true && b.maker ? b.maker : null };
 };
 const cohorts = cohortStats(all.map(cohortRow));
+
+// ---------- what the whole record shows, for the landing page. Every launch on record counts, dead ones included.
+const median = (a) => { const v = [...a].sort((x, y) => x - y); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
+const GONE = new Set(['emptied', 'pulled']);
+const record = all.map((s) => {
+  const outs = outcomesBy.get(s.pool) ?? [], six = outs.find((o) => o.horizon === 'h6') ?? null;
+  const flaggedAt = s.looks.find((l) => l.status === 'flagged') ?? null, p = pools.get(s.pool);
+  return { six: six && !['missed', 'unknown', 'delisted'].includes(six.class) ? six : null, look: s.first_look_min, flag: flaggedAt ? minutesIn(p, flaggedAt.at) : null,
+    pulled: wasPulled(s), start: wasPulled(s) ? removedAt(s) : null }; // start: the minute the first money left a pool that was pulled
+});
+const graded6 = record.filter((r) => r.six), gone6 = graded6.filter((r) => GONE.has(r.six.class));
+const taken6 = (r) => r.six.cause === 'pulled' || r.six.class === 'pulled';
+// Launches whose money was taken out. Timed: the first of it left after the first look, so a flag can be set against it.
+const pulled = record.filter((r) => r.pulled && r.start !== null && r.look !== null);
+const timed = pulled.filter((r) => r.start > r.look), flaggedFirst = timed.filter((r) => r.flag !== null && r.flag < r.start);
+const perMinute = Array(61).fill(0);
+for (const r of pulled) if (r.start <= 60) perMinute[Math.min(60, Math.floor(r.start))]++;
+const claims = {
+  launches: record.length, flagged_any: record.filter((r) => r.flag !== null).length,
+  six_n: graded6.length, six_gone: gone6.length, six_taken: gone6.filter(taken6).length, six_sold: gone6.filter((r) => !taken6(r) && r.six.cause === 'sold-out').length,
+  six_standing: graded6.filter((r) => r.six.class === 'standing').length,
+  timed: timed.length, flagged_first: flaggedFirst.length, not_flagged_in_time: timed.length - flaggedFirst.length, lead_median: median(flaggedFirst.map((r) => r.start - r.flag)),
+  // Money had started leaving before the first look, so the pull has no minute on record and nothing is timed from it.
+  untimed: pulled.length - timed.length,
+};
+// When the first money left the pools that were pulled, minute by minute over the first hour, with the minute of a
+// typical first look.
+const gap = { pulled: pulled.length, in_first_hour: pulled.filter((r) => r.start <= 60).length, per_minute: perMinute, look_median: median(record.map((r) => r.look).filter((m) => m !== null)), start_median: median(pulled.map((r) => r.start)),
+  // Launches one wallet could empty that stopped trading inside their first hour: was the last trade below the first look's price?
+  stopped_n: cohorts.pullable?.stopped_priced ?? null, stopped_above: cohorts.pullable?.stopped_above ?? null };
 
 // ---------- one file per launch that has a page
 const cutoff = since(48);
@@ -262,6 +299,8 @@ function launchFile(s) {
     kind: kindOf(s.first.checks, s.first.facts), like: cohorts[kindOf(s.first.checks, s.first.facts)] ?? null, like_rest: cohorts.rest[kindOf(s.first.checks, s.first.facts)] ?? null, record_since: firstSeen,
     // The wallet that made the pool, and what the record already held about it when the first look was taken.
     maker: makerView(s.first.facts),
+    // The biggest first-minute buyers against the record of earlier launches, as it stood at the first look.
+    buyers: buyersView(s.first.facts),
     limit_early: CONFIG.screener.earlyBuyersMaxShare,
     same_name: sameName(s),
   };
@@ -285,11 +324,11 @@ const feed = {
 rmSync(out, { recursive: true, force: true });
 const heroData = hero ? launchFile(hero) : null;
 const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, versions: cards.map((c) => c.version), current: versions[0] ?? 'not set', api: API };
-// The landing page shows the six newest launches that got through. The full list has its own page.
-const LANDING_ROWS = 6;
-const t1 = mainCard?.horizons?.h1 ?? null, tf = t1?.by_result?.flagged?.standing, tp = t1?.by_result?.passed?.standing;
-const teaser = tf?.n && tp?.n ? { verdict: tp.lo > tf.hi ? 'So far, yes.' : tp.hi < tf.lo ? 'So far, no.' : 'Too early to say.', fl: tf, ps: tp } : null;
-const home = landingPage({ board, rows: boardRows.filter((r) => r.g === 'through').slice(0, LANDING_ROWS), hero: heroData, tail: tailBars, tailUnsized, checks: aboutChecks(CONFIG), teaser, proof: cohorts.pullable, ctx });
+// The landing page shows the files of the three newest launches that got through. The full list has its own page.
+const LANDING_FILES = 3;
+const byPoolAll = new Map(all.map((s) => [s.pool, s]));
+const latestFiles = boardRows.filter((r) => r.g === 'through').slice(0, LANDING_FILES).map((r) => launchFile(byPoolAll.get(r.p)));
+const home = landingPage({ board, files: latestFiles, hero: heroData, tail: tailBars, tailUnsized, checks: aboutChecks(CONFIG), claims, gap, ctx });
 const boardHtml = boardPage({ board, rows: boardRows, shownFlagged: SHOWN_FLAGGED, ctx });
 const cardBody = (c) => reportPage({ card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
 // The mark, the tab icon and the hero art.
@@ -311,15 +350,15 @@ if (SINGLE) {
   writeFileSync(join(out, 'launches.json'), JSON.stringify({ launches, index }));
   writeFileSync(join(out, 'feed.json'), JSON.stringify(feed));
   const css = ['style.css', 'site.css'].map((f) => readFileSync(join(here, 'assets', f), 'utf8')).join('\n');
-  const js = readFileSync(join(here, 'assets', 'app.js'), 'utf8').replace(/<\/script/gi, '<\\/script');
+  const js = ['card.js', 'app.js'].map((f) => readFileSync(join(here, 'assets', f), 'utf8')).join('\n').replace(/<\/script/gi, '<\\/script');
   const hide = (html, id) => html.replace('<main class="view"', `<main class="view" id="${id}" hidden`);
   const body = [home, boardHtml.replace('<main class="view" id="board-page"', '<main class="view" id="board-page" hidden'), hide(mainCard ? cardBody(mainCard) : reportPage({ card: null, others: [], recent: [], ctx }), 'report'), launchShell().replace('<main class="view" id="launch"', '<main class="view" id="launch" hidden'), agentsPage({ feed, ctx }).replace('<main class="view" id="agents"', '<main class="view" id="agents" hidden')].join('\n');
-  writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: who bought first, and are they still holding?', ctx, body, single: { css, js } }));
+  writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: the record on new Solana tokens', ctx, body, single: { css, js } }));
   console.log(`  one-page preview: ${Object.keys(launches).length} launches carried in launches.json`);
 } else {
   mkdirSync(join(out, 'data', 'launch'), { recursive: true });
   mkdirSync(join(out, 'assets'), { recursive: true });
-  for (const f of ['style.css', 'site.css', 'app.js']) copyFileSync(join(here, 'assets', f), join(out, 'assets', f));
+  for (const f of ['style.css', 'site.css', 'card.js', 'app.js']) copyFileSync(join(here, 'assets', f), join(out, 'assets', f));
   copyImages();
   const index = {};
   for (const s of withPage) {
@@ -331,7 +370,7 @@ if (SINGLE) {
     index[d.pool] = d.pool; if (d.mint && !Object.hasOwn(index, d.mint)) index[d.mint] = d.pool;
   }
   writeFileSync(join(out, 'data', 'index.json'), JSON.stringify(index));
-  writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: who bought first, and are they still holding?', ctx, body: home }));
+  writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: the record on new Solana tokens', ctx, body: home }));
   writeFileSync(join(out, 'launches.html'), layout({ page: 'launches', title: 'Launches | Launch Replay', ctx, body: boardHtml }));
   writeFileSync(join(out, 'launch.html'), layout({ page: 'launch', title: 'One launch | Launch Replay', ctx, body: launchShell() }));
   writeFileSync(join(out, 'feed.json'), JSON.stringify(feed));
