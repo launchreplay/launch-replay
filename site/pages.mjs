@@ -29,7 +29,7 @@ const HORIZON_WORDS = { h1: 'an hour later', h6: 'six hours later', h24: 'a day 
 const HORIZON_SHORT = { h1: 'after 1 hour', h6: 'after 6 hours', h24: 'after 1 day', d3: 'after 3 days', d7: 'after 7 days' };
 
 export function outcomeWords(o) {
-  if (!o) return { cls: 'wait', text: 'Too new to grade', small: 'first grade after 1 hour' };
+  if (!o) return { cls: 'wait', text: 'Too new to tell', small: 'checked again after 1 hour' };
   const [h, c, cause, ratio] = o;
   const at = HORIZON_SHORT[h] ?? h;
   const kept = ratio === null || ratio === undefined ? null : ratio > 1.05 ? `${ratio >= 10 ? Math.round(ratio) : ratio.toFixed(1)}x the money it started with` : `${pct(Math.min(ratio, 1))} of its money left`;
@@ -51,7 +51,7 @@ export function layout({ page, title, body, ctx, single = null }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1${single ? '' : ', viewport-fit=cover'}">
 <title>${esc(title)}</title>
-<meta name="description" content="Launch Replay checks new Solana tokens two minutes after they start trading, then goes back to see what happened to each one.">
+<meta name="description" content="Launch Replay checks new Solana tokens two minutes into trading, then checks again to see what happened.">
 <link rel="icon" type="image/png" href="assets/img/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Inter:wght@400;500;600;700&display=swap">
@@ -64,14 +64,13 @@ ${single ? `<style>${single.css}</style>` : '<link rel="stylesheet" href="assets
     <a class="brand" href="index.html"><span class="mk" aria-hidden="true" style="-webkit-mask-image: url(assets/img/mark.png); mask-image: url(assets/img/mark.png)"></span>Launch Replay</a>
     <nav class="nav" aria-label="Pages">${nav('launches', 'launches.html', 'Launches')}${nav('report', 'report-card.html', 'Report card')}${nav('agents', 'agents.html', 'For agents')}</nav>
     <form class="search" id="search"><input id="searchinput" type="text" aria-label="Find a token" autocomplete="off" spellcheck="false" placeholder="Paste a token address"></form>
-    <button class="themebtn" type="button" id="themebtn" aria-label="Switch between light and dark">Light / dark</button>
+    <button class="themebtn" type="button" id="themebtn" aria-label="Switch between light and dark" title="Light or dark">◐</button>
   </header>
   <p class="searchnote" id="searchnote" role="status" hidden></p>
 ${body}
   <footer class="foot">
-    <p>Updated ${when(ctx.exported_at)} · checks ${esc(ctx.current)} · market data: ${CG} · balances read from Solana.</p>
-    <p>Calls and grades by Launch Replay. Not financial advice. A launch with no red flags can still go to zero.</p>
-    <p>Built for the Long Tail hackathon (CoinGecko API × Superteam).</p>
+    <p>Updated ${when(ctx.exported_at)} · checks ${esc(ctx.current)} · market data: ${CG} · balances from Solana.</p>
+    <p>Not financial advice. Built for the Long Tail hackathon (CoinGecko API × Superteam).</p>
   </footer>
 </div>
 ${single ? `<script>${single.js}</script>` : '<script src="assets/app.js" defer></script>'}
@@ -86,7 +85,7 @@ ${single ? `<script>${single.js}</script>` : '<script src="assets/app.js" defer>
 export const CALLS = { passed: 'No red flags', unknown: 'Couldn\'t check everything', flagged: 'Flagged' };
 const callCell = (r) => {
   const said = r.s === 'passed' ? `<span class="pill solid">${CALLS.passed}</span>`
-    : `<span class="pill fence">${CALLS.unknown}</span><span class="why">${r.u?.length ? `${r.u.length} of 9 checks couldn't be read` : 'A check couldn\'t be read'}</span>`;
+    : `<span class="pill fence">${CALLS.unknown}</span><span class="why">${r.u?.length ? `${r.u.length} of 9 checks missing` : 'A check missing'}</span>`;
   if (r.s === 'flagged') return `<span class="pill flag">${CALLS.flagged}${r.fm !== null && r.fm !== undefined ? ` at minute ${Math.max(1, Math.round(r.fm))}` : ''}</span><span class="why">${esc(tidy(r.w ?? 'Failed a check'))}</span>`;
   // Nothing failed a check, but the pool did not keep its money to the second look. The share is rounded down,
   // so a launch just under the line is never shown as on it.
@@ -95,7 +94,7 @@ const callCell = (r) => {
   if (r.g === 'unjudged') return `${said}<span class="why wait">${r.t ? 'The money couldn\'t be compared.' : 'Second look missed.'}</span>`;
   return said;
 };
-const ebCell = (r, limit) => `<span class="ebw"><small class="lbl">First buyers hold · limit ${pct(limit)}</small>${r.h === null || r.h === undefined
+const ebCell = (r, limit) => `<span class="ebw"><small class="lbl">First buyers hold</small>${r.h === null || r.h === undefined
   ? '<span class="eb none">not read</span>'
   : `<span class="eb"><span class="track"><span class="fill" style="width:${Math.min(100, (r.h / (limit * 2)) * 100).toFixed(1)}%"></span><span class="limit"></span></span><span class="pc">${pct(r.h, r.h < 0.1 ? 1 : 0)}</span></span>`}</span>`;
 const outCell = (r) => { const o = outcomeWords(r.o); return `<span class="out ${o.cls}">${o.text}<small>${esc(o.small)}</small></span>`; };
@@ -118,13 +117,15 @@ const sparkCell = (q) => {
   if (!q?.v || q.v.length < 3) return '<span class="spark none"></span>';
   const W = 120, H = 36, last = q.v.length - 1;
   const pts = q.v.map((y, i) => `${(1 + (i / last) * (W - 2)).toFixed(1)},${(H - 2 - (Math.min(100, Math.max(0, y)) / 100) * (H - 5)).toFixed(1)}`).join(' ');
-  return `<span class="spark ${q.e >= 1 ? 'up' : 'down'}"><small class="lbl"><span class="lt">Price in its first hour</span><b>${timesX(q.e)}</b></small><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Price in its first hour, ${timesX(q.e)}"><polygon class="sp-a" points="1,${H} ${pts} ${W - 1},${H}"></polygon><polyline class="sp-l" points="${pts}"></polyline></svg></span>`;
+  return `<span class="spark ${q.e >= 1 ? 'up' : 'down'}"><small class="lbl"><span class="lt">First hour</span><b>${timesX(q.e)}</b></small><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Price in its first hour, ${timesX(q.e)}"><polygon class="sp-a" points="1,${H} ${pts} ${W - 1},${H}"></polygon><polyline class="sp-l" points="${pts}"></polyline></svg></span>`;
 };
-export const launchRow = (r, limit, hidden = false) => `<a class="lrow" href="launch.html?p=${esc(r.p)}" data-s="${esc(r.g ?? r.s)}"${hidden ? ' hidden' : ''}>
-  <span class="tok">${avatar(r.n, r.i)}<span><span class="nm">${esc(r.n)}</span><br><span class="meta">Launched ${when(r.c)}${r.x > 1 ? ` · 1 of ${r.x} tokens with this name` : ''}</span></span></span>
-  ${sparkCell(r.q)}
+// `brief` is the landing page's row: the name, the first hour, what happened and the call. The money and the first
+// buyers' share are one click away, on the launch's own page and on the full list.
+export const launchRow = (r, limit, hidden = false, brief = false) => `<a class="lrow${brief ? ' brief' : ''}" href="launch.html?p=${esc(r.p)}" data-s="${esc(r.g ?? r.s)}"${hidden ? ' hidden' : ''}>
+  <span class="tok">${avatar(r.n, r.i)}<span><span class="nm">${esc(r.n)}</span><br><span class="meta">${when(r.c)}${r.x > 1 ? ` · 1 of ${r.x} with this name` : ''}</span></span></span>
+  ${sparkCell(r.q)}${brief ? '' : `
   <span class="money"><small class="lbl">In the pool</small>${usd(r.m)}</span>
-  ${ebCell(r, limit)}
+  ${ebCell(r, limit)}`}
   ${outCell(r)}
   <span class="call">${callCell(r)}</span>
   <span class="chev" aria-hidden="true">›</span>
@@ -151,7 +152,7 @@ function heroFrame(h) {
   const frame = (sub, plot, note) => `<div class="frame" id="frame">
         <div class="f-head">
           ${avatar(h.name, h.image)}
-          <span class="who"><b>One launch: ${esc(h.name)}</b><small>${sub}</small></span>
+          <span class="who"><b>Example: ${esc(h.name)}</b><small>${sub}</small></span>
           <span class="pill flag at" style="--at: 0.3s">Flagged at minute ${flagMin}</span>
         </div>
         <p class="f-say">${said}</p>
@@ -168,9 +169,13 @@ function heroFrame(h) {
   // With candles: the closing price of each minute that had a trade, against the opening price of the first of them.
   // Between two trades the price did not move, so the line holds level and then steps.
   const createdSec = Date.parse(h.created_at) / 1000;
-  const cs = ((h.candles ?? []).find((c) => c.series === 'm1')?.rows ?? []).map((r) => ({ m: (r[0] - createdSec) / 60, o: r[1], c: r[2] })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61);
+  // A trade in a pool that has already been emptied prints a price that means nothing, so the line stops at the removal.
+  const cs = ((h.candles ?? []).find((c) => c.series === 'm1')?.rows ?? []).map((r) => ({ m: (r[0] - createdSec) / 60, o: r[1], c: r[2] })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61 && (pullAt === null || p.m < pullAt));
   if (cs.length >= 3) {
-    const base = cs[0].o, top = Math.max(base, ...cs.map((p) => p.c)) * 1.12, y = (c) => H - 12 - (c / top) * (H - 40);
+    // 1x is the first trade. When the first minute's own move is huge (a pool that opens far from its price), 1x is the
+    // price after that minute, so the multiples on the chart stay ones a reader can use.
+    const jump = cs[0].c / cs[0].o, late = jump > 20 || jump < 0.05;
+    const base = late ? cs[0].c : cs[0].o, top = Math.max(base, ...cs.map((p) => p.c)) * 1.12, y = (c) => H - 12 - (c / top) * (H - 40);
     let line = `M${x(cs[0].m).toFixed(1)} ${y(base).toFixed(1)} L${x(cs[0].m).toFixed(1)} ${y(cs[0].c).toFixed(1)}`;
     for (let i = 1; i < cs.length; i++) line += ` L${x(cs[i].m).toFixed(1)} ${y(cs[i - 1].c).toFixed(1)} L${x(cs[i].m).toFixed(1)} ${y(cs[i].c).toFixed(1)}`;
     const peak = cs.reduce((a, b) => (b.c > a.c ? b : a)), end = cs[cs.length - 1];
@@ -178,16 +183,17 @@ function heroFrame(h) {
     const before = cs.filter((p) => p.m <= h.flagged_min);
     const flagY = y(before.length ? before[before.length - 1].c : base);
     const times = (v) => { const k = v / base; return k < 0.01 ? 'under 0.01x' : `${k.toFixed(k >= 10 ? 0 : k >= 1 ? 1 : 2)}x`; };
-    const baseSay = cs[0].m <= 1.5 ? '1x is its first trade.' : `1x is its price at minute ${Math.round(cs[0].m)}.`;
+    const baseSay = late ? '1x is its price after the first minute.' : cs[0].m <= 1.5 ? '1x is its first trade.' : `1x is its price at minute ${Math.round(cs[0].m)}.`;
     const plot = `
           <svg class="f-draw" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Price of ${esc(h.name)} over its first hour: a peak of ${times(peak.c)} at minute ${Math.round(peak.m)}, and ${times(end.c)} at minute ${Math.round(end.m)}. ${baseSay}">
             <defs><linearGradient id="f-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color: var(--s-price); stop-opacity: 0.3"></stop><stop offset="1" style="stop-color: var(--s-price); stop-opacity: 0.02"></stop></linearGradient></defs>
             <path d="${line} L${x(end.m).toFixed(1)} ${H} L${x(cs[0].m).toFixed(1)} ${H} Z" fill="url(#f-grad)"></path><path d="${line}" class="f-line"></path>${pullTick}
           </svg>
           <span class="f-mark" style="left:${(x(h.flagged_min) / W * 100).toFixed(1)}%; top:${(flagY / H * 100).toFixed(1)}%; --at:${at(h.flagged_min)}s"></span>
-          <span class="f-note" style="left:${Math.min(82, Math.max(18, x(peak.m) / W * 100)).toFixed(1)}%; top:${Math.max(16, y(peak.c) / H * 100 - 4).toFixed(1)}%; --at:${at(peak.m)}s">Peak, ${times(peak.c)}</span>
-          <span class="f-note stop" style="left:${Math.min(86, Math.max(14, x(end.m) / W * 100 - 4)).toFixed(1)}%; top:${Math.max(18, y(end.c) / H * 100 - 6).toFixed(1)}%; --at: 3.4s">${times(end.c)} at minute ${Math.round(end.m)}</span>`;
-    return frame('its price, first hour', plot, `Red dot: where it was flagged.${pullAt !== null ? ' Red tick: money starts leaving the pool.' : ''} ${baseSay}`);
+          <span class="f-note" style="left:${Math.min(82, Math.max(18, x(peak.m) / W * 100)).toFixed(1)}%; top:${Math.max(16, y(peak.c) / H * 100 - 4).toFixed(1)}%; --at:${at(peak.m)}s"${pullAt !== null ? ' hidden' : ''}>Peak, ${times(peak.c)}</span>
+          <span class="f-note stop" style="left:${Math.min(86, Math.max(14, x(end.m) / W * 100 - 4)).toFixed(1)}%; top:${Math.max(18, y(end.c) / H * 100 - 6).toFixed(1)}%; --at: 3.4s">${pullAt !== null ? `Money taken out, minute ${Math.round(pullAt)}` : `${times(end.c)} at minute ${Math.round(end.m)}`}</span>`;
+    // When the money was taken out, the chart says so where it happened, and needs no key for multiples.
+    return frame('price in its first hour', plot, pullAt !== null ? 'Red dot: flagged.' : `Red dot: flagged. ${baseSay}`);
   }
 
   // Without candles: the money in the pool at our looks.
@@ -204,7 +210,7 @@ function heroFrame(h) {
           ${upTo.map((p, i) => `<span class="f-mark${i === 0 ? '' : ' plain'}" style="left:${(x(p.min) / W * 100).toFixed(1)}%; top:${(y(p.usd) / H * 100).toFixed(1)}%; --at:${at(p.min)}s"></span>`).join('')}
           <span class="f-note" style="left:${Math.min(80, Math.max(20, x(first.min) / W * 100 + 8)).toFixed(1)}%; top:${Math.max(16, y(first.usd) / H * 100 - 5).toFixed(1)}%; --at: 0.5s">${usd(first.usd)} at minute ${Math.round(first.min)}</span>
           <span class="f-note stop" style="left:${Math.min(84, x(last.min) / W * 100 - 6).toFixed(1)}%; top:${Math.max(18, y(last.usd) / H * 100 - 6).toFixed(1)}%; --at: 3.4s">${esc(lastSay)}</span>`;
-  return frame('money in its pool, first hour', plot, `${pullAt !== null ? 'Red tick: money starts leaving. ' : ''}Dashed between looks.`);
+  return frame('money in its pool, first hour', plot, `${pullAt !== null ? 'Red tick: money leaves the pool. ' : ''}Dashed between looks.`);
 }
 
 function tailFigure(tail, floor, unsized = 0) {
@@ -243,7 +249,7 @@ export function aboutChecks(cfg) {
     ['Can someone take the money out of the pool?', `Fails if one wallet can take out ${p(s.lpHeldMaxShare)} or more of the pool's money, or already has.`, 'Solana: pool account, positions · CoinGecko: money in and out of the pool'],
     ['Did one wallet buy up the launchpad sale?', `Some tokens sell on a launchpad before they trade freely. Fails if one wallet came out of that sale with ${p(s.curveWalletMaxShare)} or more of all the tokens.`, 'CoinGecko: trades during the launchpad sale'],
     ['Are the first buyers one group?', 'Fails if several of the first buyers got their money from the same wallet.', 'Solana: first transaction of each wallet'],
-    ['Is it a copy?', `Fails if another token launched under the same name in the last day. Also fails if it uses the name and ticker of one of the ${cfg.listedNames?.top ?? 250} biggest coins and CoinGecko doesn't list it as that coin.`, 'CoinGecko: new pools list, biggest coins by market value · Launch Replay\'s own record'],
+    ['Is it a copy?', `Fails if another token launched under the same name in the last day, or uses the name and ticker of one of the ${cfg.listedNames?.top ?? 250} biggest coins but CoinGecko doesn't list it as that coin.`, 'CoinGecko: new pools list, biggest coins by market value · Launch Replay\'s own record'],
     ['Do the early buyers hold too much?', `Fails if first-minute buyers still hold more than ${p(s.earlyBuyersMaxShare)} of all the tokens.`, 'CoinGecko: first-minute trades · Solana: balances'],
     ['Did the creator buy their own launch?', 'Fails if the creator bought in the first minute.', 'CoinGecko: token info, first-minute trades'],
     ['Did a batch of wallets buy the same amount?', 'Fails if five or more wallets bought the exact same amount.', 'CoinGecko: first-minute trades'],
@@ -254,14 +260,15 @@ export function aboutChecks(cfg) {
 
 // ---------- page 1: launches
 const callKey = () => `<div class="callkey">
-        <p><span class="pill solid">${CALLS.passed}</span> All nine checks came back clean.</p>
-        <p><span class="pill fence">${CALLS.unknown}</span> Nothing failed, but some checks couldn't be read. Treat it as unknown.</p>
-        <p><span class="pill flag">${CALLS.flagged}</span> Failed at least one check.</p>
+        <p><span class="pill solid">${CALLS.passed}</span> All nine checks clean.</p>
+        <p><span class="pill fence">${CALLS.unknown}</span> Nothing failed, but some checks couldn't be read.</p>
+        <p><span class="pill flag">${CALLS.flagged}</span> Failed a check.</p>
       </div>
-      <p class="caveat">None of these is a buy signal. Most new tokens lose their money, including ones with no red flags.</p>`;
+      ${CAVEAT}`;
+const CAVEAT = '<p class="caveat">Not a buy signal. Most new tokens lose their money, flagged or not.</p>';
 
 // The landing page: what this is, one real example, ten launches, and whether the screening works.
-export function landingPage({ board, rows, hero, tail, tailUnsized = 0, checks, teaser, ctx }) {
+export function landingPage({ board, rows, hero, tail, tailUnsized = 0, checks, teaser, proof = null, ctx }) {
   const limit = ctx.cfg.screener.earlyBuyersMaxShare;
   const frame = heroFrame(hero);
   return `  <main class="view" id="home">
@@ -269,7 +276,7 @@ export function landingPage({ board, rows, hero, tail, tailUnsized = 0, checks, 
       <div class="hero-art" aria-hidden="true"><img class="art-d" src="assets/img/hero-dark.webp" alt="" loading="lazy" decoding="async"><img class="art-l" src="assets/img/hero-light.webp" alt="" loading="lazy" decoding="async"></div>
       <div>
         <h1><span class="rl"><span>Who bought first,</span></span><span class="rl"><span>and are they still holding?</span></span></h1>
-        <p class="sub fade" style="--d: 0.3s">Launch Replay checks new Solana tokens for signs of a rug pull, two minutes after they start trading. Then it goes back to see what happened.</p>
+        <p class="sub fade" style="--d: 0.3s">Every new Solana token, checked for rug-pull signs two minutes in, then again to see what happened.</p>
         <div class="cta fade" style="--d: 0.42s">
           <a class="btn" href="#latest">See the latest launches</a>
           <a class="btn quiet" href="report-card.html">Does it work?</a>
@@ -281,27 +288,31 @@ export function landingPage({ board, rows, hero, tail, tailUnsized = 0, checks, 
     <section id="latest">
       <div class="sec-head">
         <h2>Newest launches that got through</h2>
-        <p class="what"><b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches got through in the last 24 hours. Here are the newest ${n(rows.length)}. Got through: no check failed, and at least half the money was still in the pool at the second look.</p>
+        <p class="what"><b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches got through in the last 24 hours. Nothing failed, and at least half the money was still there at the second look.</p>
         <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span></p>
       </div>
-      ${callKey()}
+      ${CAVEAT}
       <div class="board">
         <div id="latest-rows">
-${rows.map((r) => launchRow(r, limit)).join('\n')}
+${rows.map((r) => launchRow(r, limit, false, true)).join('\n')}
         </div>
         ${rows.length ? '' : '<p class="empty">Nothing got through in the last 24 hours.</p>'}
       </div>
       <p class="more"><a class="btn quiet" href="launches.html">See all ${n(board.checked)} launches</a></p>
     </section>
 
-    ${teaser ? `<section class="figure teaser">
+    ${proof && proof.six_gone !== null && proof.six_gone !== undefined ? `<section class="figure teaser">
+      <h3>When one wallet could empty the pool, ${pct(proof.six_gone)} of launches had lost their money six hours later.</h3>
+      <p class="lede">${n(proof.six_n)} launches so far.</p>
+      <p class="more"><a class="btn quiet" href="report-card.html">See the report card</a></p>
+    </section>` : teaser ? `<section class="figure teaser">
       <h3>Does the screening work? ${teaser.verdict}</h3>
       <p class="lede">An hour later, <b>${n(teaser.fl.k)} of ${n(teaser.fl.n)}</b> flagged launches were still standing (${pct(teaser.fl.rate)}). Of the ones with no red flags, <b>${n(teaser.ps.k)} of ${n(teaser.ps.n)}</b> were (${pct(teaser.ps.rate)}).${teaser.ps.n < 30 ? ` ${n(teaser.ps.n)} is too few to trust yet.` : ''}</p>
       <p class="more"><a class="btn quiet" href="report-card.html">See the report card</a></p>
     </section>` : ''}
 
     <details class="how">
-      <summary>How a launch gets checked <span>nine checks, at 2 minutes and again 30 to 60 minutes later</span></summary>
+      <summary>The nine checks <span>at minute 2, and again 30 to 60 minutes later</span></summary>
       <div class="inner">
         <ol class="steps">
 ${checks.map(([q, a, src]) => `          <li><span class="dotk">?</span><span><b class="whatk">${esc(q)}</b><br>${esc(a)}<br><code>${esc(src)}</code></span></li>`).join('\n')}
@@ -339,7 +350,7 @@ export function boardPage({ board, rows, shownFlagged, ctx }) {
         <button class="chip" type="button" data-f="unjudged" aria-pressed="false">Second look missed<span>${n(board.unjudged)}</span></button>` : ''}
         <button class="chip" type="button" data-f="flagged" aria-pressed="false">${CALLS.flagged}<span>${n(board.flagged)}</span></button>
       </div>
-      <p class="keynote"><b>Got through</b> means no check failed, and at least ${pct(board.keep)} of the money was still in the pool at the second look.${board.through ? ` ${n(board.through_passed)} had no red flags. ${n(board.through_unknown)} couldn't be fully checked.` : ''}</p>
+      <p class="keynote"><b>Got through</b> means no check failed, and at least ${pct(board.keep)} of the money was left at the second look.${board.through ? ` ${n(board.through_passed)} had no red flags. ${n(board.through_unknown)} couldn't be fully checked.` : ''}</p>
       ${callKey()}
       <div class="board">
         <div id="rows">
@@ -409,7 +420,7 @@ function endings(card) {
       <p class="fsub">All ${n(g)} graded launches.</p>
       <div class="funnel">${parts.map((x) => `<i style="flex:${x.v}; background:${x.color}" title="${x.label}: ${x.v}"></i>`).join('')}</div>
       <div class="funnel-key">${parts.map((x) => `<span><i style="background:${x.color}"></i>${x.label} <b>${n(x.v)}</b></span>`).join('')}</div>
-      ${pulls?.n ? `<p class="fignote big">In ${n(pulls.n)}, someone took out half or more of the money.${med !== null && pulls.timed ? ` Of the ${n(pulls.timed)} with a known time, half came within ${Math.round(med)} minutes.` : ''}${maker?.n ? ` The wallet that created the pool did it in ${n(maker.k)} of the ${n(maker.n)} that could be traced.` : ''}</p>` : ''}
+      ${pulls?.n ? `<p class="fignote big">In ${n(pulls.n)}, someone took out half or more of the money.${med !== null && pulls.timed ? ` Of the ${n(pulls.timed)} with a known time, half came within ${Math.round(med)} minutes.` : ''}${maker?.n ? ` The pool's creator did it in ${n(maker.k)} of the ${n(maker.n)} that could be traced.` : ''}</p>` : ''}
     </section>`;
 }
 function standardRows(card) {
@@ -442,7 +453,7 @@ export function reportPage({ card, newest, others, recent, ctx }) {
         ${rateBar(CALLS.passed, c.by_result?.passed, 'ok')}
         ${rateBar('All launches', c.all, 'all')}
       </div>
-      <p class="fignote"><b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These rules were set before anything was graded.${c.left_out?.late_first_looks?.n ? ` ${n(c.left_out.late_first_looks.n)} launch${c.left_out.late_first_looks.n === 1 ? ' reached late isn\'t' : 'es reached late aren\'t'} counted.` : ''} The line under each bar shows how far off the figure could be (the 95% range).</p>
+      <p class="fignote"><b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These rules were set before anything was graded.${c.left_out?.late_first_looks?.n ? ` ${n(c.left_out.late_first_looks.n)} launch${c.left_out.late_first_looks.n === 1 ? ' reached late isn\'t' : 'es reached late aren\'t'} counted.` : ''}</p>
     </section>`;
   }).join('\n');
   const later = hs.filter((h) => !card.horizons[h].all.graded).map((h) => HORIZON_WORDS[h].replace(' later', ''));
@@ -452,7 +463,7 @@ export function reportPage({ card, newest, others, recent, ctx }) {
   // The answer first, in a sentence. "Yes" or "no" only when the two ranges don't overlap; otherwise it is too early.
   const fl = main.by_result?.flagged?.standing, ps = main.by_result?.passed?.standing;
   const answer = fl?.n && ps?.n ? `<div class="say-wrap"><p class="say">Does the screening work? ${ps.lo > fl.hi ? 'So far, yes.' : ps.hi < fl.lo ? 'So far, no.' : 'Too early to say.'}</p>
-      <p class="lede">${HORIZON_WORDS[mainH].replace(/^./, (c) => c.toUpperCase())}, <b>${n(fl.k)} of ${n(fl.n)}</b> flagged launches were still standing (${pct(fl.rate)}). Of the ones that passed every check, <b>${n(ps.k)} of ${n(ps.n)}</b> were (${pct(ps.rate)}).${ps.n < 30 ? ` ${n(ps.n)} is too few to trust yet.` : ''}</p></div>` : '';
+      <p class="lede">${HORIZON_WORDS[mainH].replace(/^./, (c) => c.toUpperCase())}, <b>${n(fl.k)} of ${n(fl.n)}</b> flagged launches were still standing (${pct(fl.rate)}). Of those that passed every check, <b>${n(ps.k)} of ${n(ps.n)}</b> were (${pct(ps.rate)}).${ps.n < 30 ? ` ${n(ps.n)} is too few to trust yet.` : ''}</p></div>` : '';
   return `  <main class="view">
     <div class="sec-head">
       <h2>Report card</h2>
@@ -466,7 +477,7 @@ ${sections}
     ${laterNote}
     <section class="figure">
       <h3>Check by check, ${HORIZON_WORDS[mainH]}</h3>
-      <p class="fsub">For each check: how often launches were still standing after failing it (square) and after passing it (dot). If a check works, the square sits left of the dot.</p>
+      <p class="fsub">Share still standing after failing each check (square) and after passing it (dot). If a check works, the square sits left of the dot.</p>
       <div class="rc">
 ${checkRows(main)}
         <div class="rc-axis"><span>0% standing</span><span style="left:50%">50%</span><span style="left:100%">100%</span></div>
@@ -522,7 +533,7 @@ const through = feed.calls.filter((c) => c.place === 'got_through');</pre>
             <span><b>place</b>: got_through, too_new, lost_its_money, second_look_missed or flagged</span>
             <span><b>outcome</b>: the latest grade, once there is one</span>
           </div>
-          <p class="fignote">Launch Replay's calls and grades only. No prices, pool sizes or holder figures. Those are CoinGecko's: get them from the CoinGecko API.</p>
+          <p class="fignote">Launch Replay's calls and grades only. For prices, pool sizes or holder figures, use the CoinGecko API.</p>
         </section>
       </div>
     </div>

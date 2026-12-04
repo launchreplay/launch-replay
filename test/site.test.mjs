@@ -63,7 +63,7 @@ test('the site builds from a store, counts what is there, and never prints a hol
         change: (p) => { p.trades.first = { from: 0, to: 60, pages: 0, truncated: true, error: 500, rows: [] }; p.pool_data = { ...p.pool_data, quote_token_balance: null }; return p; } }));
       // the flagged launch has its first hour's candles on record: up, then down to a tenth
       const c0 = Math.floor(Date.parse('2026-12-03T10:00:00Z') / 1000);
-      db.candlePut({ pool: 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', series: 'm1', at: '2026-12-03T11:03:00.000Z', rows: [[c0, 1, 2, 1, 2, 100], [c0 + 300, 2, 3, 2, 3, 900], [c0 + 720, 3, 3, 0.1, 0.1, 5000], [c0 + 3540, 0.1, 0.1, 0.004, 0.004, 3]] });
+      db.candlePut({ pool: 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', series: 'm1', at: '2026-12-03T11:03:00.000Z', rows: [[c0, 1, 2, 1, 2, 100], [c0 + 180, 2, 2.5, 2, 2.5, 400], [c0 + 300, 2.5, 3, 2.5, 3, 900], [c0 + 720, 3, 3, 0.1, 0.1, 5000], [c0 + 3540, 0.1, 0.1, 0.004, 0.004, 3]] });
       // a launch that failed nothing but had a third of its money left at minute 30 (still over the floor, so no check fails)
       statuses.push(launch(db, { pool: 'PoolDrainedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintDrainedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'DRAINED', createdAt: '2026-12-03T10:40:00Z', sol0: 300, sol30: 100 }));
       // its second look was taken by a newer version of the checks, and found half the money gone: the two looks are still compared
@@ -91,8 +91,9 @@ test('the site builds from a store, counts what is there, and never prints a hol
 
     // the landing page shows only launches that got through, never more than ten, and says how many there were
     assert.match(index, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours\./);
-    assert.equal(index.split('class="lrow"').length - 1, 2);
-    assert.ok(!/class="lrow"[^>]*data-s="(flagged|gone|wait|unjudged)"/.test(index));
+    assert.equal(index.split('class="lrow brief"').length - 1, 2); // the landing page's rows are the short kind
+    assert.ok(!/class="lrow[^"]*"[^>]*data-s="(flagged|gone|wait|unjudged)"/.test(index));
+    assert.ok(!/In the pool|First buyers hold/.test(index.split('id="latest-rows"')[1].split('</div>')[0])); // the short row leaves those to the launch's page
     assert.match(index, /href="launches\.html">See all 8 launches</);
 
     // the full list puts every checked launch in exactly one group
@@ -124,13 +125,16 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.ok(rowOf(board, 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('<small class="lbl">In the pool</small>$15k'));
 
     // with candles on record the example card draws the price: a peak of three times the first trade, a tenth at the end
-    assert.match(index, /its price, first hour/);
+    assert.match(index, /price in its first hour/);
     // 1x is the first trade (the first minute's opening price of 1), so the peak is 3x even though that minute closed at 2
     assert.match(index, />Peak, 3\.0x</);
-    assert.match(index, />under 0\.01x at minute 59</); // never "0.00x"
+    // The money was taken out at minute 12. Trades in the emptied pool printed prices that mean nothing, so the line
+    // stops before the removal: the last figure shown is the one from minute 5, never the 0.004 from minute 59.
+    assert.match(index, />Money taken out, minute 12</);
+    assert.ok(!/at minute 59</.test(index) && !/0\.00x/.test(index));
     assert.ok(!index.includes('0.00x'));
     const pulled = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));
-    assert.deepEqual([pulled.candles.length, pulled.candles[0].series, pulled.candles[0].rows.length], [1, 'm1', 4]);
+    assert.deepEqual([pulled.candles.length, pulled.candles[0].series, pulled.candles[0].rows.length], [1, 'm1', 5]);
     // only the minute, its opening price and its closing price are published
     assert.deepEqual(pulled.candles[0].rows[0], [c0site, 1, 2]);
     // a hostile token name is text on the page, never markup

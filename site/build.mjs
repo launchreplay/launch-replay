@@ -72,11 +72,12 @@ for (const r of q('SELECT pool, packet FROM snapshots ORDER BY id')) {
 }
 // The first hour's price as a shape for a row: up to 31 heights from 0 to 100, and where the hour ended against
 // where it began. The highest minute is always one of the points.
-function sparkFor(pool, created) {
+// `until`: the minute the money was taken out, when known. Prices after it mean nothing and are left out.
+function sparkFor(pool, created, until = null) {
   const c = candlesFor(pool).find((x) => x.series === 'm1');
   if (!c) return null;
   const t0 = Date.parse(created) / 1000;
-  const pts = c.rows.map((r) => ({ m: (r[0] - t0) / 60, o: Number(r[1]), c: Number(r[2]) })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61).sort((a, b) => a.m - b.m);
+  const pts = c.rows.map((r) => ({ m: (r[0] - t0) / 60, o: Number(r[1]), c: Number(r[2]) })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61 && (until === null || p.m < until)).sort((a, b) => a.m - b.m);
   if (pts.length < 5) return null;
   const vals = [pts[0].o, ...pts.map((p) => p.c)], max = Math.max(...vals), N = 30;
   const at = [...new Set(Array.from({ length: N + 1 }, (_, i) => Math.round((i * (vals.length - 1)) / N)))];
@@ -85,6 +86,7 @@ function sparkFor(pool, created) {
   return { v: at.map((i) => Math.round((vals[i] / max) * 100)), e: Number((vals[vals.length - 1] / vals[0]).toPrecision(3)) };
 }
 
+const removedAt = (s) => (outcomesBy.get(s.pool) ?? []).map((o) => o.detail?.pulls?.first_remove_min).find((m) => typeof m === 'number' && m > 0) ?? null;
 const minutesIn = (p, at) => { const a = Date.parse(at), c = Date.parse(p.created_at); return Number.isFinite(a) && Number.isFinite(c) ? (a - c) / 60_000 : null; };
 // One launch, from every look we took at it, whichever version of the checks took each one.
 //   status        what the first look said, or "flagged" if any look flagged it. This is what the report card grades.
@@ -165,7 +167,7 @@ const board = {
   keep: BOARD_KEEP,
 };
 // A row for the report card says what the first look said. A row for the board also says where the launch sits now.
-const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, i: imageBy.get(s.pool) ?? undefined, q: sparkFor(s.pool, s.created_at) ?? undefined, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
+const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, i: imageBy.get(s.pool) ?? undefined, q: sparkFor(s.pool, s.created_at, removedAt(s)) ?? undefined, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
   o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
 const boardRow = (s) => ({ ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30 });
 const SHOWN_FLAGGED = SINGLE ? 120 : 300;
@@ -173,7 +175,12 @@ const boardRows = [...day.filter((s) => s.place !== 'flagged'), ...day.filter((s
 
 // ---------- one launch to open the page with: the biggest pool we flagged in that day that then lost its money
 const emptied = day.filter((s) => s.status === 'flagged' && s.outcome?.class === 'emptied' && s.money !== null && s.flagged_min !== null && s.flagged_min < 15);
-const hero = emptied.sort((a, b) => b.money - a.money)[0] ?? null;
+// ...and whose first hour has enough minutes on record to draw: a pool emptied in its third minute leaves an empty chart.
+const drawn = (s) => (candlesFor(s.pool).find((c) => c.series === 'm1')?.rows.length ?? 0) >= 15;
+// ...and with the removal inside that hour, late enough for the price to have a shape before it.
+const pulledAt = (s) => (outcomesBy.get(s.pool) ?? []).map((o) => o.detail?.pulls?.first_remove_min).find((m) => typeof m === 'number') ?? null;
+const plainStory = (s) => { const m = pulledAt(s); return s.reason === 'liquidity-pullable' && s.outcome?.cause === 'pulled' && drawn(s) && m !== null && m >= 10 && m <= 50; };
+const hero = emptied.sort((a, b) => Number(plainStory(b)) - Number(plainStory(a)) || b.money - a.money)[0] ?? null;
 
 // ---------- the long tail: every pool CoinGecko listed in the last three hours, biggest first
 const tailStart = since(3);
@@ -279,11 +286,11 @@ const feed = {
 rmSync(out, { recursive: true, force: true });
 const heroData = hero ? launchFile(hero) : null;
 const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, versions: cards.map((c) => c.version), current: versions[0] ?? 'not set' };
-// The landing page shows the ten newest launches that got through. The full list has its own page.
-const LANDING_ROWS = 10;
+// The landing page shows the six newest launches that got through. The full list has its own page.
+const LANDING_ROWS = 6;
 const t1 = mainCard?.horizons?.h1 ?? null, tf = t1?.by_result?.flagged?.standing, tp = t1?.by_result?.passed?.standing;
 const teaser = tf?.n && tp?.n ? { verdict: tp.lo > tf.hi ? 'So far, yes.' : tp.hi < tf.lo ? 'So far, no.' : 'Too early to say.', fl: tf, ps: tp } : null;
-const home = landingPage({ board, rows: boardRows.filter((r) => r.g === 'through').slice(0, LANDING_ROWS), hero: heroData, tail: tailBars, tailUnsized, checks: aboutChecks(CONFIG), teaser, ctx });
+const home = landingPage({ board, rows: boardRows.filter((r) => r.g === 'through').slice(0, LANDING_ROWS), hero: heroData, tail: tailBars, tailUnsized, checks: aboutChecks(CONFIG), teaser, proof: cohorts.pullable, ctx });
 const boardHtml = boardPage({ board, rows: boardRows, shownFlagged: SHOWN_FLAGGED, ctx });
 const cardBody = (c) => reportPage({ card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
 // The mark, the tab icon and the hero art.

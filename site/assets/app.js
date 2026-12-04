@@ -145,11 +145,11 @@
     ['curve_holders', 'No one wallet bought up the launchpad sale', (c) => `One wallet came out of the launchpad sale with ${pct(c.value)} of all the tokens`],
     ['linked_buyers', 'The first buyers weren\'t paid for by one wallet', (c) => `${c.value ?? 'Several'} of the first buyers were paid for by the same wallet`],
     ['copy', 'No earlier launch under this name on record', (c) => (c.reason === 'borrowed-name' ? `Uses the name and ticker of ${c.coin}, one of the ${c.top ?? 250} biggest coins, but CoinGecko doesn't list this token as ${c.coin}`
-      : c.value === 1 ? 'This name was launched once already in the day before' : `This name was launched ${c.value} times already in the day before`)],
+      : c.value === 1 ? 'This name had launched once in the day before' : `This name had launched ${c.value} times in the day before`)],
     ['early_buyers', (c) => `First buyers still hold ${pct(c.value)} of all the tokens`, (c) => `First buyers still hold ${pct(c.value)} of all the tokens, over the ${pct(c.limit)} limit`],
     ['creator_bought', 'The creator didn\'t buy in the first minute', () => 'The creator bought their own launch'],
     ['copy_paste_buyers', 'No batch of same-size buys', (c) => `${c.value ?? 'Several'} wallets bought exactly the same amount`],
-    ['mint_freeze', 'No new tokens can be minted, and no wallet can be frozen', () => 'More tokens can be minted, or wallets can be frozen'],
+    ['mint_freeze', 'No new tokens can be minted, and no wallet frozen', () => 'More tokens can be minted, or wallets can be frozen'],
     ['real_money', (c) => `${usd(c.value)} in the pool${c.limit ? `, above the ${usd(c.limit)} minimum` : ''}`, (c) => `Only ${usd(c.value)} of real money in the pool`],
   ];
   const UNREAD = { liquidity_pullable: 'Who can take the money out', curve_holders: 'Who held what after the launchpad sale', linked_buyers: 'Whether the first buyers are one group', copy: 'Whether it copies an earlier name',
@@ -191,7 +191,7 @@
     const last = looks[looks.length - 1];
     const unread = Object.values(last.checks).filter((c) => c && c.state === 'unread').length;
     if (d.status === 'passed' && !unread) return `No red flags at ${looks.length > 1 ? 'either look' : 'the first look'}. That's not a buy signal.`;
-    return `No check failed, but ${unread || 'some'} of the 9 couldn't be read. Treat it as unknown.`;
+    return `No check failed, but ${unread || 'some'} of the 9 couldn't be read.`;
   }
 
   // A small line chart over the times we looked. The points are evenly spaced: the gaps between looks are not to scale.
@@ -214,7 +214,9 @@
   // 1x is the opening price of the first of those minutes. Between trades the price did not move, so the line steps.
   function priceChart(rows, created, looks, pullMin = null) {
     const t0 = Date.parse(created) / 1000;
-    const pts = rows.map((r) => ({ m: (r[0] - t0) / 60, o: Number(r[1]), c: Number(r[2]) })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61).sort((a, b) => a.m - b.m);
+    // A trade in a pool that has already been emptied prints a price that means nothing, so the line stops at the removal.
+    const cut = pullMin !== null && Number.isFinite(pullMin) && pullMin > 0 && pullMin <= 60 ? pullMin : null;
+    const pts = rows.map((r) => ({ m: (r[0] - t0) / 60, o: Number(r[1]), c: Number(r[2]) })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61 && (cut === null || p.m < cut)).sort((a, b) => a.m - b.m);
     if (pts.length < 3) return '';
     const W = CW, H = 170, padL = 14, padR = 14, top = 14, bottom = 24;
     const base = pts[0].o, max = Math.max(base, ...pts.map((p) => p.c)), x = (m) => padL + (Math.min(60, Math.max(0, m)) / 60) * (W - padL - padR), y = (c) => H - bottom - (c / max) * (H - top - bottom);
@@ -226,7 +228,7 @@
     const marks = looks.filter((l) => l.min !== null && l.min <= 60).map((l) => `<line class="head-l" x1="${x(l.min).toFixed(1)}" x2="${x(l.min).toFixed(1)}" y1="${top}" y2="${H - bottom}"></line>`).join('');
     // The minute the money was taken out, when the record has it, and the stretch after the last trade.
     const pulled = pullMin !== null && Number.isFinite(pullMin) && pullMin <= 60 ? `<line class="pull-l" x1="${x(pullMin).toFixed(1)}" x2="${x(pullMin).toFixed(1)}" y1="${top}" y2="${H - bottom}"></line>` : '';
-    const idle = end.m < 55 ? `<line class="idle-l" x1="${x(end.m).toFixed(1)}" x2="${x(60).toFixed(1)}" y1="${y(end.c).toFixed(1)}" y2="${y(end.c).toFixed(1)}"></line><text class="xlabel" x="${x(60).toFixed(1)}" y="${Math.min(H - bottom - 4, y(end.c) + 14).toFixed(1)}" text-anchor="end">no trades after minute ${Math.round(end.m)}</text>` : '';
+    const idle = end.m < 55 ? `<line class="idle-l" x1="${x(end.m).toFixed(1)}" x2="${x(60).toFixed(1)}" y1="${y(end.c).toFixed(1)}" y2="${y(end.c).toFixed(1)}"></line><text class="xlabel" x="${x(60).toFixed(1)}" y="${Math.min(H - bottom - 4, y(end.c) + 14).toFixed(1)}" text-anchor="end">${cut !== null ? `pool emptied at minute ${Math.round(cut)}` : `no trades after minute ${Math.round(end.m)}`}</text>` : '';
     return `<div><div class="strip-head"><span class="lab" style="--k: var(--s-price)">Price in its first hour <span class="hint">${baseSay}</span></span><span class="val">${times(end.c)}</span></div>
       <svg class="draw" viewBox="0 0 ${W} ${H}" role="img" aria-label="Price over the first hour. It peaked at ${times(peak.c)} at minute ${Math.round(peak.m)} and was at ${times(end.c)} at minute ${Math.round(end.m)}. ${baseSay}.">
         <line class="grid-l" x1="${padL}" x2="${W - padR}" y1="${H - bottom}" y2="${H - bottom}"></line>${marks}
@@ -264,17 +266,17 @@
     if (k.stop?.[1] !== null && k.stop?.[1] !== undefined) facts.push(`Half had stopped trading within <b>${k.stop[1]} minutes</b> of the first look${k.stop[0] !== null ? `, and a quarter within ${k.stop[0]}` : ''}.`);
     else if (k.stopped_share !== null && k.stopped_share !== undefined) facts.push(`<b>${whole(k.stopped_share)}</b> had stopped trading before their first hour was over.`);
     if (k.half_gone !== null) facts.push(`<b>${whole(k.half_gone)}</b> of ${N(k.half_n)} had under half their money left by the second look.`);
-    if (k.six_gone !== null) facts.push(`<b>${whole(k.six_gone)}</b> of the ${N(k.six_n)} graded at six hours had lost their money by then${k.six_removed ? `. In ${N(k.six_removed)} of them it was taken out in a removal` : ''}.`);
+    if (k.six_gone !== null) facts.push(`<b>${whole(k.six_gone)}</b> of the ${N(k.six_n)} graded at six hours had lost their money by then${k.six_removed ? `. In ${N(k.six_removed)} of them it was pulled out` : ''}.`);
     // Where trading stopped within the hour: was the price below the first look's when it did? A count, not a return.
     const aside = k.stopped_above === null || k.stopped_above === undefined ? ''
-      : `<p class="lk-aside">Of the ${N(k.stopped_priced)} that stopped trading within their first hour, ${whole(k.stopped_above)} last traded at or above the price at the first look. That is the last trade before trading stopped. Nobody could sell at it afterwards.</p>`;
+      : `<p class="lk-aside">In ${whole(k.stopped_above)} of the ${N(k.stopped_priced)} that stopped trading within the hour, the price hadn't fallen first.</p>`;
     const makers = d.kind === 'pullable' && k.makers > 1 && k.with_maker ? ` The ${N(k.with_maker)} whose maker is a known wallet came from ${N(k.makers)} wallets. One wallet made ${k.top_maker} of them.` : '';
     return `<section class="card like"><h3>Launches read the same way</h3>
       <p class="lk-lead">${N(k.n)} launches${since ? ` since ${since}` : ''} got the same first reading: ${KIND_SAY[d.kind] ?? KIND_SAY.other}.${makers}</p>
-      <p class="lk-head">Still trading after the first look <span class="hint">of the ${N(k.hour_n)} with a minute-by-minute record${a ? ', with every other launch beneath' : ''}</span></p>
+      <p class="lk-head">Still trading after the first look <span class="hint">${N(k.hour_n)} launches${a ? ' · other launches beneath' : ''}</span></p>
       <div class="lk-grid" role="group" aria-label="Share still trading 5, 10, 30 and 55 minutes after the first look, with all launches beside">${cells}</div>
       <ul class="lk-facts">${facts.map((f) => `<li>${f}</li>`).join('')}</ul>${aside}
-      <p class="strip-note">Counted up to ${when(d.exported_at)}, and it changes as more launches are graded. Launches checked are pools that opened with $10k or more, or came off a launchpad sale. A launch that died in its first minutes counts as stopped${k.no_hour_record ? `; ${N(k.no_hour_record)} with no minute-by-minute record yet are left out of the trading figures` : ''}. "Still trading" means a trade in that minute or later in the pool's first hour.</p></section>`;
+      <details class="fine"><summary>How this is counted</summary><p class="strip-note">Counted up to ${when(d.exported_at)}, and it changes as more launches are graded. Launches checked are pools that opened with $10k or more, or came off a launchpad sale. A launch that died in its first minutes counts as stopped${k.no_hour_record ? `; ${N(k.no_hour_record)} with no minute-by-minute record yet are left out of the trading figures` : ''}. "Still trading" means a trade in that minute or later in the pool's first hour.</p></details></section>`;
   }
 
   function tapeChart(tape, whole) {
@@ -319,8 +321,8 @@
     const mkPast = !mk || mk.pools_before === null ? '' : mk.pools_before === 0 ? ' It was that wallet\'s first pool on record.'
       : ` That wallet had made ${mk.pools_before} pool${mk.pools_before === 1 ? '' : 's'} before this one${mk.pulls_before ? `, and was on record taking the money out of ${mk.pulls_before}` : ''}.`;
     const born = d.born?.route === 'curve' ? `Before this pool opened, the token sold on a launchpad${onPad !== null && onPad >= 1 ? ` for ${onPad >= 90 ? `${Math.round(onPad / 60)} hours` : `${Math.round(onPad)} minutes`}` : ''}.` : d.born?.route === 'direct' ? `A wallet created the pool${mk ? ` (${mkWho})` : ''}.${mkPast}` : '';
-    const lede = [callLine(d, d.looks), first.money !== null ? `<b>${usd(first.money)}</b> in the pool at the first look, ${mins(first.min)} in.` : '', born].filter(Boolean).join(' ');
-    const twins = d.same_name > 1 ? `<p class="caveat">${d.same_name} different tokens launched under the name ${esc(d.name)}. Check the address below before acting on this page.</p>` : '';
+    const lede = [callLine(d, d.looks), first.money !== null ? `<b>${usd(first.money)}</b> in the pool at the first look.` : '', born].filter(Boolean).join(' ');
+    const twins = d.same_name > 1 ? `<p class="caveat">${d.same_name} different tokens have used the name ${esc(d.name)}. This page is about the one at the address below.</p>` : '';
 
     // money in the pool at each time we looked
     const money = [];
@@ -377,15 +379,15 @@
           ${candles ? priceChart(candles.rows, d.created_at, d.looks, pullMin) : ''}
           ${money.length ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-pool)">Money in the pool <span class="hint">at each look</span></span><span class="val">${money.length > 1 ? `${money[0].short ?? money[0].say} → ${money[money.length - 1].short ?? money[money.length - 1].say}` : money[0].short ?? money[0].say}</span></div>
             ${looksChart(money, { color: 'var(--s-pool)', label: 'Money in the pool at each look' })}
-            <p class="strip-note">The SOL or dollars in the pool. Dotted between looks. Pool data: ${CG}.</p></div>` : ''}
+            <p class="strip-note">Dotted between looks. Pool data: ${CG}.</p></div>` : ''}
           ${heldRead(first) ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">What the first buyers still hold <span class="hint">share of all the tokens · limit ${pct(limit)}</span></span><span class="val">${first.early_buyers ?? ''}${first.early_buyers !== null ? ' wallets' : ''}</span></div>
             ${heldRead(first) ? ebBar(`At minute ${minute(first.min)}`, first.held, limit) : ''}${t30 && t30 !== first && heldRead(t30) ? ebBar(`At minute ${minute(t30.min)}`, t30.held, limit) : ''}
             <p class="strip-note">${heldRead(first) ? 'Holdings read from Solana.' : 'Couldn\'t read what they still hold.'} The mark is the ${pct(limit)} limit.</p></div>` : ''}
           ${tapeChart(d.tape ?? [], d.tape_whole)}
         </section>${likePanel(d)}</div>
         <div class="side">
-          <section class="card"><h3>Every reading, newest first</h3><p class="lk-lead">A reading can change as a launch goes on. Earlier ones stay as they were.</p><ol class="rail">${proof.map((li, i) => li.replace('<li', `<li style="--i:${i}"`)).join('')}</ol><p class="strip-note">Still standing: kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour.</p></section>
-          <section class="card"><h3>The checks${latest !== first ? `, at minute ${minute(latest.min)}` : ''}</h3><ul class="checklist">${checks}</ul>${/class="na"/.test(checks) ? '<p class="strip-note">A check that doesn\'t apply counts neither for it nor against it.</p>' : ''}</section>
+          <section class="card"><h3>Every reading, newest first</h3><p class="lk-lead">New readings are added as it goes on. Old ones stay as they were.</p><ol class="rail">${proof.map((li, i) => li.replace('<li', `<li style="--i:${i}"`)).join('')}</ol><details class="fine"><summary>What "still standing" means</summary><p class="strip-note">It kept over a tenth of its money, nobody pulled half, the price is above a fifth of the start, and it had at least five trades in the last hour.</p></details></section>
+          <section class="card"><h3>The checks${latest !== first ? `, at minute ${minute(latest.min)}` : ''}</h3><ul class="checklist">${checks}</ul>${/class="na"/.test(checks) ? '<p class="strip-note">A check that doesn\'t apply counts neither way.</p>' : ''}</section>
         </div>
       </div>
       <section class="about">
@@ -394,7 +396,7 @@
           <div><dt>Pool address</dt><dd><span class="addr">${esc(d.pool)}</span></dd></div>
 
         </dl>
-        <p class="claim">Not financial advice. A launch with no red flags can still go to zero. Market data: ${CG}. Balances from Solana. Call and grades by Launch Replay.</p>
+        <p class="claim">Not financial advice. Market data: ${CG}. Balances from Solana.</p>
       </section>`;
     // Play it: the charts draw in, the bars grow, and the timeline arrives in order. Afterwards the class comes off,
     // so nothing is ever left part-drawn.
