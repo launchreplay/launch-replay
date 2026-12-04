@@ -177,6 +177,23 @@ export const CONFIG = {
     bigWinnerUsd: 100_000, // "has realized at least this much profit"
   },
 
+  // A late read: the same nine checks, made when someone asks about a token that never had a first look (late.mjs).
+  // It is never stored as a look, never graded, and never changes a version of the checks.
+  // One costs about 10 CoinGecko calls, and up to 25 with a long launchpad sale, so the day's counts and the page
+  // limits keep it out of the watching's way.
+  late: {
+    perDay: 150, // late reads made in one UTC day, whoever asked
+    asksPerDay: 600, // addresses looked up in a day, most of which lead to no read (two or three calls each)
+    perCallerPerHour: 6, queueMax: 4, // one caller's share, and how many may wait in line
+    refreshHours: 6, // a token read this recently is shown as it was read, not read again
+    minAgeSec: 180, // younger than this, the first minute is not settled yet
+    curvePages: 4, // pages of a launchpad sale read (the watching reads up to 10)
+    curvePagesPerDay: 600, // counted apart from the watching's own allowance for launchpad sales
+    traceBudgetMs: 8_000, // Solana time spent on who paid for the first buyers' wallets
+    looksKept: 8, // earlier late reads of the same pool shown with the newest
+    noneKeepMin: 10, // "nothing at that address" is remembered this long, so it is not asked again and again
+  },
+
   budget: {
     coingeckoHardStop: 420_000, // of the 500k on the key; the client refuses to call past this
     coingeckoWarn: 320_000,

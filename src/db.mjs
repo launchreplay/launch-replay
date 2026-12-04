@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS outcomes (
 CREATE TABLE IF NOT EXISTS candles (
   pool TEXT NOT NULL, series TEXT NOT NULL, at TEXT NOT NULL, rows TEXT NOT NULL, note TEXT, PRIMARY KEY(pool, series)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS late_looks (id INTEGER PRIMARY KEY, pool TEXT NOT NULL, mint TEXT, at TEXT NOT NULL, doc TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS late_looks_pool ON late_looks(pool, id);
+CREATE INDEX IF NOT EXISTS late_looks_mint ON late_looks(mint);
 CREATE TABLE IF NOT EXISTS ticks (
   id INTEGER PRIMARY KEY, at TEXT NOT NULL, pages INTEGER, seen INTEGER, fresh INTEGER,
   admitted INTEGER, snapshots INTEGER, errors INTEGER, capped INTEGER, note TEXT
@@ -159,6 +162,16 @@ export function openDb(file) {
       LEFT JOIN outcomes o ON o.pool = s.pool AND o.horizon = ?1 AND o.version = ?2
       LEFT JOIN screens t ON t.pool = s.pool AND t.stage = 't30' AND t.screener_version = s.screener_version
       WHERE s.stage = 't0' AND s.screener_version = ?3`),
+    latePut: db.prepare('INSERT INTO late_looks(pool, mint, at, doc) VALUES(?, ?, ?, ?)'),
+    lateFor: db.prepare('SELECT at, doc FROM (SELECT id, at, doc FROM late_looks WHERE pool = ? ORDER BY id DESC LIMIT ?) ORDER BY id'),
+    // By pool address: that pool. By token address: the pool a read of the token itself chose, never one that was
+    // only ever read because someone pasted that pool's own address.
+    latePoolOf: db.prepare(`SELECT pool FROM late_looks WHERE pool = ?1 OR (mint = ?1 AND json_extract(doc, '$.asked_pool') = 0)
+      ORDER BY (pool = ?1) DESC, id DESC LIMIT 1`),
+    latePools: db.prepare('SELECT DISTINCT pool FROM late_looks'),
+    // A pool, or a token's newest pool, that has a look of its own on record.
+    lookedPool: db.prepare(`SELECT p.pool FROM pools p WHERE (p.pool = ?1 OR p.mint = ?1) AND EXISTS (SELECT 1 FROM screens s WHERE s.pool = p.pool)
+      ORDER BY (p.pool = ?1) DESC, p.created_at DESC LIMIT 1`),
     pendingT0: db.prepare(`SELECT pool, mint, quote_mint, dex, name, created_at FROM pools p
       WHERE admitted = 1 AND first_seen_at >= ?
         AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.stage = 't0')
@@ -275,6 +288,24 @@ export function openDb(file) {
     },
     // Which of these wallets made an earlier pool or are on record pulling one.
     operatorsAmong: (wallets, pool, createdIso, at) => q.operators.all(JSON.stringify(wallets), pool, createdIso, at).map((r) => r.w),
+
+    // Late reads: made when someone asks about a pool that never had a look. Kept apart from the looks, and never graded.
+    latePut: (x) => { q.latePut.run(x.pool, x.mint ?? null, x.at, JSON.stringify(x.doc)); },
+    // The newest `limit` late reads of one pool, oldest first.
+    lateFor: (pool, limit = 8) => q.lateFor.all(pool, Math.max(1, Math.floor(limit))).map((r) => ({ at: r.at, doc: JSON.parse(r.doc) })),
+    latePoolOf: (address) => q.latePoolOf.get(address)?.pool ?? null,
+    latePools: () => q.latePools.all().map((r) => r.pool),
+    lookedPool: (address) => q.lookedPool.get(address)?.pool ?? null,
+    // Count one more of something in a day, unless the day is full. Returns { allowed, n }.
+    bumpDay(name, day, max) {
+      const key = `day:${name}:${day}`;
+      return tx(() => {
+        const n = Number(q.kvGet.get(key)?.value ?? 0);
+        if (n >= max) return { allowed: false, n };
+        q.kvSet.run(key, String(n + 1));
+        return { allowed: true, n: n + 1 };
+      });
+    },
 
     // Our own record of who bought in the first minute of which pool. It only ever grows.
     buyersPut(pool, createdIso, at, buyers) {

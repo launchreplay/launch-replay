@@ -165,7 +165,9 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     if (!f || recheck) {
       const r = await guarded(() => (late ? sol.firstFunder(wallet, limit, late) : sol.firstFunder(wallet, limit)));
       if (!r.ok) return { w: wallet, error: r.error ?? 'failed' };
-      if (!recheck) db.funderPut(r, iso());
+      // A late read of an old launch counts a wallet as it stood weeks ago. That is not kept: the store's answer is
+      // used by first looks, which need the wallet as it stands now.
+      if (!recheck && !late?.noKeep) db.funderPut(r, iso());
       f = r;
     }
     // Kept from a longer look than this one allows: for this purpose it is not a throwaway, and its payer is not used.
@@ -186,14 +188,17 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
 
   // A payer only matters if it paid for two or more of the wallets. Only then is it worth asking whether it is a
   // service. null means we asked and could not tell, which is not the same as "not a service".
-  async function sizePayers(wallets, known, inTime) {
+  // `late`: a late read asks weeks on. A payer that is big today may have been a fresh wallet at the launch, so
+  // "a service" is not taken from today's size; it stays undecided. "Not a service" today was true then too.
+  async function sizePayers(wallets, known, inTime, late = false) {
     const count = new Map();
     for (const x of wallets) if (x.funder && !known.has(x.funder)) count.set(x.funder, (count.get(x.funder) ?? 0) + 1);
     for (const [payer, n] of count) {
       if (n < 2) continue;
       // Already settled at an earlier look: the answer is kept, and a wallet traced since then takes it too.
       const settled = wallets.find((x) => x.funder === payer && typeof x.funder_long === 'boolean')?.funder_long;
-      const service = typeof settled === 'boolean' ? settled : inTime() ? await isService(payer) : null;
+      let service = typeof settled === 'boolean' ? settled : inTime() ? await isService(payer) : null;
+      if (late && service === true) service = null;
       for (const x of wallets) if (x.funder === payer) x.funder_long = service;
     }
   }
@@ -288,17 +293,17 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
   // time, until the start is reached or the page allowance runs out. Running out is a cut-short read, never a full one.
   // Rows come newest first inside a window, so a cut-short read is missing the oldest trades.
   // Windows share their edge second, and a row seen twice is counted once.
-  async function longRange(pool, from, to, maxPages) {
+  async function longRange(pool, from, to, maxPages, endpoint = 'curve_trades', perDay = cfg.curve.pagesPerDay) {
     const span = cfg.curve.maxWindowSec;
     const dayStart = new Date(now()); dayStart.setUTCHours(0, 0, 0, 0);
     const rows = [], seen = new Set();
     let pages = 0, end = to;
     while (end > from) {
       if (pages >= maxPages) return { rows, pages, truncated: true, error: null };
-      const left = cfg.curve.pagesPerDay - db.callsSince('coingecko', 'curve_trades', dayStart.toISOString());
+      const left = perDay - db.callsSince('coingecko', endpoint, dayStart.toISOString());
       if (left <= 0) return { rows, pages, truncated: true, error: 'daily-cap' };
       const start = Math.max(from, end - span);
-      const a = await cg.tradesRange(network, pool, start, end, { perPage: cfg.snapshot.perPage, maxPages: Math.min(maxPages - pages, left), endpoint: 'curve_trades' });
+      const a = await cg.tradesRange(network, pool, start, end, { perPage: cfg.snapshot.perPage, maxPages: Math.min(maxPages - pages, left), endpoint });
       for (const r of a.rows) {
         const key = `${r.tx_hash}|${r.tx_from_address}|${r.from_token_address}|${r.to_token_address}|${r.from_token_amount}|${r.to_token_amount}`;
         if (!seen.has(key)) { seen.add(key); rows.push(r); }
@@ -360,7 +365,13 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
   }
 
   // 3. Everything we know about one pool at one moment, stored exactly as read.
-  async function snapshot(ref, stage, attrs, attrsAt = null) {
+  // `late`: a read asked for long after the launch, of a pool that never had a first look (see late.mjs). It reads
+  // what a first look reads, with three differences: wallets are counted as they stood two minutes in, the first
+  // buyers' trading histories are not read, and the whole-curve read is held to fewer pages.
+  // And what the record says about the maker, the buyers and the name is asked as of two minutes in, not as of now:
+  // a pull recorded weeks after this launch is not something it had "before".
+  //   { pools, curvePages, curvePagesPerDay, traceBudgetMs }
+  async function snapshot(ref, stage, attrs, attrsAt = null, late = null) {
     const w = cfg.snapshot;
     const at = iso();
     const created = sec(Date.parse(ref.created_at));
@@ -368,6 +379,8 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     const until = sec(now()) - 5; // the API rejects a window that ends in the future
     const errors = {};
     const firstLook = stage === 't0';
+    // "As known at the look" for our own record. A late read asks as of when a first look would have been taken.
+    const knownAt = late ? new Date((created + w.firstWindowSec + 60) * 1000).toISOString() : at;
 
     const info = await cg.tokenInfo(network, ref.mint);
     if (!info.ok) errors.token_info = info.status;
@@ -377,7 +390,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     // The first minute of trading never changes, but CoinGecko's LIST of it does: about two minutes in it is often
     // still filling up, with gaps anywhere in the minute, and nothing in the answer says so. So a later look reads the
     // minute again, uses the settled list, and records how much the first look was missing.
-    const t0row = firstLook ? null : db.snapshotGet(ref.pool, 't0');
+    const t0row = firstLook || late ? null : db.snapshotGet(ref.pool, 't0');
     const t0 = t0row?.packet ?? null;
     const readFirst = async () => {
       const to = Math.min(created + w.firstWindowSec, until);
@@ -410,6 +423,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     // existed, so the curve's own first minute is read too. Neither changes later, so both are read once.
     let pools;
     if (t0?.token_pools?.ok) pools = { ...t0.token_pools, reused_from: 't0' };
+    else if (late?.pools?.ok) pools = late.pools; // already read, to find the pool
     else pools = await guarded(() => tokenPools(ref.mint));
     if (!pools.ok) errors.token_pools = pools.error;
     const curvePool = pools.ok ? pools.pools.find((p) => p.address !== ref.pool && cfg.discovery.excludeDexes.includes(p.dex)) ?? null : null;
@@ -431,7 +445,8 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       } else {
         if (!curveHolders) {
           const to = Math.min(Math.max(created, from) + 5, until); // the curve stops trading when the pool is made
-          const a = await longRange(curvePool.address, from, to, cfg.curve.fullPages);
+          const a = late ? await longRange(curvePool.address, from, to, late.curvePages ?? cfg.curve.fullPages, 'late_curve_trades', late.curvePagesPerDay ?? cfg.curve.pagesPerDay)
+            : await longRange(curvePool.address, from, to, cfg.curve.fullPages);
           const rows = a.rows.map(compactTrade);
           // Totals are worked out over every wallet; only the biggest holders are kept one by one.
           const all = a.error ? [] : curveWallets(rows, ref.mint);
@@ -525,14 +540,14 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
       const maker = makerWallet;
       // Does the token carry a big coin's name and ticker? Read against CoinGecko's list of the biggest coins.
       listed = await listedName(info.ok ? info.body.data?.attributes : null);
-      makerRecord = { maker, ...(maker ? db.makerRecord(maker, ref.pool, createdIso, at) : {}),
-        buyers_checked: checked.length, operators_among_buyers: checked.length ? db.operatorsAmong(checked, ref.pool, createdIso, at) : [] };
+      makerRecord = { maker, ...(maker ? db.makerRecord(maker, ref.pool, createdIso, knownAt) : {}),
+        buyers_checked: checked.length, operators_among_buyers: checked.length ? db.operatorsAmong(checked, ref.pool, createdIso, knownAt) : [] };
 
       // Other tokens launched under this name before this one, in everything we have seen.
       if (typeof ref.name === 'string' && ref.name) {
         const windowStart = new Date(created * 1000 - cfg.screener.copyWindowHours * 3_600_000).toISOString().slice(0, 19) + 'Z';
-        nameRecord = { name: ref.name, window_hours: cfg.screener.copyWindowHours, max_gap_min: cfg.screener.copyMaxGapMin, window_start: windowStart, ...db.sameName(ref.name, ref.mint, ref.created_at, windowStart, at) };
-        if (cappedNow) nameRecord.capped_in_window = (nameRecord.capped_in_window ?? 0) + 1; // this pass is not on record yet
+        nameRecord = { name: ref.name, window_hours: cfg.screener.copyWindowHours, max_gap_min: cfg.screener.copyMaxGapMin, window_start: windowStart, ...db.sameName(ref.name, ref.mint, ref.created_at, windowStart, knownAt) };
+        if (cappedNow && !late) nameRecord.capped_in_window = (nameRecord.capped_in_window ?? 0) + 1; // this pass is not on record yet
       }
 
       // A pool its maker can pull is already screened out, so its buyers are not looked into any further.
@@ -552,17 +567,21 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
         if (curveHolders && !curveHolders.error) for (const h of curveHolders.wallets.filter((x) => x.net > 0).slice(0, cfg.funding.holders)) add(h.w, 'curve-holder');
         // Tracing has a time allowance per look. A wallet left over when it runs out is unread, never assumed clean.
         const started = now();
-        const inTime = () => now() - started < cfg.funding.lookBudgetMs;
+        const inTime = () => now() - started < (late?.traceBudgetMs ?? cfg.funding.lookBudgetMs);
+        // A late read counts each wallet as it stood when a first look would have been taken.
+        const asThen = late ? { asOf: sec(Date.parse(knownAt)), fetch: cfg.funding.lateHistory, noKeep: true } : undefined;
         for (const [wallet, r] of roles) {
-          funding.wallets.push({ ...(inTime() ? await fundedBy(wallet, cfg.funding.buyerHistory) : { w: wallet, error: 'out of time' }), roles: [...new Set(r)] });
+          funding.wallets.push({ ...(inTime() ? await fundedBy(wallet, cfg.funding.buyerHistory, asThen) : { w: wallet, error: 'out of time' }), roles: [...new Set(r)] });
         }
-        await sizePayers(funding.wallets, new Set([...roles.keys(), maker].filter(Boolean)), inTime);
+        await sizePayers(funding.wallets, new Set([...roles.keys(), maker].filter(Boolean)), inTime, !!late);
       }
 
       if (!first.error) {
         const rec = db.buyersSeenBefore(checked, ref.pool, createdIso);
         repeat = { pools: rec.pools, since: rec.since, checked: checked.length, wallets: checked.filter((x) => rec.seen.has(x)).map((x) => ({ w: x, n: rec.seen.get(x) })) };
         if (pullable) profiles = { wallets: [], skipped: 'pullable' };
+        // What a wallet has traded since the launch says nothing about who it was at the launch.
+        else if (late) profiles = { wallets: [], skipped: 'late' };
         else {
           try { profiles = await buyerProfiles(buyers); }
           catch (e) { if (e instanceof BudgetError) throw e; errors.buyer_profiles = e.message; }
@@ -573,7 +592,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     // Who paid for the pool maker's first transaction, as far as we have traced it by this look. Read from what is kept.
     // The pools and pulls counted against that payer are those from before this pool, as known at its first look.
     if (!firstLook && makerWallet) {
-      funding = { ...(funding ?? { wallets: [], skipped: 'not traced at the first look' }), maker: makerPayer(makerWallet, ref.pool, createdIso, t0?.at ?? at), maker_read_at: stage };
+      funding = { ...(funding ?? { wallets: [], skipped: 'not traced at the first look' }), maker: makerPayer(makerWallet, ref.pool, createdIso, t0?.at ?? knownAt), maker_read_at: stage };
     }
 
     // Who added and removed liquidity. Nothing is listed for the pool's creation itself, so this is read from the later looks.
@@ -746,5 +765,5 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     return summary;
   }
 
-  return { discover, admit, snapshot, tick, laterLooks, traceMakers };
+  return { discover, admit, snapshot, tick, laterLooks, traceMakers, tokenPools };
 }

@@ -6,6 +6,8 @@
 //   run              the loop, every two minutes. Only starts when LONGTAIL_HOST=remote
 //   report           what is in the local store. No network
 //   card [--horizon h1] [--version v0.6] [--json]   each check against what happened to the launches. No network
+//   late <address> [--json]   one late read of a token or pool that never had a look (see late.mjs)
+//   serve [--dir site/dist] [--port 8787] [--host 127.0.0.1] [--caller-header x-forwarded-for]   the built site, answering late reads for pasted addresses
 import { fileURLToPath } from 'node:url';
 import { CONFIG, VERSION } from './config.mjs';
 import { openDb } from './db.mjs';
@@ -15,6 +17,8 @@ import { createLogger } from './logger.mjs';
 import { createGrader } from './outcomes.mjs';
 import { createCandles } from './candles.mjs';
 import { buildCard, cardText } from './card.mjs';
+import { createLate } from './late.mjs';
+import { createSite } from './serve.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 try { process.loadEnvFile(root + '.env'); } catch { /* no .env: the environment must already hold the settings */ }
@@ -23,7 +27,7 @@ const [cmd = 'help', ...args] = process.argv.slice(2);
 const flag = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
-const db = openDb(process.env.LONGTAIL_DB ?? root + 'data/longtail.db');
+const db = openDb(flag('--db', process.env.LONGTAIL_DB ?? root + 'data/longtail.db'));
 const net = () => {
   const cg = createCoinGecko({ apiKey: process.env.COINGECKO_API_KEY, db, budget: CONFIG.budget, onWarn: (m) => log('WARNING', m) });
   const sol = createSolana({ rpcUrl: process.env.SOLANA_RPC_URL ?? 'https://api.mainnet-beta.solana.com', db, minIntervalMs: CONFIG.budget.rpcMinIntervalMs });
@@ -31,6 +35,24 @@ const net = () => {
   const candler = createCandles({ cg, db, cfg: CONFIG, log });
   return { cg, sol, grader, logger: createLogger({ cg, sol, db, cfg: CONFIG, version: VERSION, log, grader, candler }) };
 };
+// A late read uses the logger's own reads, and nothing of its loop: no grading and no candle passes.
+// It runs beside the watching, from the same address, so it reads Solana at half the watching's pace.
+const lateReader = () => {
+  const cg = createCoinGecko({ apiKey: process.env.COINGECKO_API_KEY, db, budget: CONFIG.budget, onWarn: (m) => log('WARNING', m) });
+  const sol = createSolana({ rpcUrl: process.env.SOLANA_RPC_URL ?? 'https://api.mainnet-beta.solana.com', db, minIntervalMs: CONFIG.budget.rpcMinIntervalMs * 2 });
+  const logger = createLogger({ cg, sol, db, cfg: CONFIG, version: VERSION, log });
+  return { cg, late: createLate({ cg, sol, db, cfg: CONFIG, version: VERSION, logger, log }) };
+};
+// Our own count starts at zero on a fresh store. CoinGecko's meter knows about calls made elsewhere with the same
+// key, so the count is moved up to it. Returns false when the meter could not be read.
+const syncMeter = async (cg) => {
+  const m = await cg.usage();
+  const theirs = Number(m.body?.api_key_current_total_monthly_calls ?? m.body?.current_total_monthly_calls);
+  if (!m.ok || !Number.isFinite(theirs)) return false;
+  db.callsAtLeast('coingecko', theirs);
+  return true;
+};
+let keepOpen = false;
 
 try {
   if (cmd === 'usage') {
@@ -99,12 +121,42 @@ try {
       { horizon: flag('--horizon', 'h1'), screener: flag('--version', VERSION.screener), cfg: CONFIG, at: new Date().toISOString(),
         coverage: db.coverage(new Date(Date.now() - 15 * 60_000).toISOString()) });
     console.log(args.includes('--json') ? JSON.stringify(card, null, 2) : cardText(card));
+  } else if (cmd === 'late') {
+    const address = args.find((a) => !a.startsWith('--'));
+    if (!address) { console.error('late needs a token or pool address'); process.exitCode = 2; }
+    else {
+      const { cg, late } = lateReader();
+      if (!(await syncMeter(cg))) log('WARNING could not read the CoinGecko meter; relying on our own count of', cg.calls());
+      const have = late.find(address);
+      const r = have?.state === 'page' || have?.state === 'none' ? have : await late.read(address);
+      if (args.includes('--json')) console.log(JSON.stringify(r, null, 2));
+      else if (r.state !== 'done') console.log(r.state, r.why ?? r.pool ?? '', r.name ?? '');
+      else {
+        const d = r.look, l = d.looks[d.looks.length - 1];
+        console.log(`${d.name} on ${d.dex}, pool ${d.pool}, opened ${d.created_at}`);
+        console.log(`late read at ${l.at}: ${d.status}${d.why ? ` (${d.why})` : ''}`);
+        for (const [k, c] of Object.entries(l.checks)) console.log(`  ${k.padEnd(20)} ${c ? c.state : 'none'}${c?.value !== null && c?.value !== undefined ? `  ${c.value}` : ''}${c?.note ? `  ${c.note}` : ''}`);
+        console.log(`  money ${l.money}, first-minute buyers ${l.early_buyers}, still holding ${l.still_holding}, they hold ${l.held}; candles ${d.candles[0]?.rows.length ?? 0}, tape ${d.tape.length}`);
+      }
+      console.log('CoinGecko calls so far:', cg.calls());
+    }
+  } else if (cmd === 'serve') {
+    const dir = flag('--dir', root + 'site/dist'), port = Number(flag('--port', 8787)), host = flag('--host', '127.0.0.1');
+    const { cg, late } = lateReader();
+    if (!(await syncMeter(cg))) log('WARNING could not read the CoinGecko meter; relying on our own count of', cg.calls());
+    const site = createSite({ dir, late, cfg: CONFIG, log, callerHeader: flag('--caller-header', null) });
+    const server = await site.listen(port, host);
+    keepOpen = true;
+    log(`serving ${dir} on http://${host}:${port}`);
+    const stop = () => { server.close(); site.idle().finally(() => { db.close(); process.exit(0); }); };
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
   } else {
-    console.log('commands: usage | dexes | tick [--max N] | run | report | card [--horizon h1] [--version v0.6] [--json]');
+    console.log('commands: usage | dexes | tick [--max N] | run | report | card [--horizon h1] [--version v0.6] [--json] | late <address> [--json] | serve [--dir site/dist] [--port 8787] [--host 127.0.0.1]');
   }
 } catch (e) {
   if (e instanceof BudgetError) { console.error(e.message); process.exitCode = 3; }
   else throw e;
 } finally {
-  db.close();
+  if (!keepOpen) db.close(); // the server closes the store itself, when it stops
 }

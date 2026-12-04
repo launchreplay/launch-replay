@@ -1,4 +1,5 @@
 // The pages, as plain template strings. Everything shown comes in as data from build.mjs.
+import { safeTokenImage } from '../src/view.mjs';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const usd = (v) => (v === null || v === undefined ? 'not read' : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}m` : v >= 10_000 ? `$${Math.round(v / 1000)}k` : v >= 1000 ? `$${(v / 1000).toFixed(1)}k` : `$${Math.round(v)}`);
@@ -58,7 +59,7 @@ export function layout({ page, title, body, ctx, single = null }) {
 ${single ? `<style>${single.css}</style>` : '<link rel="stylesheet" href="assets/style.css">\n<link rel="stylesheet" href="assets/site.css">'}
 <script>try { const t = localStorage.getItem('lr-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}</script>
 </head>
-<body${single ? ' data-single="1"' : ''}>
+<body${single ? ' data-single="1"' : ctx.api ? ` data-api="${esc(ctx.api)}"` : ''}>
 <div class="page">
   <header class="mast">
     <a class="brand" href="index.html"><span class="mk" aria-hidden="true" style="-webkit-mask-image: url(assets/img/mark.png); mask-image: url(assets/img/mark.png)"></span>Launch Replay</a>
@@ -98,17 +99,8 @@ const ebCell = (r, limit) => `<span class="ebw"><small class="lbl">First buyers 
   ? '<span class="eb none">not read</span>'
   : `<span class="eb"><span class="track"><span class="fill" style="width:${Math.min(100, (r.h / (limit * 2)) * 100).toFixed(1)}%"></span><span class="limit"></span></span><span class="pc">${pct(r.h, r.h < 0.1 ? 1 : 0)}</span></span>`}</span>`;
 const outCell = (r) => { const o = outcomeWords(r.o); return `<span class="out ${o.cls}">${o.text}<small>${esc(o.small)}</small></span>`; };
-// Token pictures are taken from the market-data provider's own image hosts and nowhere else. Anything that is not a
-// plain https address on one of them is dropped, and the letter shows instead.
-const IMAGE_HOSTS = new Set(['assets.geckoterminal.com', 'coin-images.coingecko.com']);
-export function safeTokenImage(u) {
-  if (typeof u !== 'string' || !u || u.length > 300) return null;
-  let url;
-  try { url = new URL(u); } catch { return null; }
-  if (url.protocol !== 'https:' || !IMAGE_HOSTS.has(url.hostname) || url.username || url.password || url.port) return null;
-  if (!/^\/[\w\-./~]+$/.test(url.pathname) || /missing/i.test(url.pathname)) return null;
-  return `https://${url.hostname}${url.pathname}`;
-}
+// Which token pictures may be shown is decided in one place, for the build and for a late read alike.
+export { safeTokenImage };
 // The round badge for a token: its first letter, with its picture over it when there is one.
 export const avatar = (name, img) => `<span class="av">${esc(String(name || '?').trim().charAt(0).toUpperCase())}${img ? `<img class="ti" src="${esc(img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</span>`;
 // The first hour's price as a small line. The row carries heights and one ratio, never a price.

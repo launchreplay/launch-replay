@@ -61,6 +61,40 @@ Once a launch's first hour is over, its price for that hour is read once, minute
 
 Every number on it is a count of launches, a share of such a count with a 95% interval, or the minutes to a first removal across those launches. Launches with no outcome yet are shown as waiting. Each version of the checks is graded on its own.
 
+## A late read: paste any token
+
+Most new pools never get a first look. About half are too small at the start, and anything that launched before the logger was running was never seen. So the site's paste box takes any Solana token or pool address. If there's no page for it, the same nine checks are run on it right then, and the result gets a page of its own, marked as a late read.
+
+```
+node src/cli.mjs late <token or pool address>
+node site/build.mjs --api api && node src/cli.mjs serve    # the built site, answering pasted addresses
+```
+
+One read takes 5 to 15 seconds and about 10 CoinGecko calls, up to 25 when there is a long launchpad sale to read.
+
+What a late read can still see:
+
+- the pool's first minute of trades, which never change, and what those buyers hold today;
+- who can take the money out today, and whether the money is still there;
+- the token's own rules, its name against the biggest coins, and the first hour's price;
+- what our record held about the pool's maker and the name two minutes after the pool opened. Nothing recorded since is used.
+
+What it can't see is what anybody held two minutes in. And it's made knowing how things turned out. So a late read is kept apart from the looks: it is never graded, never on the board or the feed, and never counts on the report card.
+
+**Which pool is read.** A pasted token is read in its first pool that is priced in SOL, USDC or USDT, because the checks are about the launch. CoinGecko lists a token's pools 20 at a time. When that list is full, older pools may be missing from it and the first one can't be told; then the pool holding the most money is read. A pasted pool address is read as that pool.
+
+A late read can say less than a first look, never more. These rules take answers away, and none of them can turn a check into a pass:
+
+- **Not the first pool.** When the pool being read isn't the token's first pool of any kind, or the first can't be told, the four checks about first buyers are unread. Whoever traded in that pool's first minute didn't buy the launch. That covers a token that launched against some other coin: its first buyers are in a pool we can't read. One exception: the PumpSwap pool pump.fun makes when a sale ends (the program's pool number 0 for the token) is its first pool, whatever the list shows.
+- **Removals.** Weeks after a launch, people have added and taken out liquidity for ordinary reasons, and we read only the latest 50 events. Removals count against a pool only when that list is whole, and what was taken out, less what was added, is at least $1,000 and at least half of what the pool would hold with it put back. When removals are listed that a first look would have failed the launch on, and they don't count, the check is unread. It never passes on the strength of removals being left out.
+- **Sold down or pulled.** A pool with no liquidity tokens and little money left is a pull at a first look: the money was there minutes ago. Weeks on, a pool that was simply sold down looks the same. Without removals that count, the check is unread. "No real money left in the pool" is still said, because that is true either way.
+- **The name.** The name check is unread for a launch our record of names doesn't cover. At a first look it says "does not apply", which would let an old token through with no copy check at all. And the list of the 250 biggest coins is today's, so a token carrying a big coin's name is only flagged for it within a week of its launch.
+- **Who paid for the wallets.** A payer with a long history is a service, and links nobody. A payer that is busy today may have been a fresh wallet at the launch, so on a late read it is left undecided, and the check is unread.
+
+Limits: at most 150 late reads a day, 600 addresses looked up, and six reads an hour from one caller, one at a time. A token read in the last six hours is shown as it was read. Each wallet is counted as it stood two minutes after the pool opened, and it can only be traced back to who paid for it if it has made fewer than 100 transactions in all, so on an old token that check is usually unread. Who can take the money out is not read on Orca, on Raydium's ordinary pools or on Meteora's older pools, and on a PumpSwap pool with several liquidity providers we can't see who holds the most. So on the large, old tokens people are likeliest to paste, the check that matters most is often unread. Late reads stop when new looks stop, near the end of the call budget.
+
+The server listens on 127.0.0.1 unless told otherwise. Behind a proxy, pass `--caller-header` with the header the proxy writes the visitor's address into, or every visitor shares one caller's allowance.
+
 ## The wider fingerprint
 
 A list of checks misses a lot. A launch can pass all of them while its biggest early buyers are bots that have each traded thousands of tokens. So every look also records who is behind the buying and the holding. These are facts on the card. They don't flag a launch yet, because we haven't graded them against outcomes.
@@ -119,6 +153,8 @@ node src/cli.mjs usage    # CoinGecko's call meter next to our own count
 node src/cli.mjs tick     # one pass: find new pools, check them, store everything
 node src/cli.mjs report   # what is in the local store
 node src/cli.mjs card     # each check against what happened to the launches
+node src/cli.mjs late <address>   # one late read of a token or pool that never had a look
+node src/cli.mjs serve    # the built site on 127.0.0.1:8787, answering pasted addresses
 ```
 
 `node src/cli.mjs run` repeats a pass every two minutes. It only starts when `LONGTAIL_HOST=remote` is set, so it cannot be left running on a laptop by accident.

@@ -1,5 +1,6 @@
 // Launch Replay, in the browser: the theme switch, the board's filters, the address search, and one launch's page.
-// Every figure comes from the files the build wrote. Nothing here calls CoinGecko or Solana.
+// Every figure comes from the files the build wrote, or from the site's own server for a late read.
+// Nothing here calls CoinGecko or Solana.
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -65,6 +66,9 @@
   const loadLaunch = (pool) => (SINGLE ? loadBundle().then((b) => (Object.hasOwn(b.launches, pool) ? b.launches[pool] : Promise.reject(new Error('missing'))))
     : fetch(`data/launch/${pool}.json`).then((r) => (r.ok ? r.json() : Promise.reject(new Error('missing')))));
   const goLaunch = (pool) => { if (SINGLE) location.hash = `launch-${pool}`; else location.href = `launch.html?p=${encodeURIComponent(pool)}`; };
+  // Where the served site answers an address that has no page. A plain file build has none.
+  const API = SINGLE ? null : document.body.dataset.api || null;
+  const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
   // ---- token pictures: one that loads hides the letter under it, one that fails gives way to the letter
   const picOk = (img) => img.parentElement?.classList.add('ok');
@@ -80,7 +84,9 @@
     try {
       const index = await loadIndex();
       if (Object.hasOwn(index, v)) { note.hidden = true; goLaunch(index[v]); return; }
-      note.textContent = 'No page for that address. Pages stay up for two days, or longer if the launch wasn\'t flagged.';
+      if (!ADDRESS.test(v)) note.textContent = 'That isn\'t a Solana address. Paste the token\'s address: the long string of letters and numbers.';
+      else if (API) { note.hidden = true; location.href = `launch.html?a=${encodeURIComponent(v)}`; return; }
+      else note.textContent = 'No page for that address. Pages stay up for two days, or longer if the launch wasn\'t flagged.';
     } catch { note.textContent = 'Couldn\'t load the launches. Try again in a moment.'; }
     note.hidden = false;
   });
@@ -138,7 +144,51 @@
     });
     window.addEventListener('hashchange', route);
     route();
-  } else if (root) openLaunch(new URLSearchParams(location.search).get('p'));
+  } else if (root) { const q = new URLSearchParams(location.search); if (q.get('a')) openLook(q.get('a')); else openLaunch(q.get('p')); }
+
+  // ---- an address with no page: ask the server. It reads the token now, which takes about half a minute.
+  const NOTHING = {
+    'not-an-address': () => ['That isn\'t a Solana address.', 'Paste the token\'s address: the long string of letters and numbers.'],
+    'quote-coin': () => ['That\'s SOL or a dollar coin.', 'It\'s the money side of a pool. Paste the address of the token itself.'],
+    'not-listed': () => ['CoinGecko doesn\'t list a Solana token or pool at that address.', 'Check the address and try again.'],
+    'launchpad-pool': (n) => [`That's ${n ? `${n}'s` : 'a'} launchpad sale, not a pool.`, 'Paste the token\'s own address.'],
+    'on-launchpad': (n) => [`${n ?? 'This token'} is still in its launchpad sale.`, 'There\'s no pool to check yet. The checks start when it gets one.'],
+    'no-readable-pool': (n) => [`${n ?? 'This token'} has no pool priced in SOL, USDC or USDT.`, 'So there\'s no real money to check.'],
+    'too-new': (n) => [`${n ?? 'This token'}\'s pool opened under three minutes ago.`, 'Try again in a couple of minutes.'],
+    'daily-limit': () => ['Today\'s late reads are all taken.', 'Try again after midnight UTC.'],
+    busy: () => ['Too many reads are waiting.', 'Try again in a minute.'],
+    'slow-down': () => ['That\'s a lot of reads from one place.', 'Try again in an hour.'],
+    budget: () => ['Late reads are paused.', 'The data calls left go to the launches being watched.'],
+  };
+  function openLook(address) {
+    if (!root) return;
+    root.innerHTML = `<a class="back" href="launches.html">← All launches</a>
+      <div class="say-wrap"><p class="stamp" id="look-stamp"><i aria-hidden="true"></i>Reading now</p><p class="say" id="launch-wait" role="status">Reading this token. About half a minute.</p>
+      <p class="lede" id="look-more">It wasn't checked at launch, so this is a late read: the same nine checks, made now.</p></div>`;
+    const say = (head, more = '') => { $('#look-stamp').hidden = true; $('#launch-wait').textContent = head; $('#look-more').textContent = more; };
+    if (!API || !ADDRESS.test(address ?? '')) { say('This link doesn\'t name a token.'); return; }
+    let tries = 0;
+    const ask = () => fetch(`${API}/look?a=${encodeURIComponent(address)}`, { cache: 'no-store' }).then((r) => r.json()).then((a) => {
+      if (a.state === 'reading') { if (++tries > 48) say('The read is taking too long.', 'Try again in a minute.'); else setTimeout(ask, 2500); return; }
+      if (a.state === 'done' && a.look) { render(a.look); return; }
+      if (a.state === 'page') { if (a.has_page) location.replace(`launch.html?p=${encodeURIComponent(a.pool)}`); else if (a.brief) renderBrief(a.brief); else say('No page for this launch.'); return; }
+      const [head, more] = (NOTHING[a.why] ?? (() => ['The read failed.', 'Try again in a minute.']))(a.name);
+      say(head, more);
+    }).catch(() => say('The read failed.', 'Try again in a minute.'));
+    ask();
+  }
+  // A launch that was checked at the time, whose full page is no longer kept: what was said, and what happened.
+  function renderBrief(b) {
+    document.title = `${b.name} | Launch Replay`;
+    const o = b.outcome ? ending(b.outcome) : null;
+    const said = b.status === 'flagged' ? `Flagged at minute ${minute(b.flagged_min)}${b.why ? `: ${esc(tidy(b.why)).replace(/^./, (c) => c.toLowerCase())}` : ''}.` : b.status === 'passed' ? 'No red flags at launch.' : 'Not every check could be read at launch.';
+    root.innerHTML = `<a class="back" href="launches.html">← All launches</a>
+      <div class="t-head"><span class="av">${esc(String(b.name).charAt(0).toUpperCase())}</span><div><h2>${esc(b.name)}</h2><p class="meta">Pool opened ${when(b.created_at)} on ${esc(VENUES[b.dex] ?? b.dex)}</p></div></div>
+      <div class="say-wrap"><p class="stamp ${o?.cls ?? ''}"><i aria-hidden="true"></i>${b.outcome ? `Latest reading · ${H_AT[b.outcome.horizon] ?? ''} in` : 'Checked at launch'}</p><p class="say">${esc(o ? o.head : 'Too new to grade.')}</p><p class="lede">${said}</p>
+      <p class="caveat">Its full page is no longer kept. Pages stay up for two days, or longer if the launch wasn't flagged.</p></div>
+      <section class="about"><dl class="facts"><div><dt>Token address</dt><dd><span class="addr">${esc(b.mint ?? '')}</span></dd></div><div><dt>Pool address</dt><dd><span class="addr">${esc(b.pool)}</span></dd></div></dl>
+        <p class="claim">Not financial advice. Market data: ${CG}. Balances from Solana.</p></section>`;
+  }
 
   const CHECKS = [
     ['liquidity_pullable', 'Nobody can take the money out of the pool', (c) => (c.reason === 'liquidity-pulled' ? 'Money has been taken out of the pool' : `One wallet can take ${pct(c.value)} of the money out of the pool`)],
@@ -150,7 +200,7 @@
     ['creator_bought', 'The creator didn\'t buy in the first minute', () => 'The creator bought their own launch'],
     ['copy_paste_buyers', 'No batch of same-size buys', (c) => `${c.value ?? 'Several'} wallets bought exactly the same amount`],
     ['mint_freeze', 'No new tokens can be minted, and no wallet frozen', () => 'More tokens can be minted, or wallets can be frozen'],
-    ['real_money', (c) => `${usd(c.value)} in the pool${c.limit ? `, above the ${usd(c.limit)} minimum` : ''}`, (c) => `Only ${usd(c.value)} of real money in the pool`],
+    ['real_money', (c) => `${usd(c.value)} in the pool${c.limit ? `, above the ${usd(c.limit)} minimum` : ''}`, (c) => (c.value !== null && c.value < 1 ? 'No real money left in the pool' : `Only ${usd(c.value)} of real money in the pool`)],
   ];
   const UNREAD = { liquidity_pullable: 'Who can take the money out', curve_holders: 'Who held what after the launchpad sale', linked_buyers: 'Whether the first buyers are one group', copy: 'Whether it copies an earlier name',
     early_buyers: 'What the early buyers hold', creator_bought: 'Whether the creator bought', copy_paste_buyers: 'Whether wallets bought the same amount', mint_freeze: 'Whether more can be minted', real_money: 'The money in the pool' };
@@ -212,7 +262,7 @@
 
   // The first hour's price, when the logger has stored it. Each row is a minute that had a trade: [unix seconds, open, close].
   // 1x is the opening price of the first of those minutes. Between trades the price did not move, so the line steps.
-  function priceChart(rows, created, looks, pullMin = null) {
+  function priceChart(rows, created, looks, pullMin = null, late = false) {
     const t0 = Date.parse(created) / 1000;
     // A trade in a pool that has already been emptied prints a price that means nothing, so the line stops at the removal.
     const cut = pullMin !== null && Number.isFinite(pullMin) && pullMin > 0 && pullMin <= 60 ? pullMin : null;
@@ -236,7 +286,7 @@
         <path d="${line}" class="ln price"></path>${idle}${pulled}
         <text class="vlabel" x="${Math.min(W - 60, Math.max(40, x(peak.m))).toFixed(1)}" y="${Math.max(11, y(peak.c) - 6).toFixed(1)}" text-anchor="middle">Peak, ${times(peak.c)}</text>
         ${[0, 15, 30, 45, 60].map((m) => `<text class="xlabel" x="${x(m).toFixed(1)}" y="${H - 6}" text-anchor="${m === 0 ? 'start' : m === 60 ? 'end' : 'middle'}">${m === 0 ? 'launch' : `${m} min`}</text>`).join('')}
-      </svg><p class="strip-note">Dotted lines: each look.${pulled ? ' Red line: the money was taken out.' : ''} Price data: ${CG}.</p></div>`;
+      </svg><p class="strip-note">${late ? '' : 'Dotted lines: each look.'}${pulled ? ' Red line: the money was taken out.' : ''} Price data: ${CG}.</p></div>`;
   }
 
   // What each reading says, in a few words, so a change from one reading to the next can be named.
@@ -306,14 +356,46 @@
     document.title = `${d.name} | Launch Replay`;
 
     const lastLook = d.looks[d.looks.length - 1];
-    const stamp = last ? `Latest reading · ${H_AT[last.horizon]} in` : `Latest reading · minute ${minute(lastLook.min)}`;
+    // A late read: made when someone asked, long after the launch. It has no looks from the time and no grades.
+    const late = d.late === true;
+    const age = (m) => (m === null || m === undefined ? 'some time' : m < 90 ? `${Math.max(1, Math.round(m))} minutes` : m < 36 * 60 ? `${Math.round(m / 60)} hours` : `${Math.round(m / 1440)} days`);
+    const unreadNow = Object.values(lastLook.checks).filter((c) => c && c.state === 'unread').length;
+    // A pool from another year gets its year: "Apr 20, 2025, 18:30 UTC".
+    const whenYear = (iso, nowIso) => { const a = new Date(iso), b = new Date(nowIso); return Number.isNaN(a.getTime()) || a.getUTCFullYear() === b.getUTCFullYear() ? when(iso) : when(iso).replace(',', `, ${a.getUTCFullYear()},`); };
+    // Why a check couldn't be read, where the reason is a known limit and not a failed read.
+    const whyUnread = (c) => { const n = String(c.note ?? '');
+      return /little money is left/.test(n) ? 'Little money is left, and a late read can\'t tell whether it was taken out or sold down.'
+        : /Not the token's first pool/.test(n) ? (d.first_pool === 'no' ? 'This isn\'t the token\'s first pool, so its first buyers aren\'t the launch\'s.' : 'Whether this is the token\'s first pool can\'t be told, so its first buyers may not be the launch\'s.')
+        : /cannot tell how much of the pool/.test(n) ? 'Money has been taken out of this pool, and a late read can\'t tell how much of the pool that was.'
+        : /list of the biggest coins/.test(n) ? 'It carries a big coin\'s name, but the list of big coins is today\'s and this token is older.'
+        : /record of names/.test(n) ? 'The record of names doesn\'t go back a full day before this launch.'
+        : /No first-minute trades came back/.test(n) ? 'No trades came back for the pool\'s first minute.'
+        : /Liquidity tokens exist/.test(n) ? 'The pool has liquidity tokens out, and who holds most of them couldn\'t be seen.'
+        : /Not read on this venue/.test(n) ? 'This exchange isn\'t read yet.'
+        : /whether there was a bonding-curve/.test(n) ? 'Couldn\'t tell whether it sold on a launchpad first.'
+        : /bonding-curve stage could not be read in full/.test(n) ? 'The launchpad sale couldn\'t be read in full.'
+        : /not locked for good/.test(n) ? 'Most of the pool\'s liquidity isn\'t locked, and half of it couldn\'t be tied to one wallet.'
+        : /could not be traced/.test(n) ? 'Some of their wallets couldn\'t be traced.'
+        : 'It couldn\'t be read, so this doesn\'t count as clean.'; };
+    const stamp = late ? `Late read · ${age(lastLook.min)} after the pool opened` : last ? `Latest reading · ${H_AT[last.horizon]} in` : `Latest reading · minute ${minute(lastLook.min)}`;
     // Before any grade the headline is what the looks said. A flag at any look stands: a later look that fails nothing
     // does not take it back.
     const flaggedLook = [...d.looks].reverse().find((l) => l.status === 'flagged') ?? null;
     const anyUnread = d.looks.some((l) => l.status !== 'passed' && l.status !== 'flagged');
-    const sayNow = last ? headline(d, last) : flaggedLook ? `${tidy(flaggedLook.why ?? 'It failed a check')}.` : anyUnread ? 'Not every check could be read.' : 'No red flags so far.';
-    const stampCls = last ? (DEAD.includes(last.class) ? 'dead' : last.class === 'standing' ? 'alive' : '') : flaggedLook ? 'warn' : '';
-    const pill = d.status === 'flagged' ? `<span class="pill flag">Flagged at minute ${minute(d.flagged_min)}</span>` : d.status === 'passed' ? '<span class="pill solid">No red flags</span>' : '<span class="pill fence">Couldn\'t check everything</span>';
+    // A late read says what its newest reading found. An earlier late read does not stand against it: the token is read as it is now.
+    // What a late look found, in a sentence. A pool with no money left says so first, unless the money is known to
+    // have been taken out, which says more. "In the last day" was the day before the launch, so it is said that way.
+    const whyLate = (l) => {
+      const m = l.checks?.real_money, lp = l.checks?.liquidity_pullable;
+      if (m?.state === 'fail' && lp?.state !== 'fail' && m.value !== null && m.value !== undefined) return m.value < 1 ? 'No real money is left in the pool' : `Only ${usd(m.value)} of real money is left in the pool`;
+      return tidy(l.why ?? 'It failed a check').replace(/^This name was launched (once|\d+ times) already in the last day$/, 'This name had launched $1 in the day before');
+    };
+    const sayLate = lastLook.status === 'flagged' ? `${whyLate(lastLook)}.` : lastLook.status === 'passed' ? 'No red flags in a late read.' : `No check failed, but ${unreadNow || 'some'} of the 9 couldn't be read.`;
+    const sayNow = late ? sayLate : last ? headline(d, last) : flaggedLook ? `${tidy(flaggedLook.why ?? 'It failed a check')}.` : anyUnread ? 'Not every check could be read.' : 'No red flags so far.';
+    const stampCls = late ? (lastLook.status === 'flagged' ? (lastLook.checks?.liquidity_pullable?.reason === 'liquidity-pulled' ? 'dead' : 'warn') : lastLook.status === 'passed' ? 'alive' : '')
+      : last ? (DEAD.includes(last.class) ? 'dead' : last.class === 'standing' ? 'alive' : '') : flaggedLook ? 'warn' : '';
+    const status = late ? lastLook.status : d.status;
+    const pill = status === 'flagged' ? `<span class="pill flag">${late ? 'Flagged' : `Flagged at minute ${minute(d.flagged_min)}`}</span>` : status === 'passed' ? '<span class="pill solid">No red flags</span>' : '<span class="pill fence">Couldn\'t check everything</span>';
     const onPad = d.born?.minutes_on_curve ?? null;
     // The wallet that made the pool, and what the record held about it when the first look was taken.
     const mk = d.maker && typeof d.maker.w === 'string' ? d.maker : null;
@@ -321,8 +403,17 @@
     const mkPast = !mk || mk.pools_before === null ? '' : mk.pools_before === 0 ? ' It was that wallet\'s first pool on record.'
       : ` That wallet had made ${mk.pools_before} pool${mk.pools_before === 1 ? '' : 's'} before this one${mk.pulls_before ? `, and was on record taking the money out of ${mk.pulls_before}` : ''}.`;
     const born = d.born?.route === 'curve' ? `Before this pool opened, the token sold on a launchpad${onPad !== null && onPad >= 1 ? ` for ${onPad >= 90 ? `${Math.round(onPad / 60)} hours` : `${Math.round(onPad)} minutes`}` : ''}.` : d.born?.route === 'direct' ? `A wallet created the pool${mk ? ` (${mkWho})` : ''}.${mkPast}` : '';
-    const lede = [callLine(d, d.looks), first.money !== null ? `<b>${usd(first.money)}</b> in the pool at the first look.` : '', born].filter(Boolean).join(' ');
-    const twins = d.same_name > 1 ? `<p class="caveat">${d.same_name} different tokens have used the name ${esc(d.name)}. This page is about the one at the address below.</p>` : '';
+    // Which of the token's pools this is. The checks about first buyers only mean something in its first pool.
+    const whichPool = !late ? '' : d.launch_pool ? (d.pools_listed > 1 ? `It trades in ${d.list_full ? '20 or more' : d.pools_listed} pools. This is the first.` : '')
+      : d.first_pool === 'no' ? 'This isn\'t the token\'s first pool.'
+      : d.list_full ? (d.asked_pool ? 'It trades in 20 or more pools, so its first one can\'t be told.' : 'It trades in 20 or more pools, so its first one can\'t be told. This pool has the most money.')
+      : 'Whether this is the token\'s first pool can\'t be told.';
+    const otherPool = late && typeof d.other_pool === 'string' && ADDRESS.test(d.other_pool) ? (API ? `<a href="launch.html?a=${esc(d.other_pool)}">Another of its pools holds more.</a>` : 'Another of its pools holds more.') : '';
+    const manyPools = [whichPool, otherPool].filter(Boolean).join(' ');
+    const lede = late ? [lastLook.money === null || /real money is left/.test(sayNow) ? '' : lastLook.money < 1 ? '<b>Nothing</b> left in the pool.' : `<b>${usd(lastLook.money)}</b> in the pool now.`, lastLook.holders !== null && lastLook.holders !== undefined ? `${Number(lastLook.holders).toLocaleString('en')} holders.` : '', manyPools, born].filter(Boolean).join(' ')
+      : [callLine(d, d.looks), first.money !== null ? `<b>${usd(first.money)}</b> in the pool at the first look.` : '', born].filter(Boolean).join(' ');
+    const twins = late ? '<p class="caveat">This token wasn\'t checked when it launched. A late read is the same nine checks, made now. It can\'t see what anyone held two minutes in, and it never counts on the report card.</p>'
+      : d.same_name > 1 ? `<p class="caveat">${d.same_name} different tokens have used the name ${esc(d.name)}. This page is about the one at the address below.</p>` : '';
 
     // money in the pool at each time we looked
     const money = [];
@@ -336,8 +427,10 @@
     // Every reading in the order it was made. A reading is never rewritten: a later one takes its place as the
     // current reading, and the page says what changed.
     const readings = [];
-    const lookSay = (l) => (l.status === 'flagged' ? `${esc(tidy(l.why ?? 'It failed a check'))}.` : l.status === 'passed' ? 'No red flags.' : 'Not every check could be read.');
-    readings.push({ at: `Minute ${minute(first.min)}`, cls: first.status === 'flagged' ? 'warn' : first.status === 'passed' ? 'alive' : '', head: lookSay(first), label: lookLabel(first),
+    const lookSay = (l) => (l.status === 'flagged' ? `${esc(late ? whyLate(l) : tidy(l.why ?? 'It failed a check'))}.` : l.status === 'passed' ? 'No red flags.' : 'Not every check could be read.');
+    if (late) for (const l of d.looks) readings.push({ at: when(l.at).replace(' UTC', ''), cls: l.status === 'flagged' ? (l.checks?.liquidity_pullable?.reason === 'liquidity-pulled' ? 'dead' : 'warn') : l.status === 'passed' ? 'alive' : '', head: lookSay(l), label: lookLabel(l),
+      body: [`Late read, ${age(l.min)} after the pool opened.`, l.money === null ? '' : l.money < 1 ? 'Nothing left in the pool.' : `${usd(l.money)} in the pool.`].filter(Boolean).join(' ') });
+    else readings.push({ at: `Minute ${minute(first.min)}`, cls: first.status === 'flagged' ? 'warn' : first.status === 'passed' ? 'alive' : '', head: lookSay(first), label: lookLabel(first),
       body: [first.money !== null ? `${usd(first.money)} in the pool.` : '', first.early_buyers !== null ? `${first.early_buyers} wallets bought in the first minute.` : 'The first minute\'s trades couldn\'t be read.'].filter(Boolean).join(' ') });
     if (t30 && t30 !== first) readings.push({ at: `Minute ${minute(t30.min)}`, cls: t30.status === 'flagged' ? (t30.checks?.liquidity_pullable?.reason === 'liquidity-pulled' ? 'dead' : 'warn') : t30.status === 'passed' ? 'alive' : '', head: lookSay(t30), label: lookLabel(t30),
       body: [t30.money !== null && first.money ? `${usd(first.money)} in the pool became ${usd(t30.money)}.` : '', t30.held !== null && heldRead(t30) ? `The first buyers still held ${pct(t30.held)} of all the tokens.` : ''].filter(Boolean).join(' ') });
@@ -357,7 +450,7 @@
     const due = ['h1', 'h6', 'h24', 'd3', 'd7'].find((h) => !d.outcomes.some((o) => o.horizon === h));
     const stillGoing = !last || !DEAD.includes(last.class);
     const proof = [...readings].reverse().map((r, i) => `<li class="${r.cls}${i === 0 ? ' now' : ''}"><span class="at">${esc(r.at)}</span><div><p class="head">${r.head}</p>${r.body ? `<p class="body">${r.body}</p>` : ''}${r.change ? `<p class="chg">${esc(r.change)}</p>` : ''}${r.first ? '<p class="chg plain">First reading. Fixed when it was made.</p>' : ''}</div></li>`);
-    if (due && stillGoing) proof.unshift(`<li class="pending"><span class="at">${H_AT[due]}</span><div><p class="head">Next reading.</p></div></li>`);
+    if (due && stillGoing && !late) proof.unshift(`<li class="pending"><span class="at">${H_AT[due]}</span><div><p class="head">Next reading.</p></div></li>`);
     const pullMin = d.outcomes.map((o) => o.pulls?.first_remove_min).find((m) => m !== null && m !== undefined) ?? d.liquidity?.first_remove_min ?? null;
 
     const checks = CHECKS.map(([key, passText, failText]) => {
@@ -365,29 +458,32 @@
       if (!c) return '';
       if (c.state === 'fail') return `<li class="bad"><span class="mkc">!</span><span>${esc(tidy(failText(c)))}</span></li>`;
       if (c.state === 'pass') return `<li><span class="mkc">✓</span><span>${esc(typeof passText === 'function' ? passText(c) : passText)}${c.note && tidy(c.note) !== c.note ? `<small>${esc(tidy(c.note))}</small>` : ''}</span></li>`;
-      if (c.state === 'unread') return `<li class="unk"><span class="mkc">?</span><span>${esc(UNREAD[key])}: couldn't be read<small>A read failed, so this doesn't count as clean.</small></span></li>`;
+      if (c.state === 'unread') return `<li class="unk"><span class="mkc">?</span><span>${esc(UNREAD[key])}: couldn't be read<small>${late ? esc(whyUnread(c)) : 'A read failed, so this doesn\'t count as clean.'}</small></span></li>`;
       return `<li class="na"><span class="mkc">–</span><span>${esc(UNREAD[key])}: doesn't apply</span></li>`;
     }).join('');
 
     root.innerHTML = `<a class="back" href="launches.html">← All launches</a>
       <div class="t-head"><span class="av">${esc(d.name.charAt(0).toUpperCase())}${typeof d.image === 'string' && /^(https:\/\/(assets\.geckoterminal\.com|coin-images\.coingecko\.com)\/[\w\-./~]+|assets\/tok\/[\w.]+)$/.test(d.image) ? `<img class="ti" src="${esc(d.image)}" alt="" decoding="async" referrerpolicy="no-referrer">` : ''}</span>
-        <div><h2>${esc(d.name)}</h2><p class="meta">Pool opened ${when(d.created_at)} on ${esc(VENUES[d.dex] ?? d.dex)}</p></div>${pill}</div>
+        <div><h2>${esc(d.name)}</h2><p class="meta">Pool opened ${late ? whenYear(d.created_at, latest.at) : when(d.created_at)} on ${esc(VENUES[d.dex] ?? d.dex)}</p></div>${pill}</div>
       <div class="say-wrap"><p class="stamp ${stampCls}"><i aria-hidden="true"></i>${esc(stamp)}</p><p class="say">${esc(sayNow)}</p><p class="lede">${lede}</p>${twins}</div>
       <div class="t-grid">
         <div class="main-col"><section class="stage">
-          <div class="stage-head"><span class="strip-note">Its first hour, as recorded</span><button class="linkbtn" type="button" id="replay">Play it again</button></div>
-          ${candles ? priceChart(candles.rows, d.created_at, d.looks, pullMin) : ''}
-          ${money.length ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-pool)">Money in the pool <span class="hint">at each look</span></span><span class="val">${money.length > 1 ? `${money[0].short ?? money[0].say} → ${money[money.length - 1].short ?? money[money.length - 1].say}` : money[0].short ?? money[0].say}</span></div>
+          <div class="stage-head"><span class="strip-note">${late ? 'This pool\'s first hour, read back' : 'Its first hour, as recorded'}</span><button class="linkbtn" type="button" id="replay">Play it again</button></div>
+          ${candles ? priceChart(candles.rows, d.created_at, d.looks, pullMin, late) : ''}
+          ${money.length && !late ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-pool)">Money in the pool <span class="hint">at each look</span></span><span class="val">${money.length > 1 ? `${money[0].short ?? money[0].say} → ${money[money.length - 1].short ?? money[money.length - 1].say}` : money[0].short ?? money[0].say}</span></div>
             ${looksChart(money, { color: 'var(--s-pool)', label: 'Money in the pool at each look' })}
             <p class="strip-note">Dotted between looks. Pool data: ${CG}.</p></div>` : ''}
-          ${heldRead(first) ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">What the first buyers still hold <span class="hint">share of all the tokens · limit ${pct(limit)}</span></span><span class="val">${first.early_buyers ?? ''}${first.early_buyers !== null ? ' wallets' : ''}</span></div>
+          ${late ? (heldRead(latest) ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">What the first-minute buyers hold now <span class="hint">share of all the tokens · limit ${pct(limit)}</span></span><span class="val">${latest.early_buyers ?? ''}${latest.early_buyers !== null ? ' wallets' : ''}</span></div>
+            ${ebBar('Now', latest.held, limit)}
+            <p class="strip-note">${latest.still_holding !== null && latest.early_buyers ? `${latest.still_holding} of the wallets checked still hold some. ` : ''}Holdings read from Solana. The mark is the ${pct(limit)} limit.</p></div>` : '')
+          : heldRead(first) ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">What the first buyers still hold <span class="hint">share of all the tokens · limit ${pct(limit)}</span></span><span class="val">${first.early_buyers ?? ''}${first.early_buyers !== null ? ' wallets' : ''}</span></div>
             ${heldRead(first) ? ebBar(`At minute ${minute(first.min)}`, first.held, limit) : ''}${t30 && t30 !== first && heldRead(t30) ? ebBar(`At minute ${minute(t30.min)}`, t30.held, limit) : ''}
             <p class="strip-note">${heldRead(first) ? 'Holdings read from Solana.' : 'Couldn\'t read what they still hold.'} The mark is the ${pct(limit)} limit.</p></div>` : ''}
           ${tapeChart(d.tape ?? [], d.tape_whole)}
         </section>${likePanel(d)}</div>
         <div class="side">
-          <section class="card"><h3>Every reading, newest first</h3><p class="lk-lead">New readings are added as it goes on. Old ones stay as they were.</p><ol class="rail">${proof.map((li, i) => li.replace('<li', `<li style="--i:${i}"`)).join('')}</ol><details class="fine"><summary>What "still standing" means</summary><p class="strip-note">It kept over a tenth of its money, nobody pulled half, the price is above a fifth of the start, and it had at least five trades in the last hour.</p></details></section>
-          <section class="card"><h3>The checks${latest !== first ? `, at minute ${minute(latest.min)}` : ''}</h3><ul class="checklist">${checks}</ul>${/class="na"/.test(checks) ? '<p class="strip-note">A check that doesn\'t apply counts neither way.</p>' : ''}</section>
+          <section class="card"><h3>Every reading, newest first</h3><p class="lk-lead">${late ? 'A late read is made when someone asks for one. Earlier ones stay as they were.' : 'New readings are added as it goes on. Old ones stay as they were.'}</p><ol class="rail">${proof.map((li, i) => li.replace('<li', `<li style="--i:${i}"`)).join('')}</ol>${late ? '' : '<details class="fine"><summary>What "still standing" means</summary><p class="strip-note">It kept over a tenth of its money, nobody pulled half, the price is above a fifth of the start, and it had at least five trades in the last hour.</p></details>'}</section>
+          <section class="card"><h3>The checks${late ? `, read ${when(latest.at)}` : latest !== first ? `, at minute ${minute(latest.min)}` : ''}</h3><ul class="checklist">${checks}</ul>${/class="na"/.test(checks) ? '<p class="strip-note">A check that doesn\'t apply counts neither way.</p>' : ''}</section>
         </div>
       </div>
       <section class="about">

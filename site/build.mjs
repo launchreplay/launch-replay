@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Builds the static site from the collector's store. It only reads the store, and it makes no network calls.
-//   node site/build.mjs [path/to/store.db] [--out site/dist]
+//   node site/build.mjs [path/to/store.db] [--out site/dist] [--api api]
+// --api: where the served site answers a pasted address that has no page (src/serve.mjs). Without it the pages only
+// know what was built.
 // Every number on the pages is counted here from what the logger stored. Nothing is estimated or filled in.
 import { mkdirSync, writeFileSync, copyFileSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -9,9 +11,11 @@ import { gunzipSync } from 'node:zlib';
 import { openDb } from '../src/db.mjs';
 import { CONFIG } from '../src/config.mjs';
 import { buildCard } from '../src/card.mjs';
-import { reasonText, CHECK_ORDER } from '../src/screener.mjs';
+import { CHECK_ORDER } from '../src/screener.mjs';
+import { lateDoc } from '../src/late.mjs';
 import { kindOf, firstHour, cohortStats } from './cohort.mjs';
-import { layout, landingPage, boardPage, reportPage, launchShell, aboutChecks, agentsPage, safeTokenImage } from './pages.mjs';
+import { lookView, bornView, liquidityView, makerView, tapeOf, whyOf, safeTokenImage, tokenName, minutesIn as minutesBetween } from '../src/view.mjs';
+import { layout, landingPage, boardPage, reportPage, launchShell, aboutChecks, agentsPage } from './pages.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -20,6 +24,7 @@ const storePath = resolve(args.find((a, i) => !a.startsWith('--') && !(i > 0 && 
 // --single: one self-contained page plus one data file, for a preview where links between files do not work.
 const SINGLE = args.includes('--single');
 const out = resolve(flag('--out', join(here, SINGLE ? 'dist-preview' : 'dist')));
+const API = SINGLE ? null : flag('--api', null);
 if (!existsSync(storePath)) { console.error(`No store at ${storePath}`); process.exit(1); }
 
 const db = openDb(storePath);
@@ -28,7 +33,6 @@ const json = (s, dflt = null) => { try { return JSON.parse(s); } catch { return 
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const verKey = (v) => String(v).replace(/^v/, '').split('.').map((x) => Number(x) || 0);
 const byVersion = (a, b) => { const x = verKey(a), y = verKey(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0); } return 0; };
-const tokenName = (name) => (typeof name === 'string' && name.includes(' / ') ? name.split(' / ')[0].trim() : name ?? 'unnamed');
 const HORIZONS = CONFIG.outcomes.horizons.map((h) => h.id);
 // The board lists a launch as through only after its 30-minute look, and only if at least this share of the money
 // it had at our first look is still in the pool then. This is a rule of the board. It is not one of the checks.
@@ -87,7 +91,7 @@ function sparkFor(pool, created, until = null) {
 }
 
 const removedAt = (s) => (outcomesBy.get(s.pool) ?? []).map((o) => o.detail?.pulls?.first_remove_min).find((m) => typeof m === 'number' && m > 0) ?? null;
-const minutesIn = (p, at) => { const a = Date.parse(at), c = Date.parse(p.created_at); return Number.isFinite(a) && Number.isFinite(c) ? (a - c) / 60_000 : null; };
+const minutesIn = (p, at) => minutesBetween(p.created_at, at);
 // One launch, from every look we took at it, whichever version of the checks took each one.
 //   status        what the first look said, or "flagged" if any look flagged it. This is what the report card grades.
 //   board_status  the least good thing any look said: flagged, then couldn't read everything, then passed.
@@ -103,8 +107,7 @@ function summary(pool) {
   // What we said is what the first look said, which is also what the report card grades. A later look can add a flag.
   // It never turns "couldn't read everything" into a pass.
   const said = flaggedAt ?? first;
-  const reason = (l) => { try { return reasonText({ status: l.status, reason: l.reason, checks: l.checks }); } catch { return null; } };
-  const why = said.status === 'flagged' ? reason(said) : null;
+  const why = whyOf(said);
   const unreadIn = (l) => CHECK_ORDER.filter((c) => l.checks[c]?.state === 'unread');
   // One check is about something that cannot change after the launch: who paid for the first buyers' wallets. When the
   // first look ran out of time on it and a later look finished the same tracing, it has been read. Every other check
@@ -140,6 +143,12 @@ function summary(pool) {
   };
 }
 const all = [...looksBy.keys()].map(summary).filter(Boolean).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+
+// ---------- late reads: tokens someone asked about that never had a look of their own. Each gets a page. None is on
+// the board, in the feed or on the report card.
+// A token read in more than one of its pools is found, by its own address, at its first pool.
+const lateDocs = db.latePools().filter((pool) => !looksBy.has(pool)).map((pool) => lateDoc(db.lateFor(pool, CONFIG.late.looksKept)))
+  .sort((a, b) => Number(b.launch_pool === true) - Number(a.launch_pool === true));
 
 // ---------- names used by more than one token. Counted over every pool on record, checked or not.
 const nameOf = (name) => tokenName(name).trim().toLowerCase();
@@ -233,25 +242,16 @@ function launchFile(s) {
   const p = pools.get(s.pool);
   const t0 = db.snapshotGet(s.pool, 't0')?.packet ?? null;
   const createdMs = Date.parse(p.created_at);
-  // First-minute trades as the first look saw them: [seconds in, dollars, 1 for a buy and 0 for a sell].
-  const tape = [];
-  for (const r of t0?.trades?.first?.rows ?? []) {
-    const sec = (Date.parse(r.t) - createdMs) / 1000, usd = Number(r.usd);
-    if (Number.isFinite(sec) && Number.isFinite(usd)) tape.push([Math.round(sec * 10) / 10, Math.round(usd * 100) / 100, r.to === p.mint ? 1 : 0]);
-  }
+  // First-minute trades as the first look saw them.
+  const tape = tapeOf(t0?.trades?.first?.rows, createdMs, p.mint);
   const outs = outcomesBy.get(s.pool) ?? [];
   const money0 = s.money;
   return {
     pool: s.pool, mint: p.mint, name: s.name, pair: p.name, dex: p.dex, created_at: p.created_at, exported_at: lastTick, version: s.version,
     status: s.status, reason: s.reason, why: s.why, flagged_min: s.flagged_min,
-    looks: s.looks.map((l) => ({ stage: l.stage, at: l.at, min: minutesIn(p, l.at), status: l.status,
-      why: l.status === 'flagged' ? (() => { try { return reasonText({ status: l.status, reason: l.reason, checks: l.checks }); } catch { return null; } })() : null,
-      checks: Object.fromEntries(CHECK_ORDER.map((c) => [c, l.checks[c] ? { state: l.checks[c].state, value: num(l.checks[c].value), limit: num(l.checks[c].limit), note: l.checks[c].note ?? null, reason: l.checks[c].reason ?? null } : null])),
-      money: num(l.facts?.real_money_usd), held: num(l.facts?.held_onchain), bought: num(l.facts?.first_minute_bought_share),
-      early_buyers: num(l.facts?.early_buyers), still_holding: num(l.facts?.early_buyers_still_holding) })),
-    born: s.first.facts?.born ? { route: s.first.facts.born.route, maker_is_wallet: s.first.facts.born.maker_is_wallet ?? null, minutes_on_curve: num(s.first.facts.born.minutes_on_curve) } : null,
-    liquidity: (() => { const L = s.last.facts?.liquidity; return L ? { kind: L.kind ?? 'tokens', maker_lp_share: num(L.maker_lp_share), locked_share: num(L.locked_share), top_free_share: num(L.top_free_share),
-      removes: num(L.removes), removed_usd: num(L.removed_usd), first_remove_min: num(L.first_remove_min), removed_by_maker: L.removed_by_maker ?? null } : null; })(),
+    looks: s.looks.map((l) => lookView(l, p.created_at)),
+    born: bornView(s.first.facts),
+    liquidity: liquidityView(s.last.facts),
     outcomes: outs.map((o) => ({ horizon: o.horizon, at: o.at, class: o.class, cause: o.cause, late: o.late, money_ratio: o.money_ratio, price_ratio: o.price_ratio,
       money: o.money_ratio !== null && money0 !== null ? o.money_ratio * money0 : null,
       pulls: o.detail?.pulls ? { removes: num(o.detail.pulls.removes), removed_usd: num(o.detail.pulls.removed_usd), first_remove_min: num(o.detail.pulls.first_remove_min), by_maker: o.detail.pulls.by_maker ?? null } : null })),
@@ -261,8 +261,7 @@ function launchFile(s) {
     // The first reading's group, and what happened to every launch on record that got the same one, beside all launches.
     kind: kindOf(s.first.checks, s.first.facts), like: cohorts[kindOf(s.first.checks, s.first.facts)] ?? null, like_rest: cohorts.rest[kindOf(s.first.checks, s.first.facts)] ?? null, record_since: firstSeen,
     // The wallet that made the pool, and what the record already held about it when the first look was taken.
-    maker: s.first.facts?.born?.maker_is_wallet === true && s.first.facts.born.maker ? { w: s.first.facts.born.maker,
-      pools_before: num(s.first.facts.maker_record?.pools_before), pulls_before: num(s.first.facts.maker_record?.pulls_before) } : null,
+    maker: makerView(s.first.facts),
     limit_early: CONFIG.screener.earlyBuyersMaxShare,
     same_name: sameName(s),
   };
@@ -285,7 +284,7 @@ const feed = {
 // ---------- write it all
 rmSync(out, { recursive: true, force: true });
 const heroData = hero ? launchFile(hero) : null;
-const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, versions: cards.map((c) => c.version), current: versions[0] ?? 'not set' };
+const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, versions: cards.map((c) => c.version), current: versions[0] ?? 'not set', api: API };
 // The landing page shows the six newest launches that got through. The full list has its own page.
 const LANDING_ROWS = 6;
 const t1 = mainCard?.horizons?.h1 ?? null, tf = t1?.by_result?.flagged?.standing, tp = t1?.by_result?.passed?.standing;
@@ -308,6 +307,7 @@ if (SINGLE) {
   const byPool = new Map(all.map((s) => [s.pool, s]));
   const launches = {}, index = {};
   for (const pool of shown) { const s = byPool.get(pool); if (!s) continue; launches[pool] = launchFile(s); index[pool] = pool; if (s.mint) index[s.mint] = pool; }
+  for (const d of lateDocs) { launches[d.pool] = d; index[d.pool] = d.pool; if (d.mint && !Object.hasOwn(index, d.mint)) index[d.mint] = d.pool; }
   writeFileSync(join(out, 'launches.json'), JSON.stringify({ launches, index }));
   writeFileSync(join(out, 'feed.json'), JSON.stringify(feed));
   const css = ['style.css', 'site.css'].map((f) => readFileSync(join(here, 'assets', f), 'utf8')).join('\n');
@@ -326,6 +326,10 @@ if (SINGLE) {
     writeFileSync(join(out, 'data', 'launch', `${s.pool}.json`), JSON.stringify(launchFile(s)));
     index[s.pool] = s.pool; if (s.mint) index[s.mint] = s.pool;
   }
+  for (const d of lateDocs) {
+    writeFileSync(join(out, 'data', 'launch', `${d.pool}.json`), JSON.stringify(d));
+    index[d.pool] = d.pool; if (d.mint && !Object.hasOwn(index, d.mint)) index[d.mint] = d.pool;
+  }
   writeFileSync(join(out, 'data', 'index.json'), JSON.stringify(index));
   writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: who bought first, and are they still holding?', ctx, body: home }));
   writeFileSync(join(out, 'launches.html'), layout({ page: 'launches', title: 'Launches | Launch Replay', ctx, body: boardHtml }));
@@ -338,4 +342,4 @@ if (SINGLE) {
 console.log(`site built in ${out}`);
 console.log(`  store ${storePath}, last written ${lastTick}`);
 console.log(`  last 24h: ${board.seen} pools seen, ${board.checked} checked (${board.flagged} screened out, ${board.gone} lost half their money by minute 30, ${board.wait} waiting, ${board.unjudged} not judged at minute 30, ${board.through} through both looks)`);
-console.log(`  ${withPage.length} launch pages, report cards for ${cards.map((c) => c.version).join(', ') || 'no version yet'}, hero ${hero ? hero.name : 'none'}`);
+console.log(`  ${withPage.length} launch pages, ${lateDocs.length} late reads, report cards for ${cards.map((c) => c.version).join(', ') || 'no version yet'}, hero ${hero ? hero.name : 'none'}`);
