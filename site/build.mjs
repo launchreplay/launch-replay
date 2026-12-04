@@ -10,6 +10,7 @@ import { openDb } from '../src/db.mjs';
 import { CONFIG } from '../src/config.mjs';
 import { buildCard } from '../src/card.mjs';
 import { reasonText, CHECK_ORDER } from '../src/screener.mjs';
+import { kindOf, firstHour, cohortStats } from './cohort.mjs';
 import { layout, landingPage, boardPage, reportPage, launchShell, aboutChecks, agentsPage, safeTokenImage } from './pages.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -202,6 +203,22 @@ const cardFile = (c) => (c === mainCard ? 'report-card.html' : `report-card-${c.
 // Recently graded launches for a version's card: what that version said, and what happened.
 const gradedRecent = (version) => all.filter((s) => s.outcome && s.version === version).slice(0, 40).map(row);
 
+// ---------- what happened to launches that got the same first reading (see cohort.mjs). Every launch on record counts.
+// A launch's minute record, or null when there is none. A record stored with a note is a read that failed or was
+// refused, which says nothing about trading, so it is no record either.
+const m1Record = hasCandles ? db.raw.prepare("SELECT rows, note FROM candles WHERE pool = ? AND series = 'm1'") : null;
+const m1For = (pool) => { const r = m1Record?.get(pool); return r && !r.note ? json(r.rows, []).filter((x) => Array.isArray(x) && x.length >= 5).map((x) => [x[0], x[1], x[4]]) : null; };
+// At six hours: the money gone (emptied, or half taken out), the price down 80% with the money still there, or kept.
+// A reading that was missed or could not be graded is no reading, never "gone".
+const SIX = { emptied: 'gone', pulled: 'gone', dumped: 'dumped', standing: 'kept', quiet: 'kept' };
+const cohortRow = (s) => {
+  const p = pools.get(s.pool), six = (outcomesBy.get(s.pool) ?? []).find((o) => o.horizon === 'h6') ?? null;
+  const b = s.first.facts?.born;
+  return { kind: kindOf(s.first.checks, s.first.facts), hour: firstHour(m1For(s.pool), Date.parse(p.created_at) / 1000, Date.parse(s.first.at) / 1000), kept: s.kept,
+    six: six ? SIX[six.class] ?? null : null, six_removed: six?.cause === 'pulled', maker: b?.maker_is_wallet === true && b.maker ? b.maker : null };
+};
+const cohorts = cohortStats(all.map(cohortRow));
+
 // ---------- one file per launch that has a page
 const cutoff = since(48);
 const withPage = all.filter((s) => s.created_at >= cutoff || s.status !== 'flagged' || s.outcome?.class === 'standing');
@@ -234,6 +251,11 @@ function launchFile(s) {
     tape, tape_whole: t0?.trades?.first ? !t0.trades.first.truncated && !t0.trades.first.error : null,
     candles: candlesFor(s.pool),
     image: imageBy.get(s.pool) ?? null,
+    // The first reading's group, and what happened to every launch on record that got the same one, beside all launches.
+    kind: kindOf(s.first.checks, s.first.facts), like: cohorts[kindOf(s.first.checks, s.first.facts)] ?? null, like_rest: cohorts.rest[kindOf(s.first.checks, s.first.facts)] ?? null, record_since: firstSeen,
+    // The wallet that made the pool, and what the record already held about it when the first look was taken.
+    maker: s.first.facts?.born?.maker_is_wallet === true && s.first.facts.born.maker ? { w: s.first.facts.born.maker,
+      pools_before: num(s.first.facts.maker_record?.pools_before), pulls_before: num(s.first.facts.maker_record?.pulls_before) } : null,
     limit_early: CONFIG.screener.earlyBuyersMaxShare,
     same_name: sameName(s),
   };
