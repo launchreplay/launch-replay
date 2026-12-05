@@ -75,6 +75,9 @@
   document.addEventListener('load', (e) => { if (e.target?.classList?.contains('ti')) picOk(e.target); }, true);
   document.addEventListener('error', (e) => { if (e.target?.classList?.contains('ti')) e.target.remove(); }, true);
   for (const img of document.querySelectorAll('img.ti')) { if (img.complete) { if (img.naturalWidth > 0) picOk(img); else img.remove(); } }
+  // a card's backdrop picture that fails to load is taken away, and the plain backdrop under it shows
+  document.addEventListener('error', (e) => { if (e.target?.classList?.contains('fb-art')) e.target.remove(); }, true);
+  for (const img of document.querySelectorAll('img.fb-art')) { if (img.complete && img.naturalWidth === 0) img.remove(); }
 
   // ---- search by token or pool address: the box in the top bar, and the bigger one that opens the landing page
   // A note that was hidden goes back to hidden once a lookup works; one that holds a standing line gets it back.

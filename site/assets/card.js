@@ -132,7 +132,7 @@
     return `<p class="fstamp"><i></i>Couldn't be graded${after}</p>`;
   }
 
-  // ---------- the card for a list of launches: a backdrop made from the launch itself, and the figures a trader
+  // ---------- the card for a list of launches: a picture with the launch's first hour drawn on it, and the figures a trader
   // looks for, each one a tile.
 
   // Where the card stands: what happened if it has been graded, otherwise what the looks said. When it has been
@@ -163,16 +163,18 @@
   }
   const times = (k) => (k < 0.01 ? 'under 0.01x' : `${k.toFixed(k >= 10 ? 0 : k >= 1 ? 1 : 2)}x`);
 
-  // A number from a launch's address, the same every time. It only places the backdrop's glows and the slant of its
-  // lines, so each card looks like itself. It says nothing about the launch.
+  // A number from a launch's address, the same every time. It only picks which of four pictures a card gets, so a
+  // launch always looks like itself. It says nothing about the launch.
   const seedOf = (s) => { let h = 2166136261; for (const ch of String(s ?? '')) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 
-  // The top of the card: a backdrop made for this launch, with its first hour drawn across it when that is on record.
-  // The line is real: this pool's price, minute by minute, stopping where the money was taken out. The glows and the
-  // slanted lines behind it are decoration, placed by the address.
-  function banner(d, st, tag, why) {
+  // The top of the card: a picture, with the launch's first hour drawn across it when that is on record.
+  // The line is real: this pool's price, minute by minute, stopping where the money was taken out. The picture behind
+  // it is decoration: generated art, four pictures for each place a launch can stand. Where the launch stands picks
+  // the four and its address picks the one. The glows under the picture show only if the picture does not load.
+  const ART = 4;
+  function banner(d, st, tag, why, eager = false) {
     const h = seedOf(d.pool ?? d.mint ?? d.name), at = (shift, span, from = 0) => from + ((h >>> shift) % span);
-    const vars = `--x1:${at(0, 70, 10)}%;--y1:${at(6, 80, 0)}%;--x2:${at(12, 70, 20)}%;--y2:${at(18, 70, 30)}%;--ang:${at(24, 120, 20)}deg;--gap:${at(9, 10, 9)}px`;
+    const vars = `--x1:${at(0, 70, 10)}%;--y1:${at(6, 80, 0)}%;--x2:${at(12, 70, 20)}%;--y2:${at(18, 70, 30)}%;--ang:${at(24, 120, 20)}deg;--gap:${at(9, 10, 9)}px;--flip:${(h >>> 5) & 1 ? -1 : 1}`; // --flip mirrors the picture for half the launches, so four pictures look like eight
     const fh = firstHour(d);
     let line = '';
     if (fh) {
@@ -183,7 +185,8 @@
       line = `<svg class="fb-line" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><polygon class="fb-area" points="${x(fh.pts[0].m).toFixed(1)},${H} ${pts} ${x(last.m).toFixed(1)},${H}"></polygon><polyline class="fb-ln" points="${pts}" vector-effect="non-scaling-stroke"></polyline>${end}</svg>`;
     }
     const img = typeof d.image === 'string' && /^(https:\/\/(assets\.geckoterminal\.com|coin-images\.coingecko\.com)\/[\w\-./~]+|assets\/tok\/[\w.]+)$/.test(d.image) ? `<img class="ti" src="${esc(d.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '';
-    return `<div class="fbanner" style="${vars}">${line}
+    const art = `<img class="fb-art" src="assets/img/art-${st.tone}-${1 + ((h >>> 3) % ART)}.webp" alt=""${eager ? '' : ' loading="lazy"'} decoding="async">`;
+    return `<div class="fbanner" style="${vars}">${art}${line}
       <div class="fb-top"><span class="av" aria-hidden="true">${esc(String(d.name || '?').trim().charAt(0).toUpperCase())}${img}</span><div class="fb-who">${why ? `<p class="fwhy">${esc(why)}</p>` : ''}<${tag} class="fname">${esc(d.name)}</${tag}><p class="fwhen">${esc(VENUES[d.dex] ?? d.dex ?? 'unknown venue')}, ${when(d.created_at)}</p></div></div>
       <div class="fb-bot"><p class="fchip"><i></i>${esc(st.text)}</p>${st.call ? `<p class="fcall">${esc(st.call)}</p>` : ''}</div></div>`;
   }
@@ -245,8 +248,9 @@
 
   // The whole card. With `href` the card is one link to the launch's own page, named by the launch and where it
   // stands. `why` says why this launch is shown.
-  function card(d, { href = null, tag = 'h3', why = null } = {}) {
-    const st = standing(d), inner = `${banner(d, st, tag, why)}${tiles(d)}${likeLine(d)}${href ? '<p class="fgo"><span>Open this launch</span></p>' : ''}`;
+  // eager: for a card at the top of a page, whose picture should not wait to be scrolled to.
+  function card(d, { href = null, tag = 'h3', why = null, eager = false } = {}) {
+    const st = standing(d), inner = `${banner(d, st, tag, why, eager)}${tiles(d)}${likeLine(d)}${href ? '<p class="fgo"><span>Open this launch</span></p>' : ''}`;
     const name = `${d.name ?? 'A launch'}: ${st.text}${st.call ? `. ${st.call}` : ''}. Open this launch`;
     return href ? `<a class="file tone-${st.tone}" href="${esc(href)}" aria-label="${esc(name)}">${inner}</a>` : `<article class="file tone-${st.tone}">${inner}</article>`;
   }

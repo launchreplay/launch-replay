@@ -1,6 +1,7 @@
 // A launch's file as a card: what it says, from what a launch file holds. Made-up data throughout.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import '../site/assets/card.js';
 
 const CARD = globalThis.LR_CARD;
@@ -42,7 +43,7 @@ test('the backdrop is the same for a launch every time, and its line is the laun
   assert.equal(a, b);
   const vars = (html) => /class="fbanner" style="([^"]+)"/.exec(html)[1];
   assert.notEqual(vars(a), vars(other)); // another launch, another backdrop
-  assert.match(vars(a), /^--x1:\d+%;--y1:\d+%;--x2:\d+%;--y2:\d+%;--ang:\d+deg;--gap:\d+px$/); // numbers only: nothing from the launch's text reaches a style
+  assert.match(vars(a), /^--x1:\d+%;--y1:\d+%;--x2:\d+%;--y2:\d+%;--ang:\d+deg;--gap:\d+px;--flip:-?1$/); // numbers only: nothing from the launch's text reaches a style
   // the line is real and stops where the money was taken out: minutes 0, 3 and 5, never the trades in the emptied pool
   assert.equal(/<polyline class="fb-ln" points="([^"]+)"/.exec(a)[1].split(' ').length, 3);
   assert.ok(a.includes('class="fb-cut"'));
@@ -87,8 +88,33 @@ test('the backdrop is the same for a launch every time, and its line is the laun
   assert.ok(text(CARD.card(fell)).includes('First-hour peak 1.0x'));
   // a token picture is only taken from the market-data provider's hosts or the site's own copy
   assert.ok(CARD.card(doc({ image: 'https://assets.geckoterminal.com/abc/tok.png' })).includes('<img class="ti" src="https://assets.geckoterminal.com/abc/tok.png"'));
-  assert.ok(!CARD.card(doc({ image: 'https://evil.example/x.png' })).includes('<img'));
-  assert.ok(!CARD.card(doc({ image: 'javascript:alert(1)' })).includes('<img'));
+  assert.ok(!CARD.card(doc({ image: 'https://evil.example/x.png' })).includes('<img class="ti"'));
+  assert.ok(!CARD.card(doc({ image: 'javascript:alert(1)' })).includes('<img class="ti"'));
+  // the only other picture on a card is the site's own backdrop
+  for (const bad of ['https://evil.example/x.png', 'javascript:alert(1)']) assert.deepEqual([...CARD.card(doc({ image: bad })).matchAll(/<img [^>]*src="([^"]+)"/g)].map((m) => m[1].replace(/[1-4]/, 'N')), ['assets/img/art-warn-N.webp']);
+});
+
+test('the picture behind a card comes with the site: where the launch stands picks the four, its address picks the one', () => {
+  const art = (d) => /<img class="fb-art" src="([^"]+)" alt="" loading="lazy" decoding="async">/.exec(CARD.card(d))[1];
+  const standing = [{ horizon: 'h6', class: 'standing', money_ratio: 1.2 }];
+  const by = {
+    dead: doc({ outcomes: [{ horizon: 'h1', class: 'emptied', cause: 'pulled', money_ratio: 0, pulls: { first_remove_min: 12 } }] }),
+    warn: doc(),
+    alive: doc({ status: 'passed', flagged_min: null, outcomes: standing }),
+    ok: doc({ status: 'passed', flagged_min: null }),
+    unk: doc({ status: 'unknown', flagged_min: null }),
+  };
+  for (const [tone, d] of Object.entries(by)) assert.match(art(d), new RegExp(`^assets/img/art-${tone}-[1-4][.]webp$`), tone);
+  // a card at the top of a page asks for its picture at once; every other card waits until it is scrolled to
+  assert.match(CARD.card(doc(), { eager: true }), /<img class="fb-art" src="[^"]+" alt="" decoding="async">/);
+  // the same launch, the same picture; and across many addresses all four turn up, nothing else
+  assert.equal(art(by.warn), art(doc()));
+  const seen = new Set(Array.from({ length: 200 }, (_, i) => art(doc({ pool: `Pool${i}x${i * 7919}` }))));
+  assert.deepEqual([...seen].sort(), [1, 2, 3, 4].map((n) => `assets/img/art-warn-${n}.webp`));
+  // a hostile name or address never reaches the picture's address
+  assert.match(art(doc({ pool: '"><u>x', name: '"><u>x' })), /^assets[/]img[/]art-warn-[1-4][.]webp$/);
+  // every picture a card can ask for is in the site's files
+  for (const tone of Object.keys(by)) for (let n = 1; n <= 4; n++) assert.ok(existsSync(new URL(`../site/assets/img/art-${tone}-${n}.webp`, import.meta.url)), `art-${tone}-${n}.webp`);
 });
 
 test('each figure says so when it could not be read', () => {

@@ -249,7 +249,7 @@ export function landingPage({ board, picks = [], hero = null, tail, tailUnsized 
         <p class="lookup-note fade" id="lookup-note" role="status" style="--d: 0.5s">Not a buy signal. Most new tokens lose their money, flagged or not.</p>
         <p class="or fade" style="--d: 0.56s">Or start with <a href="#latest">a launch from the last 24 hours</a>.</p>
       </div>
-      ${hero ? `<div class="hero-file fade" style="--d: 0.5s">${CARD.card(hero, { href: `launch.html?p=${hero.pool}`, tag: 'h2', why: 'One launch, as an example' })}</div>` : ''}
+      ${hero ? `<div class="hero-file fade" style="--d: 0.5s">${CARD.card(hero, { href: `launch.html?p=${hero.pool}`, tag: 'h2', why: 'One launch, as an example', eager: true })}</div>` : ''}
     </section>
 
     <section id="latest">
