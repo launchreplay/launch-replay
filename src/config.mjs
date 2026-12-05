@@ -109,7 +109,9 @@ export const CONFIG = {
   // Launches older than maxAgeHours are not gone back for. A pass stops after a few failed calls and tries again later.
   // A pass stops at the first failed read and after maxRunMs. A pool whose read fails on giveUpAfter passes is recorded
   // as failed. The listed statuses are CoinGecko's answer about one pool and are recorded at once.
-  candles: { series: 'm1', afterMin: 62, maxAgeHours: 48, perTick: 40, limit: 90, maxRunMs: 20_000, giveUpAfter: 3, refusals: [400, 404, 422] },
+  // settleSec: the newest minutes of a candle record may not be listed yet when it is read. A record is taken to
+  // be whole only up to this long before it was read.
+  candles: { series: 'm1', afterMin: 62, settleSec: 180, maxAgeHours: 48, perTick: 40, limit: 90, maxRunMs: 20_000, giveUpAfter: 3, refusals: [400, 404, 422] },
 
   // Who paid for a wallet's first transaction. Two Solana reads per wallet, kept for good: a wallet's first transaction never changes.
   funding: {

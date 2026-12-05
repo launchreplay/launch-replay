@@ -153,13 +153,18 @@
   // The first hour's prices, cut where the money was taken out: the minute, its opening price and its close.
   // 1x is the first trade. A pool that opens far below its price prints a first minute of thousands of times; then 1x is
   // the price after that minute, so the multiples stay ones a reader can use. A launch's own page uses the same rule.
+  // A minute with no trade has no candle, and the price stays where the last trade left it. `held` is the minute that
+  // last price is known to have held to: the end of the hour, or the moment the candles were read if that came first.
+  // It is null when the record does not say when it was read, and when the money was taken out inside the hour.
   function firstHour(d) {
-    const rows = (d.candles ?? []).find((c) => c.series === 'm1')?.rows ?? [];
+    const series = (d.candles ?? []).find((c) => c.series === 'm1'), rows = series?.rows ?? [];
     const t0 = Date.parse(d.created_at) / 1000, pm = pullMinute(d), cut = pm !== null && pm <= 60 ? pm : null;
     const pts = rows.map((r) => ({ m: (r[0] - t0) / 60, o: Number(r[1]), c: Number(r[2]) })).filter((p) => Number.isFinite(p.m) && p.m >= -1 && p.m <= 61 && p.o > 0 && p.c > 0 && (cut === null || p.m < cut)).sort((a, b) => a.m - b.m);
     if (pts.length < 3) return null;
     const late = pts[0].c / pts[0].o > 20, base = late ? pts[0].c : pts[0].o;
-    return { pts, cut, base, late, from: pts[0].m, peak: Math.max(base, ...pts.map((p) => p.c)) / base };
+    const read = Number.isFinite(series?.to) ? Math.min(60, (series.to - t0) / 60) : null, last = pts[pts.length - 1].m;
+    const held = cut === null && read !== null && read > last + 1.5 ? read : null;
+    return { pts, cut, base, late, held, from: pts[0].m, peak: Math.max(base, ...pts.map((p) => p.c)) / base };
   }
   const times = (k) => (k < 0.01 ? 'under 0.01x' : `${k.toFixed(k >= 10 ? 0 : k >= 1 ? 1 : 2)}x`);
 
@@ -181,8 +186,10 @@
       const W = 320, H = 120, top = 58, max = Math.max(...fh.pts.map((p) => p.c));
       const x = (m) => (Math.min(60, Math.max(0, m)) / 60) * W, y = (v) => H - 6 - (v / max) * (H - top - 6);
       const pts = fh.pts.map((p) => `${x(p.m).toFixed(1)},${y(p.c).toFixed(1)}`).join(' '), last = fh.pts[fh.pts.length - 1];
+      // minutes with no trade after the last one: the price held, drawn as a broken line so it is not read as trading
+      const hold = fh.held !== null ? `<line class="fb-hold" x1="${x(last.m).toFixed(1)}" x2="${x(fh.held).toFixed(1)}" y1="${y(last.c).toFixed(1)}" y2="${y(last.c).toFixed(1)}" vector-effect="non-scaling-stroke"></line>` : '';
       const end = fh.cut !== null ? `<line class="fb-cut" x1="${x(fh.cut).toFixed(1)}" x2="${x(fh.cut).toFixed(1)}" y1="${top - 8}" y2="${H}" vector-effect="non-scaling-stroke"></line>` : '';
-      line = `<svg class="fb-line" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><polygon class="fb-area" points="${x(fh.pts[0].m).toFixed(1)},${H} ${pts} ${x(last.m).toFixed(1)},${H}"></polygon><polyline class="fb-ln" points="${pts}" vector-effect="non-scaling-stroke"></polyline>${end}</svg>`;
+      line = `<svg class="fb-line" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><polyline class="fb-ln" points="${pts}" vector-effect="non-scaling-stroke"></polyline>${hold}${end}</svg>`;
     }
     const img = typeof d.image === 'string' && /^(https:\/\/(assets\.geckoterminal\.com|coin-images\.coingecko\.com)\/[\w\-./~]+|assets\/tok\/[\w.]+)$/.test(d.image) ? `<img class="ti" src="${esc(d.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '';
     const art = `<img class="fb-art" src="assets/img/art-${st.tone}-${1 + ((h >>> 3) % ART)}.webp" alt=""${eager ? '' : ' loading="lazy"'} decoding="async">`;

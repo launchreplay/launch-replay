@@ -59,9 +59,15 @@ for (const o of q('SELECT * FROM outcomes WHERE version = ?', OV)) {
 }
 for (const list of outcomesBy.values()) list.sort((a, b) => HORIZONS.indexOf(a.horizon) - HORIZONS.indexOf(b.horizon));
 const hasCandles = q("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'candles'").length > 0;
-// From each stored candle the site takes the minute, its opening price and its closing price. Nothing else is published.
-const candlesFor = (pool) => (hasCandles ? q('SELECT series, rows FROM candles WHERE pool = ?', pool)
-  .map((r) => ({ series: r.series, rows: json(r.rows, []).filter((x) => Array.isArray(x) && x.length >= 5).map((x) => [x[0], x[1], x[4]]) })).filter((c) => c.rows.length) : []);
+// From each stored candle the site takes the minute, its opening price and its closing price. Nothing else of the
+// candles is published. `to` is the site's own: the second up to which the record is whole, so that a minute with no
+// candle before it had no trade. The record was asked for up to afterMin minutes in, and its newest minutes may not
+// have been listed yet when it was read, so `to` is the earlier of the two, less a margin. It is left out when the
+// launch's start is not given, and when the record carries a note (rows were dropped from it).
+const wholeTo = (r, created) => { const at = Date.parse(r.at) / 1000;
+  return r.note || !Number.isFinite(at) || !Number.isFinite(created) ? null : Math.floor(Math.min(at - CONFIG.candles.settleSec, created + CONFIG.candles.afterMin * 60)); };
+const candlesFor = (pool, created = NaN) => (hasCandles ? q('SELECT series, at, note, rows FROM candles WHERE pool = ?', pool)
+  .map((r) => ({ series: r.series, ...(wholeTo(r, created) !== null ? { to: wholeTo(r, created) } : {}), rows: json(r.rows, []).filter((x) => Array.isArray(x) && x.length >= 5).map((x) => [x[0], x[1], x[4]]) })).filter((c) => c.rows.length) : []);
 
 // The token's picture, as the market-data provider lists it. Kept only from its own image hosts, and never for a
 // token it marks as not safe for work. A later look's picture replaces an earlier one.
@@ -293,7 +299,7 @@ function launchFile(s) {
       money: o.money_ratio !== null && money0 !== null ? o.money_ratio * money0 : null,
       pulls: o.detail?.pulls ? { removes: num(o.detail.pulls.removes), removed_usd: num(o.detail.pulls.removed_usd), first_remove_min: num(o.detail.pulls.first_remove_min), by_maker: o.detail.pulls.by_maker ?? null } : null })),
     tape, tape_whole: t0?.trades?.first ? !t0.trades.first.truncated && !t0.trades.first.error : null,
-    candles: candlesFor(s.pool),
+    candles: candlesFor(s.pool, Date.parse(p.created_at) / 1000),
     image: imageBy.get(s.pool) ?? null,
     // The first reading's group, and what happened to every launch on record that got the same one, beside all launches.
     kind: kindOf(s.first.checks, s.first.facts), like: cohorts[kindOf(s.first.checks, s.first.facts)] ?? null, like_rest: cohorts.rest[kindOf(s.first.checks, s.first.facts)] ?? null, record_since: firstSeen,

@@ -263,7 +263,10 @@ export function createLate({ cg, sol, db, cfg, version, logger, now = Date.now, 
       const before = Math.min(created + cfg.candles.afterMin * 60, sec(now()) - 5);
       const oh = await cg.ohlcv(network, ref.pool, 'minute', { aggregate: 1, limit: cfg.candles.limit, before_timestamp: before, currency: 'usd', token: 'base' });
       const kept = oh.ok ? candleRows(oh.body?.data?.attributes?.ohlcv_list, created, { spanSec: cfg.candles.afterMin * 60 }) : null;
-      if (kept?.rows.length) candles = [{ series: cfg.candles.series, rows: kept.rows.map((x) => [x[0], x[1], x[4]]) }];
+      // `to`: the second up to which the candles are whole, so a minute with no candle before it had no trade. The
+      // newest minutes may not be listed yet, so for a young pool it stops a margin short of now.
+      const to = Math.min(created + cfg.candles.afterMin * 60, sec(now()) - (cfg.candles.settleSec ?? 180));
+      if (kept?.rows.length) candles = [{ series: cfg.candles.series, ...(kept.dropped ? {} : { to }), rows: kept.rows.map((x) => [x[0], x[1], x[4]]) }];
 
       const look = { stage: 'late', at: packet.at, status: result.status, reason: result.reason, checks: result.checks, facts };
       const top10 = num(facts.baseline?.top10_pct);

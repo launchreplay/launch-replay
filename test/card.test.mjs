@@ -77,6 +77,24 @@ test('the backdrop is the same for a launch every time, and its line is the laun
   assert.ok(text(CARD.card(doc({ status: 'unknown', flagged_min: null }))).includes('Couldn\'t check everything'));
   // with no first hour on record there is no line, and the backdrop alone is drawn
   assert.ok(!CARD.card(doc()).includes('fb-ln'));
+  // Nothing is filled in under the line: a flat price near the top of its range would draw a dark box.
+  assert.ok(!a.includes('<polygon') && !trimmed.includes('<polygon'));
+  // A quiet pool: trades at minutes 0, 5 and 24, then none. The candles were read after the hour, so the last price is
+  // known to have held to minute 60, and that stretch is drawn as a broken line from the last trade to the hour's end.
+  const quietRows = [[c0, 1, 1], [c0 + 300, 1, 1.01], [c0 + 1440, 1.01, 1]];
+  const hold = (d) => { const m = /<line class="fb-hold" x1="([\d.]+)" x2="([\d.]+)" y1="([\d.]+)" y2="([\d.]+)"/.exec(CARD.card(d)); return m ? m.slice(1).map(Number) : null; };
+  const quiet = hold(doc({ candles: [{ series: 'm1', to: c0 + 62 * 60, rows: quietRows }] }));
+  assert.deepEqual([quiet[0], quiet[1]], [128, 320]); // minute 24 to minute 60, on a width of 320
+  assert.equal(quiet[2], quiet[3]); // level: the price did not move
+  // read ten minutes after the last trade (a pasted token 34 minutes old): held to then, never drawn into the future
+  assert.equal(hold(doc({ candles: [{ series: 'm1', to: c0 + 34 * 60, rows: quietRows }] }))[1], 181.3);
+  // a record read right at minute 62 is whole only to minute 59 (its newest minutes may not have been listed yet)
+  assert.equal(hold(doc({ candles: [{ series: 'm1', to: c0 + 59 * 60, rows: quietRows }] }))[1], 314.7);
+  // a record that does not say when it was read claims nothing about the quiet minutes
+  assert.equal(hold(doc({ candles: [{ series: 'm1', rows: quietRows }] })), null);
+  // trades up to the last minute, or money taken out inside the hour: no held stretch
+  assert.equal(hold(doc({ candles: [{ series: 'm1', to: c0 + 62 * 60, rows: [[c0, 1, 1], [c0 + 1800, 1, 2], [c0 + 3540, 2, 2]] }] })), null);
+  assert.equal(hold({ ...pulled, candles: [{ series: 'm1', to: c0 + 62 * 60, rows }] }), null);
   // a pool that opened far from its price: 1x is the price after the first minute, so the peak stays a usable number
   const far = doc({ candles: [{ series: 'm1', rows: [[c0, 0.001, 1], [c0 + 60, 1, 1.5], [c0 + 120, 1.5, 1.2]] }] });
   assert.ok(text(CARD.card(far)).includes('First-hour peak 1.5x 1x is the price after minute one'));

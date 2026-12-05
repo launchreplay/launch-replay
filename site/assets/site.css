@@ -333,11 +333,12 @@ a.file:hover, a.file:focus-visible { transform: translateY(-3px); border-color: 
 .fbanner::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(180deg, rgba(8, 12, 15, 0.66), rgba(8, 12, 15, 0) 50%, rgba(8, 12, 15, 0.3)); }
 .fb-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; transform: scaleX(var(--flip, 1)); }
 .tone-warn .fb-art { filter: brightness(0.7); }
-.fb-line { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
+.fb-line { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; filter: drop-shadow(0 0 3px rgba(4, 8, 10, 0.9)); }
 /* The line is the launch's own price. It is drawn paler than the picture so the two are never taken for one another. */
-.fb-ln { fill: none; stroke: var(--tone); stroke-width: 2.2; stroke-linejoin: round; filter: drop-shadow(0 0 3px rgba(4, 8, 10, 0.9)) drop-shadow(0 0 7px var(--tone)); }
+.fb-ln { fill: none; stroke: var(--tone); stroke-width: 2.2; stroke-linejoin: round; }
 @supports (color: color-mix(in srgb, red, red)) { .fb-ln { stroke: color-mix(in srgb, var(--tone) 38%, #fff); } }
-.fb-area { fill: #05090b; opacity: 0.34; }
+.fb-hold { stroke: var(--tone); stroke-width: 1.6; stroke-dasharray: 2 5; stroke-linecap: round; opacity: 0.85; }
+@supports (color: color-mix(in srgb, red, red)) { .fb-hold { stroke: color-mix(in srgb, var(--tone) 38%, #fff); } }
 .fb-cut { stroke: #ff8a8a; stroke-width: 2; stroke-dasharray: 3 4; }
 .fb-top { position: absolute; z-index: 2; left: 14px; right: 14px; top: 12px; display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .fb-top .av { flex: none; width: 38px; height: 38px; border-radius: 30%; background: rgba(255, 255, 255, 0.12); color: #eef3f5; }

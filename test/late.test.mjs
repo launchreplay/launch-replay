@@ -101,8 +101,9 @@ test('a pasted token is read through the same checks, in its first pool', async 
   assert.equal(Object.keys(l.checks).length, 9);
   assert.equal(l.checks.early_buyers.state, 'pass'); // in its first pool the first-buyer checks stand
   assert.equal(d.tape.length, 9);
-  // The first hour's candles only: the row from a day later is left out.
-  assert.deepEqual(d.candles, [{ series: 'm1', rows: [[Date.parse(WEEK_AGO) / 1000 + 60, 1, 1], [Date.parse(WEEK_AGO) / 1000 + 120, 1, 2]] }]);
+  // The first hour's candles only: the row from a day later is left out. `to` is the second the candles were asked
+  // up to, 62 minutes in: a minute with no candle before then had no trade.
+  assert.deepEqual(d.candles, [{ series: 'm1', to: Date.parse(WEEK_AGO) / 1000 + 62 * 60, rows: [[Date.parse(WEEK_AGO) / 1000 + 60, 1, 1], [Date.parse(WEEK_AGO) / 1000 + 120, 1, 2]] }]);
 
   // It reads what a first look reads, with its differences.
   const [ref, stage, , , opts] = state.snapshots[0];

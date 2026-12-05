@@ -155,6 +155,8 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.ok(!index.includes('0.00x'));
     const pulled = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));
     assert.deepEqual([pulled.candles.length, pulled.candles[0].series, pulled.candles[0].rows.length], [1, 'm1', 5]);
+    // the file says up to when its candles are whole, so a card can tell a quiet pool from a record that stops
+    assert.equal(pulled.candles[0].to - c0site, 3600); // read 63 minutes in, less the three-minute margin: whole to minute 60, never the hour the record was written
     // only the minute, its opening price and its closing price are published
     assert.deepEqual(pulled.candles[0].rows[0], [c0site, 1, 2]);
     // a hostile token name is text on the page, never markup
