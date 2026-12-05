@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from '../src/db.mjs';
 import { deriveFacts } from '../src/features.mjs';
 import { screen } from '../src/screener.mjs';
+import { CONFIG } from '../src/config.mjs';
 import { cfg, packet, crowd, SOL } from './helpers.mjs';
 
 const BUILD = fileURLToPath(new URL('../site/build.mjs', import.meta.url));
@@ -91,7 +92,20 @@ test('the site builds from a store, counts what is there, and never prints a hol
 
     // the landing page opens with what the site is, and shows the files of launches that got through, and says how many there were
     assert.match(index, /<h1>.*The record on.*new Solana tokens\..*<\/h1>/);
-    assert.ok(index.includes('Every pool that opens with $10k or comes off a launchpad sale is read two minutes in'));
+    // which pools are read, as the rule is: the smaller floor is for PumpSwap pools a launchpad sale made, and no "every"
+    assert.ok(index.includes('Pools that open with $10k or more, and PumpSwap pools that come from a launchpad sale with $1k or more, are read two minutes in, kept, and checked again.'));
+    assert.ok(!index.includes('Every pool that opens'));
+    // the report card's note says the same rule, with the same two floors the checks run on
+    const appjs = readFileSync(new URL('../site/assets/app.js', import.meta.url), 'utf8');
+    assert.equal(CONFIG.floorUsd, 10_000); assert.equal(CONFIG.graduateFloorUsd, 1_000);
+    assert.ok(appjs.includes('Launches checked are pools that opened with $10k or more, and PumpSwap pools that came from a launchpad sale with $1k or more.'));
+    assert.ok(!appjs.includes('or came off a launchpad sale') && !index.includes('$1.0k'));
+    // the lines behind the page are on every page, hidden from screen readers, and carry no text
+    for (const html of [index, board]) {
+      const flow = html.split('<div class="flow" aria-hidden="true">')[1]?.split('</div>')[0] ?? '';
+      assert.equal(flow.split('<svg class="fl ').length - 1, 3);
+      assert.ok(!/>[^<\s]/.test(flow) && html.indexOf('class="flow"') < html.indexOf('class="page"'));
+    }
     assert.match(index, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours\./);
     // Up to three launches to start with, each a card that is one link, each there for a counted reason. The flagged one
     // is the example beside the opening, so it is not offered twice. With no other pool emptied and no maker with a

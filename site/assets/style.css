@@ -33,9 +33,10 @@
 }
 [hidden] { display: none !important; }
 html { overflow-x: clip; }
-body { background: var(--ground) radial-gradient(var(--dot) 1px, transparent 1.5px) 0 0 / 22px 22px; color: var(--ink); font-family: var(--sans); font-size: 16px; line-height: 1.55; }
+@supports not (overflow: clip) { html { overflow-x: hidden; } }
+body { margin: 8px 0; overflow-x: clip; background: var(--ground) radial-gradient(var(--dot) 1px, transparent 1.5px) 0 0 / 22px 22px; color: var(--ink); font-family: var(--sans); font-size: 16px; line-height: 1.55; }
 .page { max-width: 1080px; margin: 0 auto; padding-block: 16px 64px;
-  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  padding-left: calc(8px + max(16px, env(safe-area-inset-left, 0px))); padding-right: calc(8px + max(16px, env(safe-area-inset-right, 0px))); }
 h1, h2, h3, p, ol, ul { margin: 0; padding: 0; }
 ol, ul { list-style: none; }
 a { color: inherit; }

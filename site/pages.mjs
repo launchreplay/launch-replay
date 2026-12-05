@@ -47,6 +47,17 @@ export function outcomeWords(o) {
   return { cls: 'wait', text: 'Not graded', small: at };
 }
 
+// The lines behind every page. They are decoration and the same on each page: three strips in the three colours the
+// charts use. A strip holds two turns of one wave and slides by one turn, so the loop has no seam. They stand still
+// when the reader has asked for less motion.
+const wave = (mid, amp, shift) => {
+  let d = `M${shift - 1200},${mid}`, up = -1;
+  for (let x = shift - 1200; x < 3000; x += 600, up = -up) d += `C${x + 255},${Math.round(mid + up * amp * 1.333)} ${x + 345},${Math.round(mid + up * amp * 1.333)} ${x + 600},${mid}`;
+  return d;
+};
+const strip = (cls, strands) => `<svg class="fl ${cls}" viewBox="0 0 2400 600" preserveAspectRatio="none" focusable="false"><filter id="fl-${cls}" filterUnits="userSpaceOnUse" x="-200" y="0" width="2800" height="600"><feGaussianBlur stdDeviation="26"></feGaussianBlur></filter><path d="${wave(...strands[0])}" stroke-width="70" opacity="0.4" filter="url(#fl-${cls})"></path>${strands.map(([mid, amp, shift, w, o]) => `<path d="${wave(mid, amp, shift)}" stroke-width="${w}" opacity="${o}" vector-effect="non-scaling-stroke"></path>`).join('')}</svg>`;
+const FLOW = `<div class="flow" aria-hidden="true">${strip('a', [[300, 120, 0, 2.5, 0.9], [268, 150, 110, 1.5, 0.55], [336, 95, -160, 1.5, 0.45], [300, 170, 260, 1, 0.35]])}${strip('b', [[300, 135, 200, 2.5, 0.9], [330, 105, 40, 1.5, 0.55], [272, 160, -120, 1.5, 0.45], [305, 85, 300, 1, 0.35]])}${strip('c', [[300, 110, -220, 2.5, 0.9], [276, 140, 60, 1.5, 0.55], [330, 165, 180, 1.5, 0.45], [296, 80, -40, 1, 0.35]])}</div>`;
+
 export function layout({ page, title, body, ctx, single = null }) {
   const nav = (id, href, label) => `<a href="${href}"${page === id ? ' aria-current="page"' : ''}>${label}</a>`;
   return `<!doctype html>
@@ -63,6 +74,7 @@ ${single ? `<style>${single.css}</style>` : '<link rel="stylesheet" href="assets
 <script>try { const t = localStorage.getItem('lr-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}</script>
 </head>
 <body${single ? ' data-single="1"' : ctx.api ? ` data-api="${esc(ctx.api)}"` : ''}>
+${FLOW}
 <div class="page">
   <header class="mast">
     <a class="brand" href="index.html"><span class="mk" aria-hidden="true" style="-webkit-mask-image: url(assets/img/mark.png); mask-image: url(assets/img/mark.png)"></span>Launch Replay</a>
@@ -181,7 +193,7 @@ export function aboutChecks(cfg) {
     ['Did the creator buy their own launch?', 'Fails if the creator bought in the first minute.', 'CoinGecko: token info, first-minute trades'],
     ['Did a batch of wallets buy the same amount?', 'Fails if five or more wallets bought the exact same amount.', 'CoinGecko: first-minute trades'],
     ['Can more tokens be minted, or wallets frozen?', 'Fails if either is still possible.', 'Solana: token account'],
-    ['Is there real money in the pool?', `Fails under ${usd(cfg.floorUsd)} if a wallet made the pool, or ${usd(cfg.graduateFloorUsd ?? 1000)} if it came from a launchpad sale.`, 'CoinGecko: pool balances'],
+    ['Is there real money in the pool?', `Fails under ${usd(cfg.floorUsd)} if a wallet made the pool, or ${usd(cfg.graduateFloorUsd ?? 1000).replace('.0k', 'k')} if it came from a launchpad sale.`, 'CoinGecko: pool balances'],
   ];
 }
 
@@ -258,7 +270,7 @@ export function landingPage({ board, picks = [], hero = null, tail, checks, clai
       <div class="hero-art" aria-hidden="true"><img class="art-d" src="assets/img/hero-dark.webp" alt="" loading="lazy" decoding="async"><img class="art-l" src="assets/img/hero-light.webp" alt="" loading="lazy" decoding="async"></div>
       <div>
         <h1><span class="rl"><span>The record on</span></span><span class="rl"><span>new Solana tokens.</span></span></h1>
-        <p class="sub fade" style="--d: 0.3s">Who made it, what that wallet made before, who bought first, and how it ended. Every pool that opens with ${usd(ctx.cfg.floorUsd)} or comes off a launchpad sale is read two minutes in, kept, and checked again.</p>
+        <p class="sub fade" style="--d: 0.3s">Who made it, what that wallet made before, who bought first, and how it ended. Pools that open with ${usd(ctx.cfg.floorUsd)} or more, and PumpSwap pools that come from a launchpad sale with ${usd(ctx.cfg.graduateFloorUsd ?? 1000).replace('.0k', 'k')} or more, are read two minutes in, kept, and checked again.</p>
         <form class="lookup fade" id="lookup" style="--d: 0.42s"><input id="lookupinput" type="text" aria-label="Token or pool address" autocomplete="off" spellcheck="false" placeholder="Paste a token address"><button class="btn" type="submit">Look it up</button></form>
         <p class="lookup-note fade" id="lookup-note" role="status" style="--d: 0.5s">Not a buy signal. Most new tokens lose their money, flagged or not.</p>
         <p class="or fade" style="--d: 0.56s">Or start with <a href="#latest">a launch from the last 24 hours</a>.</p>

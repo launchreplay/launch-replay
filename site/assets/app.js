@@ -335,7 +335,7 @@
       <p class="lk-head">Still trading after the first look <span class="hint">${N(k.hour_n)} launches${a ? ' · other launches beneath' : ''}</span></p>
       <div class="lk-grid" role="group" aria-label="Share still trading 5, 10, 30 and 55 minutes after the first look, with all launches beside">${cells}</div>
       <ul class="lk-facts">${facts.map((f) => `<li>${f}</li>`).join('')}</ul>${aside}
-      <details class="fine"><summary>How this is counted</summary><p class="strip-note">Counted up to ${when(d.exported_at)}, and it changes as more launches are graded. Launches checked are pools that opened with $10k or more, or came off a launchpad sale. A launch that died in its first minutes counts as stopped${k.no_hour_record ? `; ${N(k.no_hour_record)} with no minute-by-minute record yet are left out of the trading figures` : ''}. "Still trading" means a trade in that minute or later in the pool's first hour.</p></details></section>`;
+      <details class="fine"><summary>How this is counted</summary><p class="strip-note">Counted up to ${when(d.exported_at)}, and it changes as more launches are graded. Launches checked are pools that opened with $10k or more, and PumpSwap pools that came from a launchpad sale with $1k or more. A launch that died in its first minutes counts as stopped${k.no_hour_record ? `; ${N(k.no_hour_record)} with no minute-by-minute record yet are left out of the trading figures` : ''}. "Still trading" means a trade in that minute or later in the pool's first hour.</p></details></section>`;
   }
 
   function tapeChart(tape, whole) {

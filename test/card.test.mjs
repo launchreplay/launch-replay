@@ -43,7 +43,7 @@ test('the backdrop is the same for a launch every time, and its line is the laun
   assert.equal(a, b);
   const vars = (html) => /class="fbanner" style="([^"]+)"/.exec(html)[1];
   assert.notEqual(vars(a), vars(other)); // another launch, another backdrop
-  assert.match(vars(a), /^--x1:\d+%;--y1:\d+%;--x2:\d+%;--y2:\d+%;--ang:\d+deg;--gap:\d+px;--flip:-?1$/); // numbers only: nothing from the launch's text reaches a style
+  assert.match(vars(a), /^--x1:\d+%;--y1:\d+%;--x2:\d+%;--y2:\d+%;--ang:\d+deg;--gap:\d+px;--flip:-?1;--dur:\d+s;--ph:-\d+s$/); // numbers only: nothing from the launch's text reaches a style
   // the line is real and stops where the money was taken out: minutes 0, 3 and 5, never the trades in the emptied pool
   assert.equal(/<polyline class="fb-ln" points="([^"]+)"/.exec(a)[1].split(' ').length, 3);
   assert.ok(a.includes('class="fb-cut"'));

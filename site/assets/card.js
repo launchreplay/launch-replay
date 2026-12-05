@@ -179,7 +179,7 @@
   const ART = 4;
   function banner(d, st, tag, why, eager = false) {
     const h = seedOf(d.pool ?? d.mint ?? d.name), at = (shift, span, from = 0) => from + ((h >>> shift) % span);
-    const vars = `--x1:${at(0, 70, 10)}%;--y1:${at(6, 80, 0)}%;--x2:${at(12, 70, 20)}%;--y2:${at(18, 70, 30)}%;--ang:${at(24, 120, 20)}deg;--gap:${at(9, 10, 9)}px;--flip:${(h >>> 5) & 1 ? -1 : 1}`; // --flip mirrors the picture for half the launches, so four pictures look like eight
+    const vars = `--x1:${at(0, 70, 10)}%;--y1:${at(6, 80, 0)}%;--x2:${at(12, 70, 20)}%;--y2:${at(18, 70, 30)}%;--ang:${at(24, 120, 20)}deg;--gap:${at(9, 10, 9)}px;--flip:${(h >>> 5) & 1 ? -1 : 1};--dur:${at(15, 13, 24)}s;--ph:-${at(21, 24)}s`; // --flip mirrors the picture for half the launches, so four pictures look like eight
     const fh = firstHour(d);
     let line = '';
     if (fh) {

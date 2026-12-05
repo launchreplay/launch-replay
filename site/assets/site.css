@@ -376,3 +376,24 @@ a.file:hover .fgo span, a.file:focus-visible .fgo span { background: var(--brand
 .ft dd { overflow-wrap: anywhere; }
 @media (max-width: 899px) { .ft dd { font-size: 21px; } .ft { padding-inline: 12px; } #picks > .file { flex-basis: 86%; } }
 @media (max-width: 899px) { .fbanner { height: 168px; } }
+
+/* ---------- motion in the backgrounds. All of it is decoration: with motion turned off, or in a browser that knows
+   none of this, the page is the still one. */
+/* A card's picture drifts slowly under its price line. The line is the launch's own price and never moves. */
+@keyframes drift { from { transform: scaleX(var(--flip, 1)) scale(1.14) translate3d(-4%, -1.2%, 0); } to { transform: scaleX(var(--flip, 1)) scale(1.14) translate3d(4%, 1.2%, 0); } }
+/* Lines behind every page, flowing left to right, the way a chart is read. */
+.flow { position: fixed; inset: 0; z-index: -2; overflow: hidden; pointer-events: none; opacity: 0.26; }
+.fl { position: absolute; left: 0; width: max(200vw, 1000px); height: clamp(180px, 40vh, 400px); transform: translate3d(-25%, 0, 0); }
+.fl path { fill: none; stroke: currentColor; }
+.fl.a { top: 3%; color: var(--s-price); --t: 120s; --at: -30s; }
+.fl.b { top: 36%; color: var(--s-early); --t: 165s; --at: -95s; }
+.fl.c { top: 66%; color: var(--s-pool); --t: 205s; --at: -20s; }
+@keyframes flow { from { transform: translate3d(-50%, 0, 0); } to { transform: translate3d(0, 0, 0); } }
+@media (prefers-reduced-motion: no-preference) {
+  .fb-art { animation: drift var(--dur, 28s) ease-in-out var(--ph, 0s) infinite alternate; will-change: transform; }
+  .fl { animation: flow var(--t, 150s) linear var(--at, 0s) infinite; }
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .flow { opacity: 0.3; } }
+:root[data-theme="dark"] .flow { opacity: 0.3; }
+@media print { .flow { display: none; } }
+@media (forced-colors: active) { .flow { display: none; } }
