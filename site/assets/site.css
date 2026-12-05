@@ -27,9 +27,6 @@
 .empty { padding: 22px 20px; color: var(--ink-2); max-width: 44em; }
 .board.flat { box-shadow: none; margin-top: 0; border-radius: 0; background: transparent; }
 .board.flat .lrow { padding-inline: 0; }
-.bar-unk { fill: var(--surface); stroke: var(--ink-2); stroke-width: 1.2; }
-.legend .dotkey { background: var(--s-price); border-radius: 50%; }
-.legend .outkey { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-2); }
 .steps li code { white-space: normal; }
 .steps li .dotk { background: var(--surface-2); color: var(--ink-2); }
 
@@ -97,7 +94,7 @@
 .keynote { font-size: 14px; color: var(--ink-2); margin-top: 14px; max-width: 54em; }
 .keynote b { color: var(--ink); font-weight: 600; }
 
-/* motion: the report card's bars and dots and the long tail grow in when they come into view */
+/* motion: the report card's bars and dots grow in when they come into view */
 .cmp-fill { transition: width 0.9s var(--ease); }
 .cmp-val, .cmp-ci { transition: opacity 0.4s 0.7s; }
 .cmp.pre .cmp-fill { width: 0 !important; }
@@ -106,8 +103,6 @@
 .rc-link { transition: left 0.9s var(--ease), width 0.9s var(--ease); }
 .rc.pre .rc-dot { left: 50% !important; }
 .rc.pre .rc-link { left: 50% !important; width: 0 !important; }
-.pre .tailbar { transform: scaleY(0); }
-.pre .floor-l { opacity: 0; }
 
 /* motion: a launch's page plays its first hour */
 @keyframes growx { from { transform: scaleX(0); } }
@@ -121,7 +116,7 @@
 a.srow { text-decoration: none; }
 a.srow:hover { background: var(--surface-2); }
 @media (prefers-reduced-motion: reduce) {
-  .cmp-fill, .cmp-val, .cmp-ci, .rc-dot, .rc-link, .tailbar { transition: none !important; }
+  .cmp-fill, .cmp-val, .cmp-ci, .rc-dot, .rc-link { transition: none !important; }
   .play .stage svg.draw, .play .ebrow .fill, .play .tape-buy, .play .tape-sell, .play .proof li { animation: none !important; }
 }
 

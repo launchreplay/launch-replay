@@ -126,33 +126,47 @@ export const launchRow = (r, limit, hidden = false) => `<a class="lrow" href="la
   <span class="chev" aria-hidden="true">›</span>
 </a>`;
 
-function tailFigure(tail, floor, unsized = 0) {
+// Every pool CoinGecko listed in the last three hours, one square each, grouped by what became of it. The count is
+// the point, so it is the heading. Colour is not the only thing telling the groups apart: a launch with no red
+// flags is a round dot, one that couldn't be fully read is an outline, and each group is counted in words.
+// The failed check said in a few words, for the checks whose wording has been settled. The commonest one is named
+// under "Flagged" only when it is in this list.
+const FLAG_WORDS = { 'liquidity-pullable': (cfg) => `one wallet could take out ${Math.round(cfg.screener.lpHeldMaxShare * 100)}% or more of the pool's money` };
+export function tailFigure(tail, cfg) {
   if (tail.length < 5) return '';
-  const W = 1000, H = 220, pad = 30, max = tail[0].usd, bw = (W - pad) / tail.length;
-  const y = (u) => (u / max) * (H - 24);
-  const cls = { passed: 'bar-pass', flagged: 'bar-stop', unknown: 'bar-unk', small: 'bar-small' };
-  // Colour is not the only thing telling the groups apart: a launch that passed carries a dot above its bar,
-  // and one we could not fully read is drawn as an outline.
-  const bars = tail.map((t, i) => `<rect class="tailbar ${cls[t.k] ?? 'bar-small'}" style="transition-delay: ${Math.min(900, i * 3)}ms" x="${(pad + i * bw).toFixed(2)}" y="${(H - Math.max(1, y(t.usd))).toFixed(1)}" width="${Math.max(0.6, bw - (bw > 3 ? 1 : 0.2)).toFixed(2)}" height="${Math.max(1, y(t.usd)).toFixed(1)}"></rect>${t.k === 'passed' ? `<circle class="bar-pass" cx="${(pad + i * bw + bw / 2).toFixed(2)}" cy="${Math.max(5, H - Math.max(1, y(t.usd)) - 7).toFixed(1)}" r="3.2"></circle>` : ''}`).join('');
   const c = (k) => tail.filter((t) => t.k === k).length;
-  const fy = H - y(floor);
+  const passed = c('passed'), unknown = c('unknown'), flagged = c('flagged'), gone = c('gone'), small = c('small');
+  const skipped = tail.length - passed - unknown - flagged - gone, other = skipped - small;
+  const reasons = new Map();
+  for (const t of tail) if (t.k === 'flagged' && t.r) reasons.set(t.r, (reasons.get(t.r) ?? 0) + 1);
+  const [topReason, topCount] = [...reasons].sort((a, b) => b[1] - a[1])[0] ?? [null, 0];
+  const failed = FLAG_WORDS[topReason] && topCount >= 2 ? `Failed a check. For ${n(topCount)} of them, ${FLAG_WORDS[topReason](cfg)}.` : 'Failed a check.';
+  const notChecked = small && other ? `${n(small)} had under ${usd(cfg.floorUsd)} in the pool. ${n(other)} ${other === 1 ? 'wasn\'t' : 'weren\'t'} checked for another reason.`
+    : other ? 'Not checked, for a reason other than size.'
+      : `Under ${usd(cfg.floorUsd)} in the pool.`;
+  const groups = [
+    ['ok', passed, CALLS.passed, 'All nine checks clean so far. A launch under an hour old has had one look. Not a buy signal.'],
+    ['unk', unknown, CALLS.unknown, 'Nothing failed, but some checks couldn\'t be read.'],
+    ['gone', gone, 'Lost its money', 'No check failed, but under half the money was left at the second look.'],
+    ['stop', flagged, CALLS.flagged, failed],
+    ['skip', skipped, 'Not checked', notChecked],
+  ].filter(([cls, k]) => k > 0 || ['ok', 'unk', 'stop'].includes(cls));
+  // Smaller squares when there are many pools, so the picture stays about a screen tall on a phone.
+  const sq = tail.length <= 600 ? [10, 3] : tail.length <= 1500 ? [7, 2] : [5, 2];
+  const sized = tail.map((t) => t.usd).filter((u) => u !== null).sort((a, b) => a - b);
+  // At least half the pools had this much or less: the lower of the two middle values when the count is even.
+  // This is the money side of the pool alone. CoinGecko's listing figure counts both sides, so the two are said apart.
+  const money = sized.length >= 5 ? ` On the money side alone (SOL or a dollar coin), half had about ${usd(sized[Math.ceil(sized.length / 2) - 1])} or less and the biggest had ${usd(sized[sized.length - 1])}.` : '';
   return `<section class="figure" id="tailfig">
-      <h3>Every new pool, last three hours, biggest first</h3>
-      <p class="fsub">One bar per pool. Height is the money in it.</p>
-      <svg viewBox="0 0 ${W} ${H + 4}" role="img" aria-label="${tail.length} new pools ranked by the money in them. ${c('passed')} passed every check, ${c('unknown')} couldn't be fully read, ${c('flagged')} were flagged and ${c('small')} weren't checked.">
-        <line class="grid-l" x1="${pad}" x2="${W}" y1="${H}" y2="${H}"></line>
-        ${bars}
-        ${floor < max ? `<line class="floor-l" x1="${pad}" x2="${W}" y1="${fy.toFixed(1)}" y2="${fy.toFixed(1)}"></line>` : ''}
-        <text x="0" y="12">${usd(max)}</text><text x="0" y="${H - 2}">$0</text>
-      </svg>
-      <div class="legend">
-        <span><i class="dotkey"></i>No red flags, dot above (${c('passed')})</span>
-        <span><i class="outkey"></i>Couldn't check everything, outlined (${c('unknown')})</span>
-        <span><i style="background:var(--stop)"></i>Flagged (${c('flagged')})</span>
-        <span><i style="background:var(--neutral-bar)"></i>Not checked (${c('small')})</span>
-        ${floor < max ? `<span><i class="ln-key"></i>${usd(floor)}: checks start here</span>` : ''}
+      <h3>${n(tail.length)} new pools in the last three hours. ${passed ? `${n(passed)} ${passed === 1 ? 'has' : 'have'} no red flags so far.` : 'None has all nine checks clean so far.'}</h3>
+      <p class="fsub">One square for each pool.</p>
+      <div class="tailwrap">
+        <div class="waffle" role="img" style="--sq:${sq[0]}px;--gap:${sq[1]}px" aria-label="${n(tail.length)} new pools: ${n(passed)} with no red flags, ${n(unknown)} that couldn't be fully checked, ${gone ? `${n(gone)} that lost ${gone === 1 ? 'its' : 'their'} money, ` : ''}${n(flagged)} flagged and ${n(skipped)} not checked.">${groups.map(([cls, k]) => `<i class="${cls}"></i>`.repeat(k)).join('')}</div>
+        <ul class="tally">
+${groups.map(([cls, k, label, why]) => `          <li><b>${n(k)}</b><i class="${cls}"></i><span>${label}<small>${why}</small></span></li>`).join('\n')}
+        </ul>
       </div>
-      <p class="fignote">Pools CoinGecko listed with about $5k or more.${unsized ? ` ${n(unsized)} with no money figure aren't drawn.` : ''} ${CG}.</p>
+      <p class="fignote">New pools CoinGecko listed at about ${usd(cfg.discovery.reserveUsdMin).replace('.0k', 'k')} or more, counting both sides of the pool.${money} ${CG}.</p>
     </section>`;
 }
 
@@ -238,7 +252,7 @@ function gapSection(g) {
 }
 
 // The landing page: what this is, one launch's file, what the record shows, and the newest launches that got through.
-export function landingPage({ board, picks = [], hero = null, tail, tailUnsized = 0, checks, claims = null, gap = null, ctx }) {
+export function landingPage({ board, picks = [], hero = null, tail, checks, claims = null, gap = null, ctx }) {
   return `  <main class="view" id="home">
     <section class="hero${hero ? '' : ' solo'}">
       <div class="hero-art" aria-hidden="true"><img class="art-d" src="assets/img/hero-dark.webp" alt="" loading="lazy" decoding="async"><img class="art-l" src="assets/img/hero-light.webp" alt="" loading="lazy" decoding="async"></div>
@@ -278,7 +292,7 @@ ${checks.map(([q, a, src]) => `          <li><span class="dotk">?</span><span><b
       </div>
     </details>
 
-    ${tailFigure(tail, ctx.cfg.floorUsd, tailUnsized)}
+    ${tailFigure(tail, ctx.cfg)}
   </main>`;
 }
 

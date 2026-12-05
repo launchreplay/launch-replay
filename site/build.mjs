@@ -203,14 +203,14 @@ const plainStory = (s) => { const m = pulledAt(s); return s.reason === 'liquidit
 const hasPast = (s) => (s.first.facts?.maker_record?.pulls_before ?? 0) >= 1;
 const hero = emptied.sort((a, b) => Number(plainStory(b)) - Number(plainStory(a)) || Number(hasPast(b)) - Number(hasPast(a)) || b.money - a.money)[0] ?? null;
 
-// ---------- the long tail: every pool CoinGecko listed in the last three hours, biggest first
+// ---------- the long tail: every pool CoinGecko listed in the last three hours, and what became of each.
+// A pool that was checked carries the call the full list gives it, and "gone" when nothing failed but under half
+// its money was left at the second look. A flagged one also carries the check it failed. A pool that was not checked
+// is "small" when it was under the floor, and "other" for any other reason, a first look still to come included.
 const tailStart = since(3);
-const statusOf = new Map(all.map((s) => [s.pool, s.status]));
-const tail = q('SELECT pool, real_money_usd, reserve_usd, admitted FROM pools WHERE created_at >= ?', tailStart)
-  .map((p) => ({ usd: num(p.real_money_usd), k: p.admitted ? statusOf.get(p.pool) ?? 'small' : 'small' }));
-// A pool whose money we could not read has no bar. It is counted under the chart.
-const tailUnsized = tail.filter((p) => p.usd === null).length;
-const tailBars = tail.filter((p) => p.usd !== null).sort((a, b) => b.usd - a.usd);
+const callOf = new Map(all.map((s) => [s.pool, { k: s.place === 'gone' ? 'gone' : s.board_status, r: s.place === 'flagged' ? s.reason : null }]));
+const tail = q('SELECT pool, real_money_usd, admitted, reason FROM pools WHERE created_at >= ?', tailStart)
+  .map((p) => ({ usd: num(p.real_money_usd), ...(p.admitted ? callOf.get(p.pool) ?? { k: 'other' } : { k: p.reason === 'under-floor' ? 'small' : 'other' }) }));
 
 // ---------- the report card, one per version of the checks that has anything graded
 const versions = [...new Set(q('SELECT DISTINCT screener_version AS v FROM screens').map((r) => r.v))].sort(byVersion).reverse();
@@ -345,7 +345,7 @@ const through = boardRows.filter((r) => r.g === 'through').map((r) => byPoolAll.
 const picks = [pick('The biggest pool that was emptied', emptiedToday), pick('Its maker had the most earlier pools', busiestMaker), fill('Still trading at its latest reading', stillTrading)].filter(Boolean);
 // Places left free go to the newest launches that got through both looks.
 while (picks.length < 3) { const more = fill('Got through both looks', through); if (!more) break; picks.push(more); }
-const home = landingPage({ board, picks, hero: heroData, tail: tailBars, tailUnsized, checks: aboutChecks(CONFIG), claims, gap, ctx });
+const home = landingPage({ board, picks, hero: heroData, tail, checks: aboutChecks(CONFIG), claims, gap, ctx });
 const boardHtml = boardPage({ board, rows: boardRows, shownFlagged: SHOWN_FLAGGED, ctx });
 const cardBody = (c) => reportPage({ card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
 // The mark, the tab icon and the hero art.

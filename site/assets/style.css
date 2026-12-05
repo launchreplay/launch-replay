@@ -197,14 +197,23 @@ a { color: inherit; }
 svg { display: block; width: 100%; }
 svg text { font-family: var(--sans); font-size: 12px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 .grid-l { stroke: var(--hair); stroke-width: 1; }
-.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--ink-2); margin-top: 12px; }
-.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px; }
-.legend .ln-key { width: 14px; height: 0; border-top: 2px dashed var(--s-pool); border-radius: 0; vertical-align: middle; }
-.bar-pass { fill: var(--s-price); } .bar-stop { fill: var(--stop); } .bar-small { fill: var(--neutral-bar); }
-.tailbar { transform-box: fill-box; transform-origin: 50% 100%; transition: transform 0.55s var(--ease); }
-.tailbar.pre { transform: scaleY(0); }
-.floor-l { stroke: var(--s-pool); stroke-width: 2; stroke-dasharray: 6 5; transition: opacity 0.6s ease 1.1s; }
-.floor-l.pre { opacity: 0; }
+/* every new pool as one square, and the count of each group beside it */
+.tailwrap { display: grid; gap: 18px; }
+.waffle { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--sq, 10px), 1fr)); gap: var(--gap, 3px); }
+.waffle i, .tally i { display: block; aspect-ratio: 1; border-radius: 2px; background: var(--neutral-bar); }
+.waffle i.ok, .tally i.ok { background: var(--s-price); border-radius: 50%; }
+.waffle i.unk, .tally i.unk { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-2); }
+.waffle i.stop, .tally i.stop { background: var(--stop); opacity: 0.8; }
+.waffle i.gone, .tally i.gone { background: var(--s-pool); }
+/* one set of columns for every row, so the labels line up whatever the counts are */
+.tally { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: max-content 11px minmax(0, 1fr); gap: 12px 9px; }
+.tally li { display: grid; grid-column: 1 / -1; grid-template-columns: 3.6em 11px minmax(0, 1fr); column-gap: 9px; align-items: baseline; }
+@supports (grid-template-columns: subgrid) { .tally li { grid-template-columns: subgrid; } }
+.tally i { width: 11px; align-self: start; margin-top: 7px; }
+.tally b { font-family: var(--display); font-size: 19px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.tally span { font-size: 15px; font-weight: 600; }
+.tally small { display: block; font-size: 14px; font-weight: 400; color: var(--ink-2); }
+@media (min-width: 760px) { .tailwrap { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 32px; align-items: start; } }
 .tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--ground); font-size: 13px; border-radius: 9px; padding: 6px 10px; white-space: nowrap; transform: translate(-50%, -120%); }
 .fignote { font-size: 13.5px; color: var(--muted); margin-top: 10px; }
 
@@ -379,7 +388,7 @@ svg text { font-family: var(--sans); font-size: 12px; fill: var(--muted); font-v
   .srow.new, .livedot::before { animation: none !important; }
   .crow .num { transition: none !important; }
   .go .rl > span, .go .fade, .go .frame, .play .f-draw, .play .f-mark, .play .pill.at, .play .f-note, .play .f-wal i.out, .go .lrow { animation: none !important; }
-  .note, .wal, .tailbar, .floor-l, .rc-dot, .rc-link, .rc-val, .caption, .cmp-fill, .cmp-val { transition: none !important; }
+  .note, .wal, .rc-dot, .rc-link, .rc-val, .caption, .cmp-fill, .cmp-val { transition: none !important; }
 }
 @media (max-width: 900px) {
   .hero { grid-template-columns: minmax(0, 1fr); gap: 26px; }

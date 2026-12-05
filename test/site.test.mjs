@@ -113,6 +113,22 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.match(index, /href="launches\.html">See all 8 launches</);
     // eight launches are far too few to make a statement about the record, so none is made
     assert.ok(!index.includes('What the record shows') && !index.includes('When the money'));
+    // the last three hours as one square per pool: a launch that failed nothing but lost its money is not counted as
+    // clean, one whose second look is missing is clean only "so far", and the pool that was never checked is still a square
+    const fig = index.split('id="tailfig"')[1].split('</section>')[0];
+    assert.match(fig, /<h3>9 new pools in the last three hours\. 2 have no red flags so far\.<\/h3>/);
+    const squares = fig.split('class="waffle"')[1].split('</div>')[0];
+    assert.equal(squares.split('<i class="').length - 1, 9);
+    for (const [cls, k] of [['ok', 2], ['unk', 2], ['gone', 2], ['stop', 2], ['skip', 1]]) {
+      assert.equal(squares.split(`<i class="${cls}"></i>`).length - 1, k, cls);
+      assert.ok(fig.includes(`<li><b>${k}</b><i class="${cls}"></i>`), cls);
+    }
+    assert.ok(fig.includes('aria-label="9 new pools: 2 with no red flags, 2 that couldn\'t be fully checked, 2 that lost their money, 2 flagged and 1 not checked."'));
+    assert.ok(fig.includes('Failed a check. For 2 of them, one wallet could take out 50% or more of the pool\'s money.'));
+    assert.ok(fig.includes('All nine checks clean so far. A launch under an hour old has had one look. Not a buy signal.'));
+    assert.ok(fig.includes('<small>Under $10k in the pool.</small>'));
+    assert.ok(fig.includes('New pools CoinGecko listed at about $5k or more, counting both sides of the pool. On the money side alone (SOL or a dollar coin), half had about $15k or less and the biggest had $15k.'));
+    assert.ok(fig.includes('Powered by CoinGecko API') && !fig.includes('<svg'));
 
     // the full list puts every checked launch in exactly one group
     assert.match(board, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours\./);
@@ -310,4 +326,49 @@ test('a trace the first look ran out of time for, finished at the second look, c
     assert.match(rowOf('PoolName'), /Couldn't check everything/);
     assert.match(board, / 1 had no red flags\. 2 couldn't be fully checked\./);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the new-pools card counts every pool once, and says only what the counts support', async () => {
+  const { tailFigure } = await import('../site/pages.mjs');
+  const conf = { floorUsd: 10_000, discovery: { reserveUsdMin: 5_000 }, screener: { lpHeldMaxShare: 0.5 } };
+  const pools = (spec) => Object.entries(spec).flatMap(([k, count]) => Array.from({ length: count }, (_, i) => ({ k, usd: 1000 * (i + 1), ...(k === 'flagged' ? { r: i < 3 ? 'copy' : 'liquidity-pullable' } : {}) })));
+  const squares = (html) => html.split('class="waffle"')[1].split('</div>')[0].split('<i class="').length - 1;
+
+  // too few pools to be worth a picture
+  assert.equal(tailFigure(pools({ flagged: 4 }), conf), '');
+
+  // nothing clean: the heading says so, and no group is shown that has no name on the full list
+  const none = tailFigure(pools({ flagged: 6, small: 4 }), conf);
+  assert.match(none, /<h3>10 new pools in the last three hours\. None has all nine checks clean so far\.<\/h3>/);
+  assert.equal(squares(none), 10);
+  assert.ok(none.includes('<li><b>0</b><i class="ok"></i>') && !none.includes('Lost its money'));
+  // the commonest failed check is named only when its wording is settled: here it is one that is not
+  const copies = tailFigure(pools({ flagged: 5, passed: 1 }), conf);
+  assert.ok(copies.includes('<small>Failed a check.</small>'));
+  assert.match(copies, /1 has no red flags so far\./);
+  // a group with nothing in it is not listed, apart from the three calls
+  assert.ok(!copies.includes('Not checked') && copies.includes('<li><b>0</b><i class="unk"></i>'));
+  // the commonest failed check, when its wording is settled, is said with the share the check uses
+  const pulls = tailFigure([...pools({ flagged: 7, small: 2 }), { k: 'gone', usd: 20_000 }], conf);
+  assert.ok(pulls.includes('For 4 of them, one wallet could take out 50% or more of the pool\'s money.'));
+  assert.ok(pulls.includes('1 that lost its money, 7 flagged and 2 not checked.') && pulls.includes('<li><b>1</b><i class="gone"></i><span>Lost its money'));
+  // one flagged launch is no pattern
+  assert.ok(tailFigure([...pools({ passed: 5 }), { k: 'flagged', usd: 1, r: 'liquidity-pullable' }], conf).includes('<small>Failed a check.</small>'));
+
+  // a pool not checked for a reason other than its size is counted apart, and one with no money figure is still a square
+  const mixed = tailFigure([...pools({ small: 3, other: 1, passed: 2 }), { k: 'other', usd: null }], conf);
+  assert.equal(squares(mixed), 7);
+  assert.ok(mixed.includes('<b>5</b><i class="skip"></i><span>Not checked<small>3 had under $10k in the pool. 2 weren\'t checked for another reason.</small>'));
+  assert.ok(tailFigure(pools({ small: 3, other: 1, passed: 2 }), conf).includes('1 wasn\'t checked for another reason.'));
+  assert.ok(tailFigure(pools({ other: 3, passed: 2 }), conf).includes('<small>Not checked, for a reason other than size.</small>'));
+  // the money line: at least half the pools had the middle figure or less. It can be under the listing figure, which
+  // counts both sides of a pool, so the two are never said as one measure
+  const low = tailFigure(pools({ flagged: 6 }), conf);
+  assert.ok(low.includes('listed at about $5k or more, counting both sides of the pool. On the money side alone (SOL or a dollar coin), half had about $3.0k or less and the biggest had $6.0k.'));
+  assert.ok(!low.includes('or more in them'));
+  assert.ok(!tailFigure(Array.from({ length: 6 }, () => ({ k: 'other', usd: null })), conf).includes('Half had'));
+  // many pools: smaller squares, still one each
+  const many = tailFigure(pools({ flagged: 700, small: 900 }), conf);
+  assert.ok(many.includes('--sq:5px') && squares(many) === 1600);
+  assert.match(many, /<h3>1,600 new pools/);
 });

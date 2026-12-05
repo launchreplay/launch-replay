@@ -36,10 +36,10 @@
     });
   }
 
-  // ---- things that grow in as they scroll into view: the report card's bars and dots, and the long tail.
+  // ---- things that grow in as they scroll into view: the report card's bars and dots.
   // The script hides them first, so with no script, or with motion turned off, they are simply there.
   if ('IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    const grow = [...document.querySelectorAll('.cmp, .rc, #tailfig')];
+    const grow = [...document.querySelectorAll('.cmp, .rc')];
     for (const el of grow) el.classList.add('pre');
     const seen = new IntersectionObserver((entries) => {
       for (const e of entries) if (e.isIntersecting) { e.target.classList.remove('pre'); seen.unobserve(e.target); }
