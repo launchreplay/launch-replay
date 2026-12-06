@@ -294,7 +294,7 @@ const claims = {
   // Money had started leaving before the first look, so the pull has no minute on record and nothing is timed from it.
   untimed: pulled.length - timed.length, late_looks: pulledAll.length - pulled.length,
 };
-// How the launches that got through went on: of those graded at six hours, how many were still trading.
+// How the launches listed as not flagged (through both looks with their money) went on: of those graded at six hours, how many were still trading.
 const throughSix = record.filter((r) => r.place === 'through' && r.six);
 board.later = { n: throughSix.length, standing: throughSix.filter((r) => r.six.class === 'standing').length, quiet: throughSix.filter((r) => r.six.class === 'quiet').length,
   lost: throughSix.filter((r) => ['emptied', 'pulled', 'dumped'].includes(r.six.class)).length };
@@ -371,8 +371,8 @@ const busiestMaker = day.filter((s) => poolsBefore(s) >= 2).sort((a, b) => pools
 const stillTrading = day.filter((s) => s.outcome?.class === 'standing').sort((a, b) => HORIZONS.indexOf(b.outcome.horizon) - HORIZONS.indexOf(a.outcome.horizon) || (b.money ?? 0) - (a.money ?? 0));
 const through = boardRows.filter((r) => r.g === 'through').map((r) => byPoolAll.get(r.p));
 const picks = [pick('The biggest pool that was emptied', emptiedToday), pick('Its maker had the most earlier pools', busiestMaker), fill('Still trading at its latest reading', stillTrading)].filter(Boolean);
-// Places left free go to the newest launches that got through both looks.
-while (picks.length < 3) { const more = fill('Got through both looks', through); if (!more) break; picks.push(more); }
+// Places left free go to the newest launches that no look flagged and that kept their money to the second look.
+while (picks.length < 3) { const more = fill('Not flagged at either look', through); if (!more) break; picks.push(more); }
 const firstVersions = [...new Set(all.map((s) => s.version))].sort(byVersion);
 const bigCoin = firstVersions.some((v) => byVersion(v, CONFIG.listedNames.since) >= 0);
 const noPullCheck = all.filter((s) => !s.first.checks?.liquidity_pullable).length;

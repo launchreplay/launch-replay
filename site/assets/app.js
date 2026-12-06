@@ -104,7 +104,7 @@
   const filters = $('#filters');
   if (filters) {
     const rows = [...document.querySelectorAll('#rows .lrow')], empty = $('#empty'), note = $('#boardnote');
-    const EMPTY = { through: 'Nothing got through in the last 24 hours.', wait: 'Nothing is waiting on its second look.', gone: 'Nothing here.', unjudged: 'Nothing here.', flagged: 'Nothing was flagged in the last 24 hours.' };
+    const EMPTY = { through: 'Nothing from the last 24 hours is listed as not flagged.', wait: 'Nothing is waiting on its second look.', gone: 'Nothing here.', unjudged: 'Nothing here.', flagged: 'Nothing was flagged in the last 24 hours.' };
     const show = (f) => {
       let shown = 0;
       for (const r of rows) { const on = r.dataset.s === f; r.hidden = !on; if (on) shown++; }

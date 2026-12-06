@@ -113,7 +113,7 @@ test('the site builds from a store, counts what is there, and never prints a hol
       assert.equal(flow.split('<svg class="fl ').length - 1, 3);
       assert.ok(!/>[^<\s]/.test(flow) && html.indexOf('class="flow"') < html.indexOf('class="page"'));
     }
-    assert.match(index, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours: nothing failed, and at least half the money was still there at the second look\. That isn't a pass\./);
+    assert.match(index, /<b>2<\/b> of <b>8<\/b> launches from the last 24 hours are listed as not flagged: no check failed, and at least half the money was still there at the second look\. That isn't a pass\./);
     // Up to three launches to start with, each a card that is one link, each there for a counted reason. The flagged one
     // is the example beside the opening, so it is not offered twice. With no other pool emptied and no maker with a
     // record, the places go to the one still trading and to launches that got through both looks.
@@ -126,7 +126,7 @@ test('the site builds from a store, counts what is there, and never prints a hol
     // handed to some other launch.
     assert.ok(!picks.includes('The biggest pool that was emptied') && !picks.includes('Its maker had the most earlier pools'));
     assert.ok(index.includes('Two launches from the last 24 hours. Each card says why it was picked.<span class="swipe"> Swipe sideways for the next.</span>'));
-    assert.ok(picks.includes('launch.html?p=PoolHalf') && picks.includes('Got through both looks'));
+    assert.ok(picks.includes('launch.html?p=PoolHalf') && picks.includes('Not flagged at either look'));
     for (const pool of ['PoolFlagged', 'PoolDrained', 'PoolUnknown', 'PoolMissed', 'PoolLateFlag', 'PoolMixed']) assert.ok(!picks.includes(`launch.html?p=${pool}`), pool);
     // each card carries a sentence and the same three figures, from what the first look read
     for (const q of ['In the pool', 'First-hour peak', 'One wallet can take out']) assert.equal(picks.split(`<dt>${q}</dt>`).length - 1, 2, q);
@@ -155,8 +155,8 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.ok(fig.includes('Powered by CoinGecko API') && !fig.includes('<svg'));
 
     // the full list puts every checked launch in exactly one group
-    assert.match(board, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours\./);
-    for (const part of ['Flagged <b>2</b>', 'Lost its money <b>2</b>', 'Second look missed <b>1</b>', 'Too new <b>1</b>', 'Got through <b>2</b>']) assert.ok(board.includes(part), part);
+    assert.match(board, /<b>2<\/b> of <b>8<\/b> launches from the last 24 hours are listed as not flagged./);
+    for (const part of ['Flagged <b>2</b>', 'Lost its money <b>2</b>', 'Second look missed <b>1</b>', 'Too new <b>1</b>', 'Not flagged <b>2</b>']) assert.ok(board.includes(part), part);
     assert.match(board, /9 new pools with about \$5k or more in them, 8 checked\. Not checked: 1 too small\./);
     assert.match(board, / 1 had no red flags\. 1 couldn't be fully checked\./);
     assert.equal(board.split('class="lrow"').length - 1, 8);

@@ -274,7 +274,7 @@ function gapSection(g) {
     </section>`;
 }
 
-// The landing page: what this is, one launch's file, what the record shows, and the newest launches that got through.
+// The landing page: what this is, one launch's file, what the record shows, and a few launches to start with.
 export function landingPage({ board, picks = [], hero = null, tail, checks, claims = null, gap = null, read = null, ctx }) {
   // The opening line is a count from the record, and it is only made on 30 graded launches or more.
   const tenths = claims && claims.six_n >= 30 ? Math.round((claims.six_gone / claims.six_n) * 10) : null;
@@ -305,7 +305,7 @@ ${picks.length ? `      <p class="what">${picks.length === 1 ? 'One launch' : `$
 ${picks.map((p) => CARD.card(p.doc, { href: `launch.html?p=${p.doc.pool}`, why: p.why })).join('\n')}
       </div>` : '<p class="empty">No launches in the last 24 hours.</p>'}
       <p class="more"><a class="btn quiet" href="launches.html">See all ${n(board.checked)} launches</a></p>
-      <p class="what small"><b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches got through in the last 24 hours: nothing failed, and at least half the money was still there at the second look. That isn't a pass.</p>
+      <p class="what small"><b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches from the last 24 hours are listed as not flagged: no check failed, and at least half the money was still there at the second look. That isn't a pass.</p>
     </section>
 
     ${gapSection(gap)}
@@ -331,31 +331,31 @@ export function boardPage({ board, rows, shownFlagged, ctx }) {
   const share = (v) => (board.checked ? Math.max(v ? 0.6 : 0, (v / board.checked) * 100).toFixed(2) : '0');
   // The day in one bar: every checked launch is in exactly one of these.
   const groups = [['flagged', CALLS.flagged, 'var(--stop)', board.flagged], ['gone', 'Lost its money', 'var(--s-pool)', board.gone], ['unjudged', 'Second look missed', 'var(--muted)', board.unjudged],
-    ['wait', 'Too new', 'var(--neutral-bar)', board.wait], ['through', 'Got through', 'var(--s-price)', board.through]].filter((g) => g[3] > 0);
+    ['wait', 'Too new', 'var(--neutral-bar)', board.wait], ['through', 'Not flagged', 'var(--s-price)', board.through]].filter((g) => g[3] > 0);
   const skipped = [board.too_small ? `${n(board.too_small)} too small` : '', board.on_curve ? `${n(board.on_curve)} still in a launchpad sale` : '', board.not_checked_other ? `${n(board.not_checked_other)} on a token or exchange that isn't covered` : '', board.no_look ? `${n(board.no_look)} not reached in time` : ''].filter(Boolean).join(', ');
   return `  <main class="view" id="board-page">
     <section id="board">
       <div class="sec-head">
         <h2>Launches</h2>
-        <p class="what"><b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches got through in the last 24 hours.</p>
+        <p class="what"><b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches from the last 24 hours are listed as not flagged.</p>
         <div class="funnel" role="img" aria-label="${groups.map((g) => `${g[1]}: ${g[3]}`).join(', ')}">${groups.map((g) => `<i style="flex: ${share(g[3])}; background: ${g[2]}"></i>`).join('')}</div>
         <div class="funnel-key">${groups.map((g) => `<span><i style="background: ${g[2]}"></i>${g[1]} <b>${n(g[3])}</b></span>`).join('')}</div>
         <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span>${board.record_since ? `<span>Watching since ${when(board.record_since)}</span>` : ''}</p>
       </div>
       <div class="filters" id="filters">
-        <button class="chip" type="button" data-f="through" aria-pressed="true">Got through<span>${n(board.through)}</span></button>
+        <button class="chip" type="button" data-f="through" aria-pressed="true">Not flagged<span>${n(board.through)}</span></button>
         <button class="chip" type="button" data-f="wait" aria-pressed="false">Too new<span>${n(board.wait)}</span></button>
         <button class="chip" type="button" data-f="gone" aria-pressed="false">Lost its money<span>${n(board.gone)}</span></button>${board.unjudged ? `
         <button class="chip" type="button" data-f="unjudged" aria-pressed="false">Second look missed<span>${n(board.unjudged)}</span></button>` : ''}
         <button class="chip" type="button" data-f="flagged" aria-pressed="false">${CALLS.flagged}<span>${n(board.flagged)}</span></button>
       </div>
-      <p class="keynote"><b>Got through</b> means no check failed, and at least ${pct(board.keep)} of the money was left at the second look.${board.through ? ` ${n(board.through_passed)} had no red flags. ${n(board.through_unknown)} couldn't be fully checked.` : ''}${board.later?.n >= 30 ? ` It isn't a pass: of the ${n(board.later.n)} on record that got through and have been graded at six hours, ${n(board.later.standing)} ${board.later.standing === 1 ? 'was' : 'were'} still trading, ${n(board.later.lost)} had lost their money or 80% of their price, and ${n(board.later.quiet)} had gone quiet.` : ''}</p>
+      <p class="keynote"><b>Not flagged</b> here means no check failed, and at least ${pct(board.keep)} of the money was left at the second look. A launch that failed nothing but kept less is under Lost its money.${board.through ? ` ${n(board.through_passed)} had no red flags. ${n(board.through_unknown)} couldn't be fully checked.` : ''}${board.later?.n >= 30 ? ` It isn't a pass: of the ${n(board.later.n)} on record listed this way and graded at six hours, ${n(board.later.standing)} ${board.later.standing === 1 ? 'was' : 'were'} still trading, ${n(board.later.lost)} had lost their money or 80% of their price, and ${n(board.later.quiet)} had gone quiet.` : ''}</p>
       ${callKey()}
       <div class="board">
         <div id="rows">
 ${rows.map((r) => launchRow(r, limit, r.g !== 'through')).join('\n')}
         </div>
-        <p class="empty" id="empty" role="status"${board.through ? ' hidden' : ''}>Nothing got through in the last 24 hours.</p>
+        <p class="empty" id="empty" role="status"${board.through ? ' hidden' : ''}>Nothing from the last 24 hours is listed as not flagged.</p>
       </div>
       <p class="boardnote" id="boardnote" data-shown="${shownFlagged}" data-flagged="${board.flagged}" hidden>Showing the newest ${n(shownFlagged)} of ${n(board.flagged)}.</p>
       <p class="boardnote">${n(board.seen)} new pools with about $5k or more in them, ${n(board.checked)} checked.${notChecked > 0 && skipped ? ` Not checked: ${skipped}.` : ''} Pool data: ${CG}.</p>
@@ -498,7 +498,7 @@ ${recent.map((r) => launchRow(r, limit)).join('\n')}
 
 // ---------- page 4: for agents. Our calls as a file. It carries no price, pool or holder figure from CoinGecko.
 const CALL_WORDS = CALLS;
-const PLACE_WORDS = { through: 'got through', wait: 'too new', gone: 'lost its money', unjudged: 'second look missed', flagged: 'flagged' };
+const PLACE_WORDS = { through: 'not flagged', wait: 'too new', gone: 'lost its money', unjudged: 'second look missed', flagged: 'flagged' };
 export function agentsPage({ feed, ctx }) {
   const latest = feed.calls.slice(0, 15);
   const sample = feed.calls.find((c) => c.call === 'flagged' && c.outcome) ?? feed.calls[0] ?? null;
@@ -534,7 +534,7 @@ const through = feed.calls.filter((c) => c.place === 'got_through');</pre>
             <span><b>call</b>: no_red_flags, could_not_check_everything or flagged</span>
             <span><b>reason</b>: the check that failed, if one did</span>
             <span><b>at_minute</b>: the minute it was flagged</span>
-            <span><b>place</b>: got_through, too_new, lost_its_money, second_look_missed or flagged</span>
+            <span><b>place</b>: got_through (shown on the site as Not flagged), too_new, lost_its_money, second_look_missed or flagged</span>
             <span><b>outcome</b>: the latest grade, once there is one</span>
           </div>
           <p class="fignote">Launch Replay's calls and grades only. For prices, pool sizes or holder figures, use the CoinGecko API.</p>
