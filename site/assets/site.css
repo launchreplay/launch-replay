@@ -327,7 +327,6 @@ body:has(#home:not([hidden])) .mast .search { display: none; }
 }
 .fbanner::after { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: linear-gradient(180deg, rgba(8, 12, 15, 0.66), rgba(8, 12, 15, 0) 50%, rgba(8, 12, 15, 0.3)); }
 .fb-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; transform: scaleX(var(--flip, 1)); }
-.tone-warn .fb-art { filter: brightness(0.7); }
 .fb-line { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; filter: drop-shadow(0 0 3px rgba(4, 8, 10, 0.9)); }
 /* The line is the launch's own price. It is drawn paler than the picture so the two are never taken for one another. */
 .fb-ln { fill: none; stroke: var(--tone); stroke-width: 2.2; stroke-linejoin: round; }
@@ -341,7 +340,8 @@ body:has(#home:not([hidden])) .mast .search { display: none; }
 .fname { margin: 0; font-family: var(--display); font-weight: 700; font-size: 21px; line-height: 1.15; letter-spacing: -0.015em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.6); }
 .fwhen { font-size: 12.5px; color: rgba(238, 243, 245, 0.78); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fb-bot { position: absolute; z-index: 2; left: 14px; right: 14px; bottom: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.fcall { font-size: 12.5px; font-weight: 600; color: rgba(238, 243, 245, 0.88); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8); }
+/* The call sits low on the picture, where a rising price line starts. Its own dark ground keeps the line from running through the words. */
+.fcall { font-size: 12.5px; font-weight: 600; color: rgba(238, 243, 245, 0.92); background: rgba(8, 12, 15, 0.66); border-radius: 999px; padding: 3px 9px; -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 .fchip { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; font-weight: 650; font-size: 13.5px; line-height: 1.25;
   background: rgba(8, 12, 15, 0.72); border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent); border-radius: 999px; padding: 5px 11px 5px 9px; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
 .fchip i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 8px var(--tone); }
