@@ -18,7 +18,9 @@ export const minutesIn = (createdAt, at) => { const a = Date.parse(at), c = Date
 // One look: { stage, at, status, reason, checks, facts } as stored, cut down to what a page shows.
 export function lookView(l, createdAt) {
   return { stage: l.stage, at: l.at, min: minutesIn(createdAt, l.at), status: l.status, why: whyOf(l),
-    checks: Object.fromEntries(CHECK_ORDER.map((c) => [c, l.checks[c] ? { state: l.checks[c].state, value: num(l.checks[c].value), limit: num(l.checks[c].limit), note: l.checks[c].note ?? null, reason: l.checks[c].reason ?? null } : null])),
+    checks: Object.fromEntries(CHECK_ORDER.map((c) => [c, l.checks[c] ? { state: l.checks[c].state, value: num(l.checks[c].value), limit: num(l.checks[c].limit), note: l.checks[c].note ?? null, reason: l.checks[c].reason ?? null,
+      // the copy check names the big coin a token borrows its name from, and the same-amount check carries its share of the buying
+      ...(typeof l.checks[c].coin === 'string' ? { coin: l.checks[c].coin.slice(0, 60), top: num(l.checks[c].top) } : {}), ...(num(l.checks[c].share) !== null ? { share: num(l.checks[c].share) } : {}) } : null])),
     money: num(l.facts?.real_money_usd), held: num(l.facts?.held_onchain), bought: num(l.facts?.first_minute_bought_share),
     early_buyers: num(l.facts?.early_buyers), still_holding: num(l.facts?.early_buyers_still_holding) };
 }

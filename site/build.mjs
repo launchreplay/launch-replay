@@ -20,7 +20,8 @@ import { layout, landingPage, boardPage, reportPage, launchShell, aboutChecks, a
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const flag = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
-const storePath = resolve(args.find((a, i) => !a.startsWith('--') && !(i > 0 && args[i - 1].startsWith('--'))) ?? 'data/longtail.db');
+const TAKES_VALUE = new Set(['--out', '--api']);
+const storePath = resolve(args.find((a, i) => !a.startsWith('--') && !(i > 0 && TAKES_VALUE.has(args[i - 1]))) ?? 'data/longtail.db');
 // --single: one self-contained page plus one data file, for a preview where links between files do not work.
 const SINGLE = args.includes('--single');
 const out = resolve(flag('--out', join(here, SINGLE ? 'dist-preview' : 'dist')));
@@ -82,14 +83,17 @@ for (const r of q('SELECT pool, packet FROM snapshots ORDER BY id')) {
 }
 // The first hour's price as a shape for a row: up to 31 heights from 0 to 100, and where the hour ended against
 // where it began. The highest minute is always one of the points.
-// `until`: the minute the money was taken out, when known. Prices after it mean nothing and are left out.
+// `until`: the minute the money was taken out, when known. Prices after it mean nothing and are left out, and so is
+// the minute it happened in, whose last trade can come after the removal.
 function sparkFor(pool, created, until = null) {
   const c = candlesFor(pool).find((x) => x.series === 'm1');
   if (!c) return null;
   const t0 = Date.parse(created) / 1000;
-  const pts = c.rows.map((r) => ({ m: (r[0] - t0) / 60, o: Number(r[1]), c: Number(r[2]) })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61 && (until === null || p.m < until)).sort((a, b) => a.m - b.m);
+  const pts = c.rows.map((r) => ({ m: (r[0] - t0) / 60, o: Number(r[1]), c: Number(r[2]) })).filter((p) => Number.isFinite(p.m) && p.o > 0 && p.c > 0 && p.m >= -1 && p.m <= 61 && (until === null || p.m + 1 <= until)).sort((a, b) => a.m - b.m);
   if (pts.length < 5) return null;
-  const vals = [pts[0].o, ...pts.map((p) => p.c)], max = Math.max(...vals), N = 30;
+  // 1x is the first trade, unless the pool opened far below its price: then it is the price after the first minute (as on the cards).
+  const far = pts[0].c / pts[0].o > 20;
+  const vals = far ? pts.map((p) => p.c) : [pts[0].o, ...pts.map((p) => p.c)], max = Math.max(...vals), N = 30;
   const at = [...new Set(Array.from({ length: N + 1 }, (_, i) => Math.round((i * (vals.length - 1)) / N)))];
   const peak = vals.indexOf(max);
   if (!at.includes(peak)) { const near = at.reduce((a, b) => (Math.abs(b - peak) < Math.abs(a - peak) ? b : a)); if (near !== 0 && near !== vals.length - 1) at[at.indexOf(near)] = peak; else { at.push(peak); at.sort((a, b) => a - b); } }
@@ -107,11 +111,13 @@ const minutesIn = (p, at) => minutesBetween(p.created_at, at);
 //   status        what the first look said, or "flagged" if any look flagged it. This is what the report card grades.
 //   board_status  the least good thing any look said: flagged, then couldn't read everything, then passed.
 //   place         where it sits on the board (see BOARD_KEEP).
+// A launch's address becomes a file name and a link, so only letters and digits are taken: nothing that could name another folder.
+const ADDRESS = /^[A-Za-z0-9]{20,60}$/;
 const WAIT_MIN = 65; // the 30-minute look is taken 30 to 60 minutes after the first one; past this it was missed
 const SETTLED_LATER = ['linked_buyers']; // checks a later look can finish for an earlier one (see summary)
 function summary(pool) {
   const p = pools.get(pool), looks = looksBy.get(pool) ?? []; // oldest first
-  if (!p || !looks.length) return null;
+  if (!p || !looks.length || !ADDRESS.test(pool)) return null;
   const first = looks.find((l) => l.stage === 't0') ?? looks[0], last = looks[looks.length - 1];
   const t30 = [...looks].reverse().find((l) => l.stage === 't30') ?? null;
   const flaggedAt = looks.find((l) => l.status === 'flagged') ?? null;
@@ -229,7 +235,9 @@ for (const v of versions) {
 const mainCard = cards.find((c) => c.graded > 0) ?? cards[0] ?? null;
 const cardFile = (c) => (c === mainCard ? 'report-card.html' : `report-card-${c.version}.html`);
 // Recently graded launches for a version's card: what that version said, and what happened.
-const gradedRecent = (version) => all.filter((s) => s.outcome && s.version === version).slice(0, 40).map(row);
+const cutoff = since(48);
+const keepsPage = (s) => s.created_at >= cutoff || s.status !== 'flagged' || s.outcome?.class === 'standing';
+const gradedRecent = (version) => all.filter((s) => s.outcome && s.version === version).slice(0, 40).map((s) => ({ ...row(s), ...(!SINGLE && !keepsPage(s) ? { np: true } : {}) }));
 
 // ---------- what happened to launches that got the same first reading (see cohort.mjs). Every launch on record counts.
 // A launch's minute record, or null when there is none. A record stored with a note is a read that failed or was
@@ -243,10 +251,21 @@ const cohortRow = (s) => {
   const p = pools.get(s.pool), six = (outcomesBy.get(s.pool) ?? []).find((o) => o.horizon === 'h6') ?? null;
   const b = s.first.facts?.born;
   const created = Date.parse(p.created_at) / 1000, out = pulledAfterLook(s);
-  return { kind: kindOf(s.first.checks, s.first.facts), hour: firstHour(m1For(s.pool), created, Date.parse(s.first.at) / 1000, out === null ? null : created + out * 60), kept: s.kept,
-    six: six ? SIX[six.class] ?? null : null, six_removed: six?.cause === 'pulled', maker: b?.maker_is_wallet === true && b.maker ? b.maker : null };
+  const m1 = m1For(s.pool), look = Date.parse(s.first.at) / 1000;
+  return { kind: kindOf(s.first.checks, s.first.facts), hour: firstHour(m1, created, look, out === null ? null : created + out * 60), kept: s.kept,
+    // the same hour read one minute further: with the minute the money left in
+    hour_with: out === null ? null : firstHour(m1, created, look, created + out * 60 + 60),
+    six: six ? SIX[six.class] ?? null : null, six_removed: six?.cause === 'pulled', maker: b?.maker_is_wallet === true && b.maker ? b.maker : null, cut: out !== null && out <= 61 };
 };
-const cohorts = cohortStats(all.map(cohortRow));
+const cohortRows = all.map(cohortRow);
+const cohorts = cohortStats(cohortRows);
+// Of the launches one wallet could empty that stopped trading inside their hour (with a price on both sides): how many
+// stopped where the money was taken out.
+const stoppedPulled = cohortRows.filter((r) => r.kind === 'pullable' && r.hour && r.hour.stopped_min !== null && Number.isFinite(r.hour.last_price) && r.cut).length;
+// The lower count for the same claim: each launch read with the minute its money left in, whose last trade can come
+// after the removal. The true share lies between the two.
+const withMinute = cohortRows.filter((r) => r.kind === 'pullable').map((r) => r.hour_with ?? r.hour).filter((h) => h && h.stopped_min !== null && Number.isFinite(h.last_price));
+const stoppedWithMinute = withMinute.length >= 30 ? { n: withMinute.length, k: withMinute.filter((h) => h.last_price >= 1).length, share: withMinute.filter((h) => h.last_price >= 1).length / withMinute.length } : null;
 
 // ---------- what the whole record shows, for the landing page. Every launch on record counts, dead ones included.
 const median = (a) => { const v = [...a].sort((x, y) => x - y); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
@@ -254,33 +273,39 @@ const GONE = new Set(['emptied', 'pulled']);
 const record = all.map((s) => {
   const outs = outcomesBy.get(s.pool) ?? [], six = outs.find((o) => o.horizon === 'h6') ?? null;
   const flaggedAt = s.looks.find((l) => l.status === 'flagged') ?? null, p = pools.get(s.pool);
-  return { six: six && !['missed', 'unknown', 'delisted'].includes(six.class) ? six : null, look: s.first_look_min, flag: flaggedAt ? minutesIn(p, flaggedAt.at) : null,
+  return { six: six && !['missed', 'unknown', 'delisted'].includes(six.class) ? six : null, look: s.first_look_min, flag: flaggedAt ? minutesIn(p, flaggedAt.at) : null, place: s.place,
     pulled: wasPulled(s), start: wasPulled(s) ? removedAt(s) : null }; // start: the minute the first money left a pool that was pulled
 });
 const graded6 = record.filter((r) => r.six), gone6 = graded6.filter((r) => GONE.has(r.six.class));
 const taken6 = (r) => r.six.cause === 'pulled' || r.six.class === 'pulled';
 // Launches whose money was taken out. Timed: the first of it left after the first look, so a flag can be set against it.
-const pulled = record.filter((r) => r.pulled && r.start !== null && r.look !== null);
+// A launch first read more than ten minutes in is left out of the timing, as it is on the report card.
+const LATE_LOOK_MIN = CONFIG.outcomes.maxFirstLookAgeSec / 60;
+const pulledAll = record.filter((r) => r.pulled && r.start !== null && r.look !== null);
+const pulled = pulledAll.filter((r) => r.look <= LATE_LOOK_MIN);
 const timed = pulled.filter((r) => r.start > r.look), flaggedFirst = timed.filter((r) => r.flag !== null && r.flag < r.start);
 const perMinute = Array(61).fill(0);
-for (const r of pulled) if (r.start <= 60) perMinute[Math.min(60, Math.floor(r.start))]++;
+for (const r of pulledAll) if (r.start <= 60) perMinute[Math.min(60, Math.floor(r.start))]++;
 const claims = {
   launches: record.length, flagged_any: record.filter((r) => r.flag !== null).length,
   six_n: graded6.length, six_gone: gone6.length, six_taken: gone6.filter(taken6).length, six_sold: gone6.filter((r) => !taken6(r) && r.six.cause === 'sold-out').length,
-  six_standing: graded6.filter((r) => r.six.class === 'standing').length,
+  six_standing: graded6.filter((r) => r.six.class === 'standing').length, six_quiet: graded6.filter((r) => r.six.class === 'quiet').length, six_dumped: graded6.filter((r) => r.six.class === 'dumped').length,
   timed: timed.length, flagged_first: flaggedFirst.length, not_flagged_in_time: timed.length - flaggedFirst.length, lead_median: median(flaggedFirst.map((r) => r.start - r.flag)),
   // Money had started leaving before the first look, so the pull has no minute on record and nothing is timed from it.
-  untimed: pulled.length - timed.length,
+  untimed: pulled.length - timed.length, late_looks: pulledAll.length - pulled.length,
 };
+// How the launches that got through went on: of those graded at six hours, how many were still trading.
+const throughSix = record.filter((r) => r.place === 'through' && r.six);
+board.later = { n: throughSix.length, standing: throughSix.filter((r) => r.six.class === 'standing').length, quiet: throughSix.filter((r) => r.six.class === 'quiet').length,
+  lost: throughSix.filter((r) => ['emptied', 'pulled', 'dumped'].includes(r.six.class)).length };
 // When the first money left the pools that were pulled, minute by minute over the first hour, with the minute of a
 // typical first look.
-const gap = { pulled: pulled.length, in_first_hour: pulled.filter((r) => r.start <= 60).length, per_minute: perMinute, look_median: median(record.map((r) => r.look).filter((m) => m !== null)), start_median: median(pulled.map((r) => r.start)),
+const gap = { pulled: pulledAll.length, in_first_hour: pulledAll.filter((r) => r.start <= 60).length, per_minute: perMinute, look_median: median(record.map((r) => r.look).filter((m) => m !== null)), start_median: median(pulledAll.map((r) => r.start)),
   // Launches one wallet could empty that stopped trading inside their first hour: was the last trade below the first look's price?
-  stopped_n: cohorts.pullable?.stopped_priced ?? null, stopped_above: cohorts.pullable?.stopped_above ?? null };
+  stopped_n: cohorts.pullable?.stopped_priced ?? null, stopped_above: cohorts.pullable?.stopped_above ?? null, stopped_pulled: stoppedPulled, stopped_with_minute: stoppedWithMinute };
 
 // ---------- one file per launch that has a page
-const cutoff = since(48);
-const withPage = all.filter((s) => s.created_at >= cutoff || s.status !== 'flagged' || s.outcome?.class === 'standing');
+const withPage = all.filter(keepsPage);
 function launchFile(s) {
   const p = pools.get(s.pool);
   const t0 = db.snapshotGet(s.pool, 't0')?.packet ?? null;
@@ -334,9 +359,12 @@ const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, versi
 const byPoolAll = new Map(all.map((s) => [s.pool, s]));
 // A label is a superlative, so it only ever goes on the launch that is the one: if that launch is already the example
 // or another pick, the label is not handed to the runner-up.
-const taken = new Set(hero ? [hero.pool] : []);
-const pick = (why, list) => { const s = list[0]; if (!s || taken.has(s.pool)) return null; taken.add(s.pool); return { why, doc: launchFile(s) }; };
-const fill = (why, list) => { const s = list.find((x) => !taken.has(x.pool)); if (!s) return null; taken.add(s.pool); return { why, doc: launchFile(s) }; };
+// A name is shown once: many tokens share one, and two cards under the same name read as one launch twice.
+const taken = new Set(hero ? [hero.pool] : []), namesShown = new Set(hero ? [nameOf(hero.name)] : []);
+const free = (s) => !taken.has(s.pool) && !namesShown.has(nameOf(s.name));
+const take = (why, s) => { taken.add(s.pool); namesShown.add(nameOf(s.name)); return { why, doc: launchFile(s) }; };
+const pick = (why, list) => { const s = list[0]; return s && free(s) ? take(why, s) : null; };
+const fill = (why, list) => { const s = list.find(free); return s ? take(why, s) : null; };
 const emptiedToday = day.filter((s) => s.outcome?.class === 'emptied' && s.money !== null).sort((a, b) => b.money - a.money);
 const poolsBefore = (s) => (s.first.facts?.born?.maker_is_wallet === true ? s.first.facts?.maker_record?.pools_before ?? 0 : 0);
 const busiestMaker = day.filter((s) => poolsBefore(s) >= 2).sort((a, b) => poolsBefore(b) - poolsBefore(a));
@@ -345,7 +373,11 @@ const through = boardRows.filter((r) => r.g === 'through').map((r) => byPoolAll.
 const picks = [pick('The biggest pool that was emptied', emptiedToday), pick('Its maker had the most earlier pools', busiestMaker), fill('Still trading at its latest reading', stillTrading)].filter(Boolean);
 // Places left free go to the newest launches that got through both looks.
 while (picks.length < 3) { const more = fill('Got through both looks', through); if (!more) break; picks.push(more); }
-const home = landingPage({ board, picks, hero: heroData, tail, checks: aboutChecks(CONFIG), claims, gap, ctx });
+const firstVersions = [...new Set(all.map((s) => s.version))].sort(byVersion);
+const bigCoin = firstVersions.some((v) => byVersion(v, CONFIG.listedNames.since) >= 0);
+const noPullCheck = all.filter((s) => !s.first.checks?.liquidity_pullable).length;
+const readBy = firstVersions.length ? `The launches here were first read by checks ${firstVersions.length > 1 ? `${firstVersions[0]} to ${firstVersions[firstVersions.length - 1]}` : firstVersions[0]}.${noPullCheck ? ` ${noPullCheck.toLocaleString('en-US')} of the earliest ${noPullCheck === 1 ? 'was' : 'were'} read before the check on who can take the money out existed.` : ''}` : null;
+const home = landingPage({ board, picks, hero: heroData, tail, checks: aboutChecks(CONFIG, { bigCoin }), claims, gap, read: readBy, ctx });
 const boardHtml = boardPage({ board, rows: boardRows, shownFlagged: SHOWN_FLAGGED, ctx });
 const cardBody = (c) => reportPage({ card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
 // The mark, the tab icon and the hero art.

@@ -4,7 +4,7 @@ Who bought a new Solana token first, and are they still holding?
 
 Launch Replay watches new Solana pools from about two minutes after they open. It sees the pools CoinGecko lists on six venues once they hold about $5k; in one 15-minute sample on 3 December 2026 that was 22 of the 58 new pools there, and the rest were smaller. Of those, every PumpSwap pool that came off a bonding curve, and every other pool with at least $10k of real money in it, gets nine checks. If a check fails, the launch is flagged. Every result is stored, and later compared with what actually happened to the pool, including the pools that died.
 
-This repository is the logger, the checks, the outcome grader and the report card. The site and the AI judge are built on top of what this stores.
+This repository is the logger, the checks, the outcome grader, the report card and the site built from what they store.
 
 Status: early. Built from 1 December 2026 for the CoinGecko × Superteam "Long Tail" hackathon. Nothing here is financial advice.
 
@@ -14,13 +14,13 @@ Each check ends as pass, fail, unread or not applicable. An unread check is neve
 
 | Check | What we read | Fails when |
 |---|---|---|
-| Someone can pull the liquidity | The pool's own account on Solana. On PumpSwap it names the wallet that made the pool, and we read that wallet's share of the pool's liquidity tokens. On Meteora DAMM v2 there are no liquidity tokens, so we read every position on the pool and who holds the biggest ones. On Raydium's concentrated-liquidity pools we read every position too, and whether the wallet that made the pool still holds the biggest ones. Later looks also read who has taken liquidity out | One wallet holds half or more of the liquidity and is free to take it out, or liquidity has already been taken out |
+| Someone can pull the liquidity | The pool's own account on Solana. On PumpSwap it names the wallet that made the pool, and we read that wallet's share of the pool's liquidity tokens. On Meteora DAMM v2 there are no liquidity tokens, so we read every position on the pool and who holds the biggest ones. On Raydium's concentrated-liquidity pools we read every position too, and whether the wallet that made the pool still holds the biggest ones. Later looks also read who has taken liquidity out | One wallet holds half or more of the liquidity and is free to take it out. Or the pool's maker has already taken liquidity out, or half or more of it is already gone |
 | One wallet bought up the bonding curve | Every trade on the token's bonding curve. What each wallet bought there, less what it sold there, is what it held when the token graduated | One wallet left the curve with 30% or more of the supply. It still fails if that wallet has sold since |
 | The first buyers are one group | The wallet that paid for each wallet's first transaction, read on Solana for the creator, the six biggest early buyers and the three biggest holders at graduation | Three of them were paid for by one wallet, or two if one is the creator or the pool's maker. A payer with a long history of its own, such as an exchange, links nobody |
 | It's a copy | Every pool we have seen, by the token's name, whatever it is priced in. Also CoinGecko's list of the 250 biggest coins, read once a day | A different token was launched under the same name in the day before. Or the token's name and ticker are both those of one of the 250 biggest coins, and CoinGecko doesn't list the token as that coin |
 | Early buyers hold too much | Every wallet that bought in the pool's first minute, and in the first minute of the bonding curve if the token came off one. Then what those wallets hold on Solana right now | They hold more than 30% of the supply |
 | The creator bought their own launch | The creator wallet, against the pool's first-minute buyers | The creator is one of them |
-| Copy-paste buyers | The sizes of first-minute buys | Five or more wallets bought the same amount, for 30% or more of the buying |
+| Copy-paste buyers | The sizes of first-minute buys | Five or more wallets bought the same amount, to three significant figures, and those buys were 30% or more of the first minute's buying |
 | More tokens can be minted, or wallets frozen | The token's own account on Solana | A mint or freeze authority is live, or the token has transfer rules that can be used against holders |
 | Real money in the pool | The pool's SOL, USDC or USDT balance, in dollars | Under $10k for a wallet-made pool, under $1k for a pool that came off a curve, or priced in something else |
 
@@ -49,7 +49,7 @@ We also keep our own record of who made each pool and who took liquidity out of 
 
 ## What happened next, and the report card
 
-Every launch we looked at is read again 1 hour, 6 hours, 24 hours, 3 days and 7 days after its pool was created. Each reading says how the launch stands: emptied, pulled, dumped, quiet or still standing. When the money is gone, we record why: who took the liquidity out, how much, and how many minutes in. The rules are in [`OUTCOMES.md`](OUTCOMES.md). They were written before any launch was graded.
+Every launch we looked at is read again 1 hour, 6 hours, 24 hours, 3 days and 7 days after its pool was created. Each reading says how the launch stands: emptied, pulled, dumped, quiet or still standing. When the money is gone, we record why: who took the liquidity out, how much, and how many minutes in. The rules are in [`OUTCOMES.md`](OUTCOMES.md). The thresholds were set before any launch was graded and haven't changed since.
 
 The report card sets each check against those outcomes. Of the launches a check failed, how many were still standing an hour later? Of the ones it passed? It does the same for figures other tools print, such as CoinGecko's score and the size of the pool, so you can see which of them separate anything.
 
@@ -70,7 +70,7 @@ node src/cli.mjs late <token or pool address>
 node site/build.mjs --api api && node src/cli.mjs serve    # the built site, answering pasted addresses
 ```
 
-One read takes 5 to 15 seconds and about 10 CoinGecko calls, up to 25 when there is a long launchpad sale to read.
+One read takes about half a minute and about 10 CoinGecko calls, up to 25 when there is a long launchpad sale to read.
 
 What a late read can still see:
 
@@ -169,4 +169,4 @@ What the logger stores is not part of this repository. Run locally, it sits in `
 
 ## Licence
 
-MIT
+MIT. See [`LICENSE`](LICENSE).

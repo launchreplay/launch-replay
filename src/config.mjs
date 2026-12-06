@@ -103,7 +103,7 @@ export const CONFIG = {
   clmm: { positionsKept: 20, holdersFor: 3 },
   // A token that carries a big coin's name. The list of the biggest coins is one CoinGecko call, read again once a
   // day. A list older than maxAgeDays is not used. A name or ticker shorter than minLength is never matched.
-  listedNames: { top: 250, refreshHours: 24, retryMin: 60, maxAgeDays: 7, minLength: 3 },
+  listedNames: { since: 'v0.11', top: 250, refreshHours: 24, retryMin: 60, maxAgeDays: 7, minLength: 3 },
   quoteDecimals: { SOL: 9, USDC: 6, USDT: 6 },
   // The first hour's price, minute by minute, for a launch's page: one CoinGecko call per launch once the hour is over.
   // Launches older than maxAgeHours are not gone back for. A pass stops after a few failed calls and tries again later.

@@ -13,27 +13,97 @@ const look = (over = {}) => ({ stage: 't0', at: '2026-12-03T10:03:00Z', min: 3, 
 const doc = (over = {}) => ({ pool: 'PoolA', mint: 'MintA', name: 'SAMPLE', dex: 'pumpswap', created_at: CREATED, status: 'flagged', flagged_min: 3.4, looks: [look()],
   born: { route: 'direct', maker_is_wallet: true }, maker: { w: 'MakerWalletAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', pools_before: 22, pulls_before: 20 },
   buyers: { checked: 100, seen_before: 68, seen_5: 14, bought_share: 0.7, pools_in_record: 900 },
-  like: { n: 770, hour_n: 728, stop: [4, 19, 50], six_gone: 0.984, six_n: 429 }, outcomes: [], candles: [], ...over });
+  kind: 'pullable', like: { n: 770, hour_n: 728, stop: [4, 19, 50], six_gone: 0.984, six_n: 429 }, outcomes: [], candles: [], ...over });
 
-test('a card is one link: a backdrop, where the launch stands, six figures, and how launches like it ended', () => {
+test('a card has one link: a backdrop, where the launch stands, a sentence, three figures, and how launches like it ended', () => {
   const html = CARD.card(doc(), { href: 'launch.html?p=PoolA', why: 'Its maker had the most earlier pools' }), t = text(html);
-  // the whole card is the link, so there is exactly one, and nothing inside it is another link
-  // The link is named by the launch and where it stands, so it is not read out as every figure on the card.
-  assert.match(html, /^<a class="file tone-warn" href="launch\.html\?p=PoolA" aria-label="SAMPLE: Flagged at minute 3\. Open this launch">/);
+  // The card is an article and one link opens it. The link is named for the launch, and nothing hides the card's
+  // own words from a screen reader.
+  assert.match(html, /^<article class="file tone-warn linked">/);
   assert.equal(html.split('<a ').length - 1, 1);
+  assert.ok(html.includes('<p class="fgo"><a href="launch.html?p=PoolA">Open this launch<span class="vh">: SAMPLE</span></a></p>'));
+  assert.ok(!html.includes('aria-label="SAMPLE'));
   assert.ok(t.startsWith('S Its maker had the most earlier pools SAMPLE PumpSwap, Dec 3, 10:00 UTC Flagged at minute 3'));
-  // six figures, each with what it is a figure of
-  assert.equal(html.split('<div class="ft').length - 1, 6);
-  for (const part of ['Pool at the first look $15k', 'Its first hour – no price on record', 'One wallet can take out 100% of the money', 'Maker\'s earlier pools 22 took money out of 20',
-    'First-minute buyers 119 wallets, held 2% of the tokens', 'Repeat first buyers 14 of 100 biggest, first into 5 or more earlier launches']) assert.ok(t.includes(part), part);
-  // launches read the same way: the share, and the count it was taken over
-  assert.ok(t.includes('98% of 429 launches read the same way had lost their money by six hours.'));
+  // what the first look found, as a sentence: the money first, then the most telling thing on file
+  assert.ok(t.includes('One wallet could take all the money out. The wallet that made it had 22 earlier pools on record, and is on record taking money out of 20.'));
+  // three figures, each with what it is a figure of
+  assert.equal(html.split('<div class="ft').length - 1, 3);
+  // the one-wallet figure comes first
+  assert.ok(t.includes('One wallet can take out 100% of the money In the pool $15k at the first look First-hour peak – no price on record'));
+  // launches like it: which launches, the count the share was taken over, and that those were the graded ones
+  assert.ok(t.includes('Of the 429 graded launches where one wallet could take the money out, 98% had lost their money by six hours.'));
+  assert.ok(CARD.card(doc({ kind: 'launchpad' })).includes('Of the 429 graded launches that came off a launchpad sale, <b>98%</b>'));
+  assert.ok(CARD.card(doc({ kind: undefined })).includes('Of the 429 graded launches read the same way, <b>98%</b>'));
   assert.ok(!t.includes('770'));
-  assert.ok(t.endsWith('Open this launch'));
+  assert.ok(t.endsWith('Open this launch : SAMPLE'));
   // without a link it is an article, with no button to press
   const plain = CARD.card(doc());
   assert.match(plain, /^<article class="file tone-warn">/);
   assert.ok(!plain.includes('Open this launch') && !plain.includes('<a '));
+});
+
+test('the sentence on a card says what was read and what became of it, and leaves out what was not read', () => {
+  const say = (over) => text(CARD.story(doc(over)));
+  const MAKER = 'MakerWalletAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+  const pulledOut = [{ horizon: 'h1', class: 'emptied', cause: 'pulled', money_ratio: 0, pulls: { first_remove_min: 12 } }];
+  const lp = (c, over = {}) => say({ maker: null, born: null, buyers: null, looks: [look({ early_buyers: null, checks: { liquidity_pullable: c } })], ...over });
+  // one wallet could take it, and what happened next
+  assert.equal(lp(check('fail', { value: 1, reason: 'liquidity-pullable' })), 'One wallet could take all the money out.');
+  assert.equal(lp(check('fail', { value: 0.62, reason: 'liquidity-pullable' })), 'One wallet could take 62% of the money out.');
+  assert.equal(lp(check('fail', { value: 1, reason: 'liquidity-pullable' }), { outcomes: pulledOut }), 'One wallet could take all the money out, and it was taken out at minute 12.');
+  assert.equal(lp(check('fail', { value: 1, reason: 'liquidity-pullable' }), { outcomes: [{ horizon: 'h6', class: 'pulled', cause: 'pulled', money_ratio: 0.4 }] }), 'One wallet could take all the money out, and half or more of it was taken out within six hours.');
+  assert.equal(lp(check('fail', { value: 1, reason: 'liquidity-pullable' }), { outcomes: [{ horizon: 'h6', class: 'standing', money_ratio: 1.2 }] }), 'One wallet could take all the money out.');
+  assert.equal(lp(check('fail', { reason: 'liquidity-pulled' })), 'Money had already been taken out by the first look.');
+  // a pass is never left standing alone beside a pool that lost its money
+  const burned = check('pass', { note: 'A program made the pool and every liquidity token is burned.' });
+  assert.equal(lp(burned), 'No single wallet could take the money out.');
+  assert.equal(lp(burned, { outcomes: [{ horizon: 'h6', class: 'emptied', cause: 'sold-out', money_ratio: 0 }] }), 'No single wallet could take the money out, but it was sold down to nothing within six hours.');
+  assert.equal(lp(burned, { outcomes: [{ horizon: 'h1', class: 'dumped', money_ratio: 0.9 }] }), 'No single wallet could take the money out, but the price fell 80% or more within an hour.');
+  // sold down is said with what was left, as the card's own stamp says it
+  assert.equal(lp(check('fail', { value: 0.7, reason: 'liquidity-pullable' }), { outcomes: [{ horizon: 'h6', class: 'emptied', cause: 'sold-out', money_ratio: 0.09 }] }), 'One wallet could take 70% of the money out, and it was sold down to 9% of its money within six hours.');
+  // A later reading that says nothing (CoinGecko dropped the pool, or it couldn't be graded) does not undo a death:
+  // the sentence, the stamp and the colour of the figure all still speak of it.
+  const thenDropped = { outcomes: [{ horizon: 'h1', class: 'emptied', cause: 'sold-out', money_ratio: 0.2 }, { horizon: 'h6', class: 'delisted', cause: null, money_ratio: null }] };
+  assert.equal(lp(burned, thenDropped), 'No single wallet could take the money out, but it was sold down to 20% of its money within an hour.');
+  assert.equal(text(CARD.stamp(doc(thenDropped))), 'Sold down to 20% of its money within an hour');
+  assert.ok(CARD.tiles(doc({ ...thenDropped, looks: [look({ checks: { liquidity_pullable: burned } })] })).includes('<div class="ft"><dt>One wallet can take out</dt><dd>None'));
+  assert.match(CARD.card(doc(thenDropped)), /^<article class="file tone-dead">/);
+  // with nothing dead before it, the dropped reading is what there is
+  assert.equal(text(CARD.stamp(doc({ outcomes: [{ horizon: 'h1', class: 'standing', money_ratio: 1 }, { horizon: 'h6', class: 'delisted', money_ratio: null }] }))), 'Dropped from CoinGecko after six hours');
+  assert.equal(lp(check('pass', { note: 'More than half of the pool\'s liquidity is locked for good, so nobody can take out half of it.' })), 'More than half of the money was locked in for good.');
+  assert.equal(lp(check('unread')), "Who could take the money out couldn't be read.");
+  assert.equal(lp(null, { outcomes: [{ horizon: 'h6', class: 'emptied', cause: null, money_ratio: 0 }] }), "Who could take the money out couldn't be read, and the pool was emptied within six hours.");
+  // the second sentence: the maker's record first. Two counts, never one as a part of the other.
+  const second = (over) => say(over).replace('One wallet could take all the money out. ', '');
+  assert.equal(second({ maker: { w: MAKER, pools_before: 5, pulls_before: 3 } }), 'The wallet that made it had 5 earlier pools on record, and is on record taking money out of 3.');
+  assert.equal(second({ maker: { w: MAKER, pools_before: 3, pulls_before: 5 } }), 'The wallet that made it is on record taking money out of 5 earlier pools.');
+  assert.equal(second({ maker: { w: MAKER, pools_before: 0, pulls_before: 2 } }), 'The wallet that made it is on record taking money out of 2 earlier pools.');
+  assert.equal(second({ maker: { w: MAKER, pools_before: 1, pulls_before: 0 }, buyers: null }), "The wallet that made it had 1 earlier pool on record, and isn't on record taking money out of any pool.");
+  assert.equal(second({ maker: { w: MAKER, pools_before: 3, pulls_before: null }, buyers: null }), 'The wallet that made it had 3 earlier pools on record.');
+  assert.equal(second({ maker: { w: MAKER, pools_before: 0, pulls_before: 0 }, buyers: null }), "It's the first pool on record from the wallet that made it.");
+  assert.equal(second({ maker: null, born: { route: 'curve' }, buyers: null }), 'It came off a launchpad sale.');
+  // then first buyers who held too much, then first buyers who turn up first again and again
+  const heavy = look({ held: 0.997, checks: { liquidity_pullable: check('fail', { value: 1, reason: 'liquidity-pullable' }), early_buyers: check('fail', { value: 0.997 }) } });
+  assert.equal(second({ maker: null, looks: [heavy] }), 'First-minute buyers held over 99% of all the tokens.');
+  assert.equal(second({ maker: null, looks: [{ ...heavy, held: 1 }] }), 'First-minute buyers held 100% of all the tokens.');
+  assert.equal(second({ maker: null, looks: [look({ early_buyers: 20 })], buyers: { checked: 20, seen_before: 18, seen_5: 16, bought_share: 0.9, pools_in_record: 900 } }), '16 of its 20 first buyers had been first into five or more earlier launches.');
+  assert.equal(second({ maker: null, buyers: { checked: 100, seen_before: 80, seen_5: 60, bought_share: 0.9, pools_in_record: 900 } }), '60 of its 100 biggest first buyers had been first into five or more earlier launches.');
+  // a record too short to say who is a repeat buyer says nothing of them; then it is who bought, when that was read
+  assert.equal(second({ maker: null, born: null, buyers: { checked: 100, seen_before: 80, seen_5: 60, bought_share: 0.9, pools_in_record: 12 } }), '119 wallets bought in the first minute and held 2% of all the tokens.');
+  assert.equal(second({ maker: null, born: null, buyers: null, looks: [look({ early_buyers: 1, checks: { liquidity_pullable: check('fail', { value: 1, reason: 'liquidity-pullable' }), early_buyers: check('unread') } })] }), '1 wallet bought in the first minute.');
+  // a late read speaks of now
+  assert.equal(say({ late: true, maker: null, born: null, buyers: null, looks: [{ ...heavy, stage: 'late' }] }), 'One wallet can take all the money out of the pool. First-minute buyers hold over 99% of all the tokens.');
+  // nothing from a launch's text is in the sentence
+  assert.ok(!CARD.story(doc({ name: '<u>x</u>', maker: { w: '"><u>x</u>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', pools_before: 2, pulls_before: 1 } })).includes('<u>'));
+});
+
+test('a badge shows the first whole character of a name', () => {
+  assert.equal(CARD.initial('sample'), 'S');
+  assert.equal(CARD.initial('  呱呱🐸'), '呱');
+  assert.equal(CARD.initial('🐸 frog'), '🐸');
+  assert.equal(CARD.initial('👨‍👩‍👧 fam').length > 2, true); // a joined emoji stays in one piece
+  assert.equal(CARD.initial(''), '?');
+  assert.equal(CARD.initial(null), '?');
 });
 
 test('the backdrop is the same for a launch every time, and its line is the launch\'s own first hour', () => {
@@ -97,7 +167,7 @@ test('the backdrop is the same for a launch every time, and its line is the laun
   assert.equal(hold({ ...pulled, candles: [{ series: 'm1', to: c0 + 62 * 60, rows }] }), null);
   // a pool that opened far from its price: 1x is the price after the first minute, so the peak stays a usable number
   const far = doc({ candles: [{ series: 'm1', rows: [[c0, 0.001, 1], [c0 + 60, 1, 1.5], [c0 + 120, 1.5, 1.2]] }] });
-  assert.ok(text(CARD.card(far)).includes('First-hour peak 1.5x 1x is the price after minute one'));
+  assert.ok(text(CARD.card(far)).includes('First-hour peak 1.5x 1x is the price after minute 1'));
   // a first hour whose record starts late says where 1x is
   const lateStart = doc({ candles: [{ series: 'm1', rows: [[c0 + 600, 1, 1], [c0 + 660, 1, 2], [c0 + 720, 2, 1.5]] }] });
   assert.ok(text(CARD.card(lateStart)).includes('First-hour peak 2.0x from minute 10, the first on record'));
@@ -138,7 +208,7 @@ test('the picture behind a card comes with the site: where the launch stands pic
 test('each figure says so when it could not be read', () => {
   const tiles = (over) => text(CARD.tiles(doc(over)));
   assert.ok(tiles({ looks: [look({ money: null })] }).includes('In the pool ? not read'));
-  assert.ok(tiles({ looks: [look({ checks: { liquidity_pullable: check('unread') } })] }).includes('Who can take the money out ? couldn\'t be read'));
+  assert.ok(tiles({ looks: [look({ checks: { liquidity_pullable: check('unread') } })] }).includes('One wallet can take out ? couldn\'t be read'));
   // money already taken out at the look: how much, never "gone" (the maker taking any of it out raises this)
   assert.ok(tiles({ looks: [look({ checks: { liquidity_pullable: check('fail', { reason: 'liquidity-pulled' }) } })] }).includes('Taken out by this look Some of the pool\'s money'));
   assert.ok(tiles({ looks: [look({ checks: { liquidity_pullable: check('fail', { value: 13851, reason: 'liquidity-pulled' }) } })] }).includes('Taken out by this look $14k of the pool\'s money'));
@@ -147,30 +217,21 @@ test('each figure says so when it could not be read', () => {
   assert.ok(tiles({ looks: [look({ checks: { liquidity_pullable: check('pass', { note: 'No liquidity tokens exist and the money is still in the pool.' }) } })] }).includes('One wallet can take out None no liquidity tokens exist'));
   assert.ok(tiles({ looks: [look({ checks: { liquidity_pullable: check('pass') } })] }).includes('One wallet can take out Under half of the money'));
   assert.ok(tiles({ looks: [look({ checks: { liquidity_pullable: check('fail', { value: 0.62, reason: 'liquidity-pullable' }) } })] }).includes('One wallet can take out 62% of the money'));
-  assert.ok(tiles({ maker: null, born: { route: 'curve' }, looks: [look({ checks: { liquidity_pullable: check('pass', { note: 'A program made the pool and every liquidity token is burned.' }) } })] }).includes('One wallet can take out None the launchpad made the pool Made by Launchpad after its sale ended First-minute buyers, sale and pool 119'));
-  assert.ok(tiles({ looks: [look({ checks: { liquidity_pullable: check('pass', { note: 'A program made the pool and every liquidity token is burned.' }) } })] }).includes('None a program made the pool'));
-  assert.ok(tiles({ maker: { w: 'MakerWalletAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', pools_before: 0, pulls_before: 0 } }).includes('Maker New first pool on record'));
-  // two counts, never one as a part of the other: the wallet may have taken money out of pools it did not make
-  assert.ok(tiles({ maker: { w: 'MakerWalletAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', pools_before: 3, pulls_before: 0 } }).includes('Maker\'s earlier pools 3 took money out of none'));
-  assert.ok(tiles({ maker: { w: 'MakerWalletAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', pools_before: 3, pulls_before: 5 } }).includes('Maker\'s earlier pools 3 took money out of 5'));
-  assert.ok(tiles({ maker: { w: 'MakerWalletAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', pools_before: 3, pulls_before: null } }).includes('Maker\'s earlier pools 3 on record'));
+  const burned = check('pass', { note: 'A program made the pool and every liquidity token is burned.' });
+  assert.ok(tiles({ maker: null, born: { route: 'curve' }, looks: [look({ checks: { liquidity_pullable: burned } })] }).startsWith('One wallet can take out None a launchpad made the pool'));
+  assert.ok(tiles({ looks: [look({ checks: { liquidity_pullable: burned } })] }).includes('None a program made the pool'));
+  // the maker's record is on the launch's own page, in words
   assert.ok(!CARD.answers(doc({ maker: { w: 'MakerWalletAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', pools_before: 3, pulls_before: 5 } })).includes('class="marks"'));
-  assert.ok(text(CARD.answers(doc())).includes('A wallet with 22 pools before this one. It\'s on record taking money out of 20 pools.'));
-  assert.ok(tiles({ maker: null, born: null }).includes('Maker ? couldn\'t be read'));
-  assert.ok(tiles({ looks: [look({ early_buyers: null })] }).includes('First-minute buyers ? couldn\'t be read Repeat first buyers – not read'));
-  assert.ok(tiles({ looks: [look({ early_buyers: 0 })] }).includes('First-minute buyers 0 nobody'));
-  // the share the first buyers held is only said when that check was read
-  assert.ok(tiles({ looks: [look({ checks: { liquidity_pullable: check('unread'), early_buyers: check('unread') } })] }).includes('First-minute buyers 119 wallets Repeat'));
-  // a record too short to say who is a repeat buyer says so, and gives no count
-  assert.ok(tiles({ buyers: { checked: 100, seen_before: 3, seen_5: 2, bought_share: 0.1, pools_in_record: 12 } }).includes('Repeat first buyers – record too short to say'));
+  assert.ok(text(CARD.answers(doc())).includes('A wallet with 22 earlier pools on record. It\'s on record taking money out of 20 pools.'));
+  // A figure that failed its check is red whatever happened afterwards. One that passed is green only while the
+  // launch has not lost its money: "None" beside an emptied pool is not a clean bill.
+  const gone = [{ horizon: 'h6', class: 'emptied', cause: 'sold-out', money_ratio: 0 }];
+  assert.ok(CARD.tiles(doc({ outcomes: gone })).includes('<div class="ft bad"><dt>One wallet can take out</dt>'));
+  assert.ok(CARD.tiles(doc({ looks: [look({ checks: { liquidity_pullable: burned } })] })).includes('<div class="ft ok"><dt>One wallet can take out</dt><dd>None'));
+  assert.ok(CARD.tiles(doc({ outcomes: gone, looks: [look({ checks: { liquidity_pullable: burned } })] })).includes('<div class="ft"><dt>One wallet can take out</dt><dd>None'));
+  assert.ok(CARD.tiles(doc({ outcomes: [{ horizon: 'h6', class: 'standing', money_ratio: 1 }], looks: [look({ checks: { liquidity_pullable: burned } })] })).includes('<div class="ft ok">'));
   // a late read speaks of now
-  assert.ok(tiles({ buyers: null }).includes('Repeat first buyers – not read'));
-  // every buyer was checked: they are not called "the biggest"
-  assert.ok(tiles({ looks: [look({ early_buyers: 20 })], buyers: { checked: 20, seen_before: 18, seen_5: 16, bought_share: 0.9, pools_in_record: 900 } }).includes('Repeat first buyers 16 of 20 first into 5 or more earlier launches'));
-  // a figure that failed its check is red whatever happened afterwards
-  assert.ok(CARD.tiles(doc({ looks: [look({ held: 0.997, checks: { liquidity_pullable: check('pass'), early_buyers: check('fail', { value: 0.997 }) } })] })).includes('<div class="ft bad"><dt>First-minute buyers</dt>'));
-  assert.ok(tiles({ late: true, looks: [look({ stage: 'late' })] }).includes('In the pool at this read $15k'));
-  assert.ok(tiles({ late: true, looks: [look({ stage: 'late' })] }).includes('119 wallets, hold 2% of the tokens'));
+  assert.ok(tiles({ late: true, looks: [look({ stage: 'late' })] }).includes('In the pool $15k at this read'));
 });
 
 test('what could not be read is said, and nothing is made of a record that is too short', () => {
@@ -203,7 +264,7 @@ test('what could not be read is said, and nothing is made of a record that is to
   // who made it, in each state
   const made = (over) => text(CARD.answers(doc(over))).split('Who made it')[1].split('Who bought first')[0];
   assert.ok(made({ maker: { w: 'MakerWalletAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', pools_before: 0, pulls_before: 0 } }).includes('A wallet, Make…AAAA . Its first pool on record.'));
-  assert.ok(made({ maker: { w: 'MakerWalletAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', pools_before: 3, pulls_before: 0 } }).includes('A wallet with 3 pools before this one.'));
+  assert.ok(made({ maker: { w: 'MakerWalletAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', pools_before: 3, pulls_before: 0 } }).includes('A wallet with 3 earlier pools on record.'));
   assert.ok(made({ maker: null, born: { route: 'curve' } }).includes('A launchpad, after its sale ended'));
   assert.ok(made({ maker: null, born: null }).includes("Couldn't be read"));
   // a wallet with more earlier pools than there is room to mark says how many more
@@ -231,11 +292,15 @@ test('the first hour stops where the money was taken out, and what happened is o
   // a reading at a time the card has no words for says what happened and leaves the time out
   assert.equal(stamp({ horizon: 'h99', class: 'standing', cause: null, money_ratio: 1 }), 'Still trading');
   // a file with no looks at all still draws
-  assert.ok(text(CARD.card({ name: 'BARE', dex: 'pumpswap', created_at: CREATED })).includes("Who can take the money out ? couldn't be read"));
+  assert.ok(text(CARD.card({ name: 'BARE', dex: 'pumpswap', created_at: CREATED })).includes("Who could take the money out couldn't be read. One wallet can take out ? couldn't be read In the pool ? not read First-hour peak – no price on record"));
+  // half taken out is said as half, and a pool CoinGecko dropped is said as that
+  assert.equal(stamp({ horizon: 'h6', class: 'pulled', cause: 'pulled', money_ratio: 0.4, pulls: { first_remove_min: 12 } }), 'Half or more of the money taken out within six hours');
+  assert.equal(stamp({ horizon: 'h24', class: 'delisted', cause: null, money_ratio: null }), 'Dropped from CoinGecko after a day');
+  assert.equal(stamp({ horizon: 'h24', class: 'unknown', cause: null, money_ratio: null }), "Couldn't be graded after a day");
   assert.equal(stamp({ horizon: 'h1', class: 'emptied', cause: 'pulled', money_ratio: 0 }), 'Money taken out within an hour');
   assert.equal(stamp({ horizon: 'h1', class: 'dumped', cause: null, money_ratio: 0.9 }), 'Price down 80% or more within an hour');
   assert.equal(stamp({ horizon: 'h6', class: 'standing', cause: null, money_ratio: 1.2 }), 'Still trading after six hours');
-  assert.equal(stamp({ horizon: 'h24', class: 'quiet', cause: null, money_ratio: 0.8 }), 'Trading had stopped after a day');
+  assert.equal(stamp({ horizon: 'h24', class: 'quiet', cause: null, money_ratio: 0.8 }), 'Gone quiet after a day');
   // a reading that was missed is no reading: the one before it stands
   assert.equal(text(CARD.stamp(doc({ outcomes: [{ horizon: 'h1', class: 'standing', money_ratio: 1 }, { horizon: 'h6', class: 'missed', money_ratio: null }] }))), 'Still trading after an hour');
 });

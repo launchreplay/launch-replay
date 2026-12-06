@@ -1,5 +1,5 @@
-// A launch's file, as a card: who can take the money out, who made the pool, who bought first, how launches read the
-// same way ended, the first hour's price, and what happened. One renderer, used by the build for the pages it writes
+// A launch's file, as a card: what the first look found in a sentence, three figures, how launches like it ended,
+// the first hour's price, and what happened. One renderer, used by the build for the pages it writes
 // and by the browser for a launch's own page, so the two can never say different things.
 // It takes a launch file (see site/build.mjs) and returns HTML. No network, no clock, no page.
 (function (root) {
@@ -7,12 +7,26 @@
   const N = (v) => Number(v).toLocaleString('en');
   const usd = (v) => (v === null || v === undefined ? 'not read' : v >= 1e6 ? `$${(v / 1e6).toFixed(1)}m` : v >= 10000 ? `$${Math.round(v / 1000)}k` : v >= 1000 ? `$${(v / 1000).toFixed(1)}k` : `$${Math.round(v)}`);
   const whole = (v) => `${Math.round(v * 100)}%`;
-  const share = (v) => (v > 0 && v < 0.005 ? 'under 1%' : whole(v));
+  const share = (v) => (v > 0 && v < 0.005 ? 'under 1%' : v >= 0.995 && v < 1 ? 'over 99%' : whole(v));
   const VENUES = { pumpswap: 'PumpSwap', 'meteora-damm-v2': 'Meteora DAMM v2', meteora: 'Meteora', raydium: 'Raydium', 'raydium-clmm': 'Raydium CLMM', orca: 'Orca' };
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const when = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`; };
   // The record of first-minute buyers has to hold this many earlier launches before "seen before" says anything.
   const RECORD_MIN = 50;
+  // The letter on a token's badge: the name's first whole character. An emoji is several code units, and half of one is a broken box.
+  const initial = (name) => {
+    const t = String(name || '?').trim() || '?';
+    try { if (typeof Intl !== 'undefined' && Intl.Segmenter) { for (const g of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(t)) return g.segment.toUpperCase(); } } catch { /* fall through */ }
+    return (Array.from(t)[0] ?? '?').toUpperCase();
+  };
+  const DEAD = ['emptied', 'pulled', 'dumped'];
+  // The reading a card speaks from: the latest one that was graded. A later reading that says nothing about the pool
+  // (CoinGecko dropped it, or it could not be graded) does not undo an earlier one that found the money gone.
+  const lastGraded = (d) => {
+    const g = (d.outcomes ?? []).filter((x) => x && x.class !== 'missed'), last = g[g.length - 1] ?? null;
+    if (last && ['delisted', 'unknown'].includes(last.class)) return [...g].reverse().find((x) => DEAD.includes(x.class)) ?? last;
+    return last;
+  };
 
   const row = (cls, glyph, q, a) => `<div class="fa"><span class="gl ${cls}" aria-hidden="true">${glyph}</span><dt>${q}</dt><dd>${a}</dd></div>`;
 
@@ -46,7 +60,7 @@
       // only drawn when it fits inside it.
       const pulls = m.pulls_before ?? 0, shown = Math.min(40, m.pools_before);
       const marks = pulls <= m.pools_before ? `<span class="marks" role="img" aria-label="${m.pools_before} earlier pools, money taken out of ${pulls}">${Array.from({ length: shown }, (_, i) => `<i${i < pulls ? ' class="x"' : ''}></i>`).join('')}${m.pools_before > shown ? `<em>+${m.pools_before - shown}</em>` : ''}</span>` : '';
-      return row(pulls ? 'bad' : 'unk', pulls ? '!' : '·', q, `A wallet with ${N(m.pools_before)} pool${m.pools_before === 1 ? '' : 's'} before this one${pulls ? `. It's on record taking money out of ${N(pulls)} pool${pulls === 1 ? '' : 's'}.` : '.'}${marks}`);
+      return row(pulls ? 'bad' : 'unk', pulls ? '!' : '·', q, `A wallet with ${N(m.pools_before)} earlier pool${m.pools_before === 1 ? '' : 's'} on record${pulls ? `. It's on record taking money out of ${N(pulls)} pool${pulls === 1 ? '' : 's'}.` : '.'}${marks}`);
     }
     if (d.born?.route === 'curve') return row('ok', '·', q, 'A launchpad, after its sale ended');
     return row('unk', '?', q, 'Couldn\'t be read');
@@ -70,11 +84,12 @@
   }
 
   // How launches that got the same first reading ended. Counts from the record, dead ones included.
+  const KIND = { pullable: 'where one wallet could take the money out', launchpad: 'that came off a launchpad sale', other: 'read the same way' };
   function launchesLikeIt(d) {
     const k = d.like;
     if (!k || !k.six_n || k.six_gone === null || k.six_gone === undefined) return '';
     const half = k.stop?.[1], timed = half !== null && half !== undefined && k.hour_n;
-    return row('unk', '≈', 'Launches read the same way', `${whole(k.six_gone)} of the ${N(k.six_n)} graded at six hours had lost their money.${timed ? ` Half of ${N(k.hour_n)} had stopped trading within ${half} minute${half === 1 ? '' : 's'} of the first look.` : ''}<span class="meter" aria-hidden="true"><i style="width:${Math.round(k.six_gone * 100)}%"></i></span>`);
+    return row('unk', '≈', `Launches ${KIND[d.kind] ?? KIND.other}`, `${whole(k.six_gone)} of the ${N(k.six_n)} graded at six hours had lost their money.${timed ? ` Half of ${N(k.hour_n)} had stopped trading within ${half} minute${half === 1 ? '' : 's'} of the first look.` : ''}<span class="meter" aria-hidden="true"><i style="width:${Math.round(k.six_gone * 100)}%"></i></span>`);
   }
 
   function answers(d, { like = true } = {}) {
@@ -97,7 +112,7 @@
   function hour(d) {
     const rows = (d.candles ?? []).find((c) => c.series === 'm1')?.rows ?? [];
     const t0 = Date.parse(d.created_at) / 1000, pm = pullMinute(d), cut = pm !== null && pm <= 60 ? pm : null;
-    const pts = rows.map((r) => [(r[0] - t0) / 60, Number(r[2])]).filter((p) => Number.isFinite(p[0]) && p[0] >= -1 && p[0] <= 61 && p[1] > 0 && (cut === null || p[0] < cut)).sort((a, b) => a[0] - b[0]);
+    const pts = rows.map((r) => [(r[0] - t0) / 60, Number(r[2])]).filter((p) => Number.isFinite(p[0]) && p[0] >= -1 && p[0] <= 61 && p[1] > 0 && (cut === null || p[0] + 1 <= cut)).sort((a, b) => a[0] - b[0]);
     if (pts.length < 3) return '';
     const W = 320, H = 96, top = 18, bot = 18, max = Math.max(...pts.map((p) => p[1]));
     const x = (m) => 2 + (Math.min(60, Math.max(0, m)) / 60) * (W - 4), y = (v) => H - bot - (v / max) * (H - top - bot);
@@ -117,18 +132,20 @@
   // What happened, as one line: the latest graded reading.
   const AT = { h1: 'an hour', h6: 'six hours', h24: 'a day', d3: 'three days', d7: 'a week' };
   function stamp(d) {
-    const o = (d.outcomes ?? []).filter((x) => x.class !== 'missed').slice(-1)[0] ?? null;
+    const o = lastGraded(d);
     if (!o) return d.late ? '' : '<p class="fstamp"><i></i>Too new to tell</p>';
     const span = AT[o.horizon] ?? null, within = span ? ` within ${span}` : '', after = span ? ` after ${span}` : '', pm = pullMinute(d), left = o.money_ratio;
     if (o.class === 'emptied' || o.class === 'pulled') {
-      if (o.cause === 'pulled' || o.class === 'pulled') return `<p class="fstamp dead"><i></i>Money taken out${pm !== null ? ` at minute ${Math.max(1, Math.round(pm))}` : within}</p>`;
+      if (o.class === 'pulled') return `<p class="fstamp dead"><i></i>Half or more of the money taken out${within}</p>`;
+      if (o.cause === 'pulled') return `<p class="fstamp dead"><i></i>Money taken out${pm !== null ? ` at minute ${Math.max(1, Math.round(pm))}` : within}</p>`;
       // Sold down is said only when the record says so. Otherwise the pool was emptied, and how is not known.
       if (o.cause === 'sold-out') return `<p class="fstamp dead"><i></i>${left !== null && left !== undefined && left >= 0.005 ? `Sold down to ${whole(left)} of its money` : 'Sold down to nothing'}${within}</p>`;
       return `<p class="fstamp dead"><i></i>The pool was emptied${within}</p>`;
     }
     if (o.class === 'dumped') return `<p class="fstamp dead"><i></i>Price down 80% or more${within}</p>`;
     if (o.class === 'standing') return `<p class="fstamp alive"><i></i>Still trading${after}</p>`;
-    if (o.class === 'quiet') return `<p class="fstamp"><i></i>Trading had stopped${after}</p>`;
+    if (o.class === 'quiet') return `<p class="fstamp"><i></i>Gone quiet${after}</p>`;
+    if (o.class === 'delisted') return `<p class="fstamp"><i></i>Dropped from CoinGecko${after}</p>`;
     return `<p class="fstamp"><i></i>Couldn't be graded${after}</p>`;
   }
 
@@ -143,23 +160,24 @@
     const l = lookOf(d), status = d.late ? l?.status : d.status;
     const call = status === 'flagged' ? (!d.late && typeof d.flagged_min === 'number' ? `Flagged at minute ${Math.max(1, Math.round(d.flagged_min))}` : 'Flagged')
       : status === 'passed' ? 'No red flags' : 'Couldn\'t check everything';
-    const o = (d.outcomes ?? []).filter((x) => x && x.class !== 'missed').slice(-1)[0] ?? null;
+    const o = lastGraded(d);
     if (!o) return { tone: status === 'flagged' ? 'warn' : status === 'passed' ? 'ok' : 'unk', text: call, call: null };
     const text = stamp(d).replace(/<[^>]+>/g, '');
-    const tone = ['emptied', 'pulled', 'dumped'].includes(o.class) ? 'dead' : status === 'flagged' ? 'warn' : o.class === 'standing' ? 'alive' : 'unk';
+    const tone = DEAD.includes(o.class) ? 'dead' : status === 'flagged' ? 'warn' : o.class === 'standing' ? 'alive' : 'unk';
     return { tone, text, call };
   }
 
   // The first hour's prices, cut where the money was taken out: the minute, its opening price and its close.
   // 1x is the first trade. A pool that opens far below its price prints a first minute of thousands of times; then 1x is
   // the price after that minute, so the multiples stay ones a reader can use. A launch's own page uses the same rule.
+  // The minute the money was taken out in is left out too: its last trade can come after the removal.
   // A minute with no trade has no candle, and the price stays where the last trade left it. `held` is the minute that
   // last price is known to have held to: the end of the hour, or the moment the candles were read if that came first.
   // It is null when the record does not say when it was read, and when the money was taken out inside the hour.
   function firstHour(d) {
     const series = (d.candles ?? []).find((c) => c.series === 'm1'), rows = series?.rows ?? [];
     const t0 = Date.parse(d.created_at) / 1000, pm = pullMinute(d), cut = pm !== null && pm <= 60 ? pm : null;
-    const pts = rows.map((r) => ({ m: (r[0] - t0) / 60, o: Number(r[1]), c: Number(r[2]) })).filter((p) => Number.isFinite(p.m) && p.m >= -1 && p.m <= 61 && p.o > 0 && p.c > 0 && (cut === null || p.m < cut)).sort((a, b) => a.m - b.m);
+    const pts = rows.map((r) => ({ m: (r[0] - t0) / 60, o: Number(r[1]), c: Number(r[2]) })).filter((p) => Number.isFinite(p.m) && p.m >= -1 && p.m <= 61 && p.o > 0 && p.c > 0 && (cut === null || p.m + 1 <= cut)).sort((a, b) => a.m - b.m);
     if (pts.length < 3) return null;
     const late = pts[0].c / pts[0].o > 20, base = late ? pts[0].c : pts[0].o;
     const read = Number.isFinite(series?.to) ? Math.min(60, (series.to - t0) / 60) : null, last = pts[pts.length - 1].m;
@@ -194,73 +212,90 @@
     const img = typeof d.image === 'string' && /^(https:\/\/(assets\.geckoterminal\.com|coin-images\.coingecko\.com)\/[\w\-./~]+|assets\/tok\/[\w.]+)$/.test(d.image) ? `<img class="ti" src="${esc(d.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '';
     const art = `<img class="fb-art" src="assets/img/art-${st.tone}-${1 + ((h >>> 3) % ART)}.webp" alt=""${eager ? '' : ' loading="lazy"'} decoding="async">`;
     return `<div class="fbanner" style="${vars}">${art}${line}
-      <div class="fb-top"><span class="av" aria-hidden="true">${esc(String(d.name || '?').trim().charAt(0).toUpperCase())}${img}</span><div class="fb-who">${why ? `<p class="fwhy">${esc(why)}</p>` : ''}<${tag} class="fname">${esc(d.name)}</${tag}><p class="fwhen">${esc(VENUES[d.dex] ?? d.dex ?? 'unknown venue')}, ${when(d.created_at)}</p></div></div>
+      <div class="fb-top"><span class="av" aria-hidden="true">${esc(initial(d.name))}${img}</span><div class="fb-who">${why ? `<p class="fwhy">${esc(why)}</p>` : ''}<${tag} class="fname"><bdi>${esc(d.name)}</bdi></${tag}><p class="fwhen">${esc(VENUES[d.dex] ?? d.dex ?? 'unknown venue')}, ${when(d.created_at)}</p></div></div>
       <div class="fb-bot"><p class="fchip"><i></i>${esc(st.text)}</p>${st.call ? `<p class="fcall">${esc(st.call)}</p>` : ''}</div></div>`;
   }
 
   const tile = (cls, label, value, sub = '') => `<div class="ft${cls ? ` ${cls}` : ''}"><dt>${label}</dt><dd>${value}${sub ? `<small>${sub}</small>` : ''}</dd></div>`;
 
-  // Six figures, from the first look: the money, the first hour's move, how much one wallet can take out, the maker's
-  // record, the first-minute buyers, and how many of those turn up first again and again. A figure that failed its
-  // check is drawn in red, whatever happened to the launch afterwards.
+  // What the first look found and what became of the launch, in a sentence or two of plain words. Every clause is a
+  // reading from the launch's file, and a clause whose reading is missing is left out. Nothing here is a judgement.
+  // A late read speaks of now; a launch read at the time speaks of then.
+  function story(d) {
+    const l = lookOf(d), c = l?.checks?.liquidity_pullable ?? null, note = String(c?.note ?? ''), late = !!d.late;
+    const o = late ? null : lastGraded(d), pm = pullMinute(d), dead = !!o && DEAD.includes(o.class);
+    const can = late ? 'can' : 'could', span = o ? AT[o.horizon] ?? null : null, within = span ? ` within ${span}` : '';
+    // what became of it, as the tail of a sentence
+    const ended = !dead ? '' : o.class === 'pulled' ? `half or more of it was taken out${within}`
+      : o.class === 'dumped' ? `the price fell 80% or more${within}`
+      : o.cause === 'pulled' ? `it was taken out${pm !== null ? ` at minute ${Math.max(1, Math.round(pm))}` : within}`
+      : o.cause === 'sold-out' ? `it was sold down to ${o.money_ratio !== null && o.money_ratio !== undefined && o.money_ratio >= 0.005 ? `${whole(o.money_ratio)} of its money` : 'nothing'}${within}` : `the pool was emptied${within}`;
+    const out = [];
+    if (!c || c.state === 'unread' || c.state === 'na') out.push(`Who ${can} take the money out couldn't be read${ended ? `, and ${ended}` : ''}.`);
+    else if (c.state === 'fail' && c.reason === 'liquidity-pulled') out.push(late ? 'Money has been taken out of this pool.' : `Money had already been taken out by the first look${ended && o.cause !== 'pulled' && o.class !== 'pulled' ? `, and ${ended}` : ''}.`);
+    else if (c.state === 'fail') {
+      const much = c.value === null || c.value === undefined ? 'most of the money' : c.value >= 0.995 ? 'all the money' : `${whole(c.value)} of the money`;
+      out.push(`One wallet ${can} take ${much} out${ended ? `, and ${ended}` : late ? ' of the pool' : ''}.`);
+    } else {
+      const why = /locked for good/.test(note) ? 'More than half of the money was locked in for good' : `No single wallet ${can} take the money out`;
+      out.push(`${why}${ended ? `, but ${ended}` : ''}.`);
+    }
+    // one more thing, the most telling the file holds: the maker's record, then the first buyers
+    const m = d.maker && typeof d.maker.w === 'string' ? d.maker : null, pools = m?.pools_before ?? null, pulls = m?.pulls_before ?? 0;
+    const eb = l?.checks?.early_buyers?.state, b = d.buyers ?? null;
+    const regulars = b && b.checked >= 4 && b.pools_in_record >= RECORD_MIN && b.seen_5 !== null && b.seen_5 !== undefined && b.seen_5 / b.checked >= 0.5;
+    const pl = (k, w) => `${N(k)} ${w}${k === 1 ? '' : 's'}`;
+    if (m && pulls > 0) out.push(pools >= pulls ? `The wallet that made it had ${pl(pools, 'earlier pool')} on record, and is on record taking money out of ${N(pulls)}.` : `The wallet that made it is on record taking money out of ${pl(pulls, 'earlier pool')}.`);
+    else if (eb === 'fail' && l.held !== null && l.held !== undefined) out.push(`First-minute buyers ${late ? 'hold' : 'held'} ${share(l.held)} of all the tokens.`);
+    else if (regulars) out.push(`${N(b.seen_5)} of its ${N(b.checked)} ${l && b.checked < l.early_buyers ? 'biggest ' : ''}first buyers had been first into five or more earlier launches.`);
+    else if (m && pools > 0) out.push(`The wallet that made it had ${pl(pools, 'earlier pool')} on record${m.pulls_before === 0 ? ', and isn\'t on record taking money out of any pool' : ''}.`);
+    else if (m && pools === 0) out.push('It\'s the first pool on record from the wallet that made it.');
+    else if (!m && d.born?.route === 'curve') out.push('It came off a launchpad sale.');
+    // nothing on the maker: say who bought, when that was read
+    else if (l && l.early_buyers > 0) out.push(`${pl(l.early_buyers, 'wallet')} bought in the first minute${l.held !== null && l.held !== undefined && eb === 'pass' ? ` and ${late ? 'hold' : 'held'} ${share(l.held)} of all the tokens` : ''}.`);
+    return `<p class="fsay">${out.join(' ')}</p>`;
+  }
+
+  // Three figures from the first look: how much one wallet can take out, the money, and the first hour's move.
+  // A figure that failed its check is drawn in red. One that passed is drawn in green only while the launch has not
+  // lost its money: a green "None" beside an emptied pool reads as a clean bill, and it is not one.
   function tiles(d) {
-    const l = lookOf(d), out = [];
-    out.push(l && l.money !== null && l.money !== undefined ? tile('', d.late ? 'In the pool at this read' : 'Pool at the first look', usd(l.money)) : tile('unk', 'In the pool', '?', 'not read'));
+    const l = lookOf(d), out = [], o = d.late ? null : lastGraded(d), ok = o && DEAD.includes(o.class) ? '' : 'ok';
+    // How much one wallet can take out. "None" is only said where the check says so: no wallet holds any of it.
+    const c = l?.checks?.liquidity_pullable ?? null, note = String(c?.note ?? '');
+    if (!c || c.state === 'unread' || c.state === 'na') out.push(tile('unk', 'One wallet can take out', '?', 'couldn\'t be read'));
+    else if (c.state === 'fail' && c.reason === 'liquidity-pulled') out.push(tile('bad', 'Taken out by this look', c.value > 0 ? usd(c.value) : 'Some', 'of the pool\'s money'));
+    else if (c.state === 'fail') out.push(tile('bad', 'One wallet can take out', c.value !== null && c.value !== undefined ? whole(c.value) : 'Most', 'of the money'));
+    else if (/A program made the pool/.test(note)) out.push(tile(ok, 'One wallet can take out', 'None', d.born?.route === 'curve' ? 'a launchpad made the pool' : 'a program made the pool'));
+    else if (/No liquidity tokens exist/.test(note)) out.push(tile(ok, 'One wallet can take out', 'None', 'no liquidity tokens exist'));
+    else out.push(tile(ok, 'One wallet can take out', 'Under half', /locked for good/.test(note) ? 'the rest is locked for good' : 'of the money'));
+    out.push(l && l.money !== null && l.money !== undefined ? tile('', 'In the pool', usd(l.money), d.late ? 'at this read' : 'at the first look') : tile('unk', 'In the pool', '?', 'not read'));
 
     const fh = firstHour(d);
     if (fh) {
-      const where = [fh.late ? '1x is the price after minute one' : fh.from > 1.5 ? `from minute ${Math.round(fh.from)}, the first on record` : '', fh.cut !== null ? `before minute ${Math.round(fh.cut)}` : ''].filter(Boolean).join(', ');
+      const where = [fh.late ? '1x is the price after minute 1' : fh.from > 1.5 ? `from minute ${Math.round(fh.from)}, the first on record` : '', fh.cut !== null ? `before minute ${Math.round(fh.cut)}` : ''].filter(Boolean).join(', ');
       out.push(tile('', 'First-hour peak', times(fh.peak), where));
-    } else out.push(tile('unk', 'Its first hour', '–', 'no price on record'));
+    } else out.push(tile('unk', 'First-hour peak', '–', 'no price on record'));
 
-    // How much one wallet can take out. "None" is only said where the check says so: no wallet holds any of it.
-    const c = l?.checks?.liquidity_pullable ?? null, note = String(c?.note ?? '');
-    if (!c || c.state === 'unread' || c.state === 'na') out.push(tile('unk', 'Who can take the money out', '?', 'couldn\'t be read'));
-    else if (c.state === 'fail' && c.reason === 'liquidity-pulled') out.push(tile('bad', 'Taken out by this look', c.value > 0 ? usd(c.value) : 'Some', 'of the pool\'s money'));
-    else if (c.state === 'fail') out.push(tile('bad', 'One wallet can take out', c.value !== null && c.value !== undefined ? whole(c.value) : 'Most', 'of the money'));
-    else if (/A program made the pool/.test(note)) out.push(tile('ok', 'One wallet can take out', 'None', d.born?.route === 'curve' ? 'the launchpad made the pool' : 'a program made the pool'));
-    else if (/No liquidity tokens exist/.test(note)) out.push(tile('ok', 'One wallet can take out', 'None', 'no liquidity tokens exist'));
-    else out.push(tile('ok', 'One wallet can take out', 'Under half', /locked for good/.test(note) ? 'the rest is locked for good' : 'of the money'));
-
-    // The maker's record: pools it made before this one, and pools it is on record taking money out of. Two counts,
-    // and the second is not a part of the first.
-    const m = d.maker && typeof d.maker.w === 'string' ? d.maker : null;
-    if (m && m.pools_before > 0) {
-      const pulls = m.pulls_before;
-      out.push(tile(pulls ? 'bad' : '', 'Maker\'s earlier pools', N(m.pools_before), pulls === null || pulls === undefined ? 'on record' : pulls ? `took money out of ${N(pulls)}` : 'took money out of none'));
-    } else if (m && m.pools_before === 0) out.push(tile('', 'Maker', 'New', 'first pool on record'));
-    else if (m) out.push(tile('unk', 'Maker', 'A wallet', 'no record read'));
-    else if (d.born?.route === 'curve') out.push(tile('', 'Made by', 'Launchpad', 'after its sale ended'));
-    else out.push(tile('unk', 'Maker', '?', 'couldn\'t be read'));
-
-    // First-minute buyers. For a token that came off a launchpad sale they include the sale's first minute.
-    const read = l && l.early_buyers !== null && l.early_buyers !== undefined, eb = l?.checks?.early_buyers?.state;
-    const held = read && l.held !== null && l.held !== undefined && ['pass', 'fail'].includes(eb) ? `${d.late ? 'hold' : 'held'} ${share(l.held)} of the tokens` : '';
-    const label = d.born?.route === 'curve' ? 'First-minute buyers, sale and pool' : 'First-minute buyers';
-    out.push(read ? tile(eb === 'fail' ? 'bad' : '', label, `${N(l.early_buyers)}`, l.early_buyers === 0 ? 'nobody' : `wallet${l.early_buyers === 1 ? '' : 's'}${held ? `, ${held}` : ''}`) : tile('unk', label, '?', 'couldn\'t be read'));
-
-    const b = d.buyers ?? null, counted = read && l.early_buyers > 0 && b && b.checked > 0 && b.seen_5 !== null && b.seen_5 !== undefined;
-    if (!counted) out.push(tile('unk', 'Repeat first buyers', '–', 'not read'));
-    else if (!(b.pools_in_record >= RECORD_MIN)) out.push(tile('unk', 'Repeat first buyers', '–', 'record too short to say'));
-    else out.push(tile('', 'Repeat first buyers', `${N(b.seen_5)} of ${N(b.checked)}`, `${b.checked < l.early_buyers ? 'biggest, ' : ''}first into 5 or more earlier launches`));
     return `<dl class="ftiles">${out.join('')}</dl>`;
   }
 
-  // How launches read the same way ended, in one line under the tiles.
+  // How the launches that got the same first reading ended, in one line under the figures. The share is of the ones
+  // old enough to have been graded at six hours, and the line says so.
   function likeLine(d) {
     const k = d.like;
     if (!k || !k.six_n || k.six_gone === null || k.six_gone === undefined) return '';
-    return `<p class="flike"><b>${whole(k.six_gone)}</b> of ${N(k.six_n)} launches read the same way had lost their money by six hours.</p>`;
+    return `<p class="flike">Of the ${N(k.six_n)} graded launches ${KIND[d.kind] ?? KIND.other}, <b>${whole(k.six_gone)}</b> had lost their money by six hours.</p>`;
   }
 
-  // The whole card. With `href` the card is one link to the launch's own page, named by the launch and where it
-  // stands. `why` says why this launch is shown.
+  // The whole card. With `href` the card opens the launch's own page: one link, named for the launch, that covers
+  // the card, so the sentence and the figures stay text a screen reader reads. `why` says why this launch is shown.
   // eager: for a card at the top of a page, whose picture should not wait to be scrolled to.
   function card(d, { href = null, tag = 'h3', why = null, eager = false } = {}) {
-    const st = standing(d), inner = `${banner(d, st, tag, why, eager)}${tiles(d)}${likeLine(d)}${href ? '<p class="fgo"><span>Open this launch</span></p>' : ''}`;
-    const name = `${d.name ?? 'A launch'}: ${st.text}${st.call ? `. ${st.call}` : ''}. Open this launch`;
-    return href ? `<a class="file tone-${st.tone}" href="${esc(href)}" aria-label="${esc(name)}">${inner}</a>` : `<article class="file tone-${st.tone}">${inner}</article>`;
+    const st = standing(d), inner = `${banner(d, st, tag, why, eager)}${story(d)}${tiles(d)}${likeLine(d)}`;
+    const go = href ? `<p class="fgo"><a href="${esc(href)}">Open this launch<span class="vh">: ${esc(d.name ?? 'unnamed')}</span></a></p>` : '';
+    return `<article class="file tone-${st.tone}${href ? ' linked' : ''}">${inner}${go}</article>`;
   }
 
-  root.LR_CARD = { answers, hour, stamp, card, tiles, firstHour, pullMinute, times };
+  root.LR_CARD = { answers, hour, stamp, card, tiles, story, firstHour, pullMinute, times, initial };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -90,6 +90,8 @@ export function createSite({ dir, late, cfg, now = Date.now, log = () => {}, cal
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { ...head, Allow: 'GET, HEAD' }); res.end(); return; }
       const url = new URL(req.url, 'http://site');
       if (url.pathname === '/api/look') {
+        // Asking whether the question exists must not start a read.
+        if (req.method === 'HEAD') { res.writeHead(200, { ...head, 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }); res.end(); return; }
         const named = callerHeader ? String(req.headers[callerHeader.toLowerCase()] ?? '').split(',').pop().trim() : '';
         const [status, body] = look(url.searchParams.get('a') ?? '', named || req.socket?.remoteAddress || 'unknown');
         json(status, body);

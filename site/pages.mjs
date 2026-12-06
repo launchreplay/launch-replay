@@ -41,7 +41,7 @@ export function outcomeWords(o) {
   if (c === 'pulled') return { cls: 'dead', text: 'Half the money pulled out', small: at };
   if (c === 'dumped') return { cls: 'dead', text: 'Price down 80% or more', small: at };
   if (c === 'delisted') return { cls: 'quiet', text: 'Dropped from CoinGecko', small: at };
-  if (c === 'quiet') return { cls: 'quiet', text: kept ?? 'Gone quiet', small: `${at} · trading has stopped` };
+  if (c === 'quiet') return { cls: 'quiet', text: kept ?? 'Gone quiet', small: `${at} · under five trades in the last hour` };
   if (c === 'standing') return { cls: 'alive', text: kept ?? 'Still trading', small: `${at} · still trading` };
   if (c === 'unknown') return { cls: 'wait', text: 'Couldn\'t grade', small: at };
   return { cls: 'wait', text: 'Not graded', small: at };
@@ -117,7 +117,7 @@ const outCell = (r) => { const o = outcomeWords(r.o); return `<span class="out $
 // Which token pictures may be shown is decided in one place, for the build and for a late read alike.
 export { safeTokenImage };
 // The round badge for a token: its first letter, with its picture over it when there is one.
-export const avatar = (name, img) => `<span class="av">${esc(String(name || '?').trim().charAt(0).toUpperCase())}${img ? `<img class="ti" src="${esc(img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</span>`;
+export const avatar = (name, img) => `<span class="av">${esc(CARD.initial(name))}${img ? `<img class="ti" src="${esc(img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ''}</span>`;
 // The first hour's price as a small line. The row carries heights and one ratio, never a price.
 const timesX = (k) => (k < 0.01 ? 'under 0.01x' : `${k.toFixed(k >= 10 ? 0 : k >= 1 ? 1 : 2)}x`);
 const sparkCell = (q) => {
@@ -128,15 +128,15 @@ const sparkCell = (q) => {
 };
 // `brief` is the landing page's row: the name, the first hour, what happened and the call. The money and the first
 // buyers' share are one click away, on the launch's own page and on the full list.
-export const launchRow = (r, limit, hidden = false) => `<a class="lrow" href="launch.html?p=${esc(r.p)}" data-s="${esc(r.g ?? r.s)}"${hidden ? ' hidden' : ''}>
-  <span class="tok">${avatar(r.n, r.i)}<span><span class="nm">${esc(r.n)}</span><br><span class="meta">${when(r.c)}${r.x > 1 ? ` · 1 of ${r.x} with this name` : ''}</span></span></span>
+export const launchRow = (r, limit, hidden = false) => `<${r.np ? 'div class="lrow nolink"' : `a class="lrow" href="launch.html?p=${esc(r.p)}"`} data-s="${esc(r.g ?? r.s)}"${hidden ? ' hidden' : ''}>
+  <span class="tok">${avatar(r.n, r.i)}<span><span class="nm"><bdi>${esc(r.n)}</bdi></span><br><span class="meta">${when(r.c)}${r.x > 1 ? ` · 1 of ${r.x} with this name` : ''}${r.np ? ' · its page is no longer kept' : ''}</span></span></span>
   ${sparkCell(r.q)}
   <span class="money"><small class="lbl">In the pool</small>${usd(r.m)}</span>
   ${ebCell(r, limit)}
   ${outCell(r)}
   <span class="call">${callCell(r)}</span>
-  <span class="chev" aria-hidden="true">›</span>
-</a>`;
+  ${r.np ? '' : '<span class="chev" aria-hidden="true">›</span>'}
+</${r.np ? 'div' : 'a'}>`;
 
 // Every pool CoinGecko listed in the last three hours, one square each, grouped by what became of it. The count is
 // the point, so it is the heading. Colour is not the only thing telling the groups apart: a launch with no red
@@ -182,16 +182,19 @@ ${groups.map(([cls, k, label, why]) => `          <li><b>${n(k)}</b><i class="${
     </section>`;
 }
 
-export function aboutChecks(cfg) {
+// `bigCoin`: whether any launch on the site was read by a version of the checks that has the big-coin half of the
+// copy check. The text says what was applied to what is shown, never more.
+const NUM_WORDS = { 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six', 7: 'seven', 8: 'eight', 9: 'nine', 10: 'ten' };
+export function aboutChecks(cfg, { bigCoin = true } = {}) {
   const s = cfg.screener, p = (v) => `${Math.round(v * 100)}%`;
   return [
-    ['Can someone take the money out of the pool?', `Fails if one wallet can take out ${p(s.lpHeldMaxShare)} or more of the pool's money, or already has.`, 'Solana: pool account, positions · CoinGecko: money in and out of the pool'],
+    ['Can someone take the money out of the pool?', `Fails if one wallet can take out ${p(s.lpHeldMaxShare)} or more of the pool's money. Also fails if the wallet that made the pool has already taken some out, or if ${p(s.lpHeldMaxShare)} or more is already gone.`, 'Solana: pool account, positions · CoinGecko: money in and out of the pool'],
     ['Did one wallet buy up the launchpad sale?', `Some tokens sell on a launchpad before they trade freely. Fails if one wallet came out of that sale with ${p(s.curveWalletMaxShare)} or more of all the tokens.`, 'CoinGecko: trades during the launchpad sale'],
     ['Are the first buyers one group?', 'Fails if several of the first buyers got their money from the same wallet.', 'Solana: first transaction of each wallet'],
-    ['Is it a copy?', `Fails if another token launched under the same name in the last day, or uses the name and ticker of one of the ${cfg.listedNames?.top ?? 250} biggest coins but CoinGecko doesn't list it as that coin.`, 'CoinGecko: new pools list, biggest coins by market value · Launch Replay\'s own record'],
+    ['Is it a copy?', `Fails if another token launched under the same name in the day before.${bigCoin ? ` Also fails if it uses the name and ticker of one of the ${cfg.listedNames?.top ?? 250} biggest coins but CoinGecko doesn't list it as that coin.` : ` From checks ${cfg.listedNames?.since ?? 'v0.11'} on, it also fails a token that uses the name and ticker of one of the ${cfg.listedNames?.top ?? 250} biggest coins. No launch on this site was read with that rule yet.`}`, 'CoinGecko: new pools list, biggest coins by market value · Launch Replay\'s own record'],
     ['Do the early buyers hold too much?', `Fails if first-minute buyers still hold more than ${p(s.earlyBuyersMaxShare)} of all the tokens.`, 'CoinGecko: first-minute trades · Solana: balances'],
     ['Did the creator buy their own launch?', 'Fails if the creator bought in the first minute.', 'CoinGecko: token info, first-minute trades'],
-    ['Did a batch of wallets buy the same amount?', 'Fails if five or more wallets bought the exact same amount.', 'CoinGecko: first-minute trades'],
+    ['Did a batch of wallets buy the same amount?', `Fails if ${NUM_WORDS[s.lotMinWallets] ?? s.lotMinWallets} or more wallets bought the same amount, to three figures, and those buys were ${p(s.lotMinVolumeShare)} or more of the first minute's buying.`, 'CoinGecko: first-minute trades'],
     ['Can more tokens be minted, or wallets frozen?', 'Fails if either is still possible.', 'Solana: token account'],
     ['Is there real money in the pool?', `Fails under ${usd(cfg.floorUsd)} if a wallet made the pool, or ${usd(cfg.graduateFloorUsd ?? 1000).replace('.0k', 'k')} if it came from a launchpad sale.`, 'CoinGecko: pool balances'],
   ];
@@ -208,23 +211,29 @@ const CAVEAT = '<p class="caveat">Not a buy signal. Most new tokens lose their m
 
 // What the whole record shows, as a few counted statements. A statement is only made on 30 launches or more, and
 // each one carries its count. Misses are said beside the hits.
-function claimsSection(c, ctx) {
+// led: the opening has already said the first one (how many had lost their money), so it is not said twice. Then
+// the list ends with the ones still trading, and the count of what became of the rest.
+function claimsSection(c, ctx, { led = false } = {}) {
   if (!c) return '';
   const inTen = (k, of) => { const t = Math.round((k / of) * 10); return t >= 1 && t <= 9 ? `${t}<small>in 10</small>` : `${pct(k / of)}`; };
   const was = (k) => (k === 1 ? 'was' : 'were');
   const items = [];
-  if (c.six_n >= 30) items.push([inTen(c.six_gone, c.six_n), 'had lost their money six hours after the pool opened.',
+  if (c.six_n >= 30 && !led) items.push([inTen(c.six_gone, c.six_n), 'had lost their money six hours after the pool opened.',
     `${n(c.six_gone)} of the ${n(c.six_n)} launches old enough to grade. ${n(c.six_standing)} ${was(c.six_standing)} still trading.`]);
   if (c.six_gone >= 30) {
     // What is left after the pulls: sold down, or emptied in a way the record cannot tell apart.
     const other = c.six_gone - c.six_taken - c.six_sold;
-    items.push([inTen(c.six_taken, c.six_gone), 'of those had the money taken out by someone.',
+    items.push([`${Math.round((c.six_taken / c.six_gone) * 100)}<small>%</small>`, led ? 'of the launches that lost their money had it taken out by someone.' : 'of those had the money taken out by someone.',
       `${n(c.six_taken)} of ${n(c.six_gone)}. ${n(c.six_sold)} ${was(c.six_sold)} sold down${other > 0 ? `, and for ${n(other)} the record can't tell which` : ''}.`]);
   }
   if (c.flagged_first >= 30 && c.lead_median !== null) {
     const m = Math.max(1, Math.round(c.lead_median)), flaggedShare = c.launches ? c.flagged_any / c.launches : 0;
     items.push([`${m}<small>minute${m === 1 ? '' : 's'}</small>`, 'is how far ahead the flag came, at the median, when the money was taken out.',
-      `A flag came first in ${n(c.flagged_first)} of ${n(c.timed)}. ${n(c.not_flagged_in_time)} ${c.not_flagged_in_time === 1 ? 'wasn\'t' : 'weren\'t'} flagged in time.${c.untimed ? ` In ${n(c.untimed)} more, money had started leaving before the first look, so ${c.untimed === 1 ? 'it isn\'t' : 'they aren\'t'} timed.` : ''}${flaggedShare >= 0.5 ? ` ${flaggedShare >= 0.9 ? 'Nearly every launch gets' : 'Most launches get'} a flag at some point, so a flag alone says little. What it says is in each launch's file.` : ''}`]);
+      `A flag came first in ${n(c.flagged_first)} of ${n(c.timed)}. ${n(c.not_flagged_in_time)} ${c.not_flagged_in_time === 1 ? 'wasn\'t' : 'weren\'t'} flagged in time.${c.untimed ? ` In ${n(c.untimed)} more, money had started leaving before the first look, so ${c.untimed === 1 ? 'it isn\'t' : 'they aren\'t'} timed.` : ''}${c.late_looks ? ` ${n(c.late_looks)} more whose money was taken out ${c.late_looks === 1 ? 'was' : 'were'} first read more than ten minutes in, and ${c.late_looks === 1 ? 'is' : 'are'} left out.` : ''}${flaggedShare >= 0.5 ? ` ${flaggedShare >= 0.9 ? 'Nearly every launch gets' : 'Most launches get'} flagged (${n(c.flagged_any)} of ${n(c.launches)}), so read what a flag says: each launch's page gives the reason.` : ''}`]);
+  }
+  if (led && c.six_n >= 30) {
+    const rest = [c.six_quiet ? `${n(c.six_quiet)} more had gone quiet (under five trades in the last hour) without being emptied` : '', c.six_dumped ? `${n(c.six_dumped)} had fallen 80% or more in price` : ''].filter(Boolean).join(', and ');
+    items.push([`${n(c.six_standing)}`, `${was(c.six_standing)} still trading six hours after the pool opened.`, `${n(c.six_standing)} of ${n(c.six_n)}.${rest ? ` ${rest.replace(/^./, (ch) => ch.toUpperCase())}.` : ''}`]);
   }
   if (!items.length) return '';
   return `<section class="claims-sec" id="record">
@@ -241,14 +250,16 @@ function gapSection(g) {
   if (!g || g.in_first_hour < 30 || g.look_median === null || g.start_median === null) return '';
   const per = g.per_minute, max = Math.max(...per, 1), W = 610, H = 200;
   const bars = per.map((v, m) => `<rect class="gbar${m < Math.floor(g.look_median) ? ' before' : ''}" x="${(m * 10 + 1).toFixed(1)}" y="${(H - (v / max) * H).toFixed(1)}" width="8" height="${((v / max) * H).toFixed(1)}"><title>Minute ${m}: ${v} pool${v === 1 ? '' : 's'}</title></rect>`).join('');
-  const lookAt = ((g.look_median * 10) / W) * 100, half = Math.max(1, Math.round(g.start_median));
+  const lookAt = ((g.look_median * 10) / W) * 100, half = Math.max(1, Math.ceil(g.start_median));
   // The heading is a claim, so it is only made when the count carries it: most of the launches that stopped had not fallen first.
-  const nowarn = g.stopped_n >= 30 && g.stopped_above !== null && g.stopped_above !== undefined && g.stopped_above >= 0.5;
+  // It is made on the lower of two counts: with the minute the money left in, and without it.
+  const low = g.stopped_with_minute ?? null;
+  const nowarn = g.stopped_n >= 30 && g.stopped_above !== null && g.stopped_above !== undefined && g.stopped_above >= 0.5 && (!low || low.share === null || low.share >= 0.5);
   return `<section class="gap-sec">
       <div>
         <h2>${nowarn ? 'The price doesn\'t warn you.' : 'When the money starts to leave'}</h2>
         <p class="lede">Who can take the money out of a pool is on Solana from its first minute. In half of the launches where it was taken out, the first of it left within ${half} minute${half === 1 ? '' : 's'}.</p>
-        ${nowarn ? `<p class="pull">${n(g.stopped_n)} launches that one wallet could empty stopped trading inside their first hour. In ${pct(g.stopped_above)} of them the last trade was at or above the price at the first look. Trades in a pool that had already been emptied aren't counted.</p>` : ''}
+        ${nowarn ? `<p class="pull">${n(g.stopped_n)} launches that one wallet could empty stopped trading inside their first hour.${g.stopped_pulled ? ` In at least ${n(g.stopped_pulled)} of them the money was taken out inside that hour.` : ''} In ${pct(g.stopped_above)} of the ${n(g.stopped_n)}, the last price was at or above the price at the first look.</p><p class="fignote">Where the money left after the first look, the last price is the last trade before the minute it left: a price in an emptied pool means nothing. Prices are by the minute, so a fall in the seconds before the money left wouldn't show.${low && low.share !== null ? ` With that minute counted as well, the share is ${pct(low.share)} (${n(low.k)} of ${n(low.n)}).` : ''}</p>` : ''}
       </div>
       <figure class="figure gapfig">
         <h3>When the money started to leave</h3>
@@ -264,33 +275,38 @@ function gapSection(g) {
 }
 
 // The landing page: what this is, one launch's file, what the record shows, and the newest launches that got through.
-export function landingPage({ board, picks = [], hero = null, tail, checks, claims = null, gap = null, ctx }) {
+export function landingPage({ board, picks = [], hero = null, tail, checks, claims = null, gap = null, read = null, ctx }) {
+  // The opening line is a count from the record, and it is only made on 30 graded launches or more.
+  const tenths = claims && claims.six_n >= 30 ? Math.round((claims.six_gone / claims.six_n) * 10) : null;
+  const lead = tenths === null ? null : tenths >= 1 && tenths <= 9 ? `${tenths} in 10` : pct(claims.six_gone / claims.six_n);
+  const floors = `Pools that open with ${usd(ctx.cfg.floorUsd)} or more are checked, and so are PumpSwap pools that come from a launchpad sale with ${usd(ctx.cfg.graduateFloorUsd ?? 1000).replace('.0k', 'k')} or more.`;
   return `  <main class="view" id="home">
     <section class="hero${hero ? '' : ' solo'}">
       <div class="hero-art" aria-hidden="true"><img class="art-d" src="assets/img/hero-dark.webp" alt="" loading="lazy" decoding="async"><img class="art-l" src="assets/img/hero-light.webp" alt="" loading="lazy" decoding="async"></div>
       <div>
         <h1><span class="rl"><span>The record on</span></span><span class="rl"><span>new Solana tokens.</span></span></h1>
-        <p class="sub fade" style="--d: 0.3s">Who made it, what that wallet made before, who bought first, and how it ended. Pools that open with ${usd(ctx.cfg.floorUsd)} or more, and PumpSwap pools that come from a launchpad sale with ${usd(ctx.cfg.graduateFloorUsd ?? 1000).replace('.0k', 'k')} or more, are read two minutes in, kept, and checked again.</p>
+        ${lead ? `<p class="sub fade" style="--d: 0.3s"><b>${lead} had lost their money</b> six hours after the pool opened. That's ${n(claims.six_gone)} of the ${n(claims.six_n)} launches old enough to grade.</p>` : '<p class="sub fade" style="--d: 0.3s">Pools that open with real money in them are read two minutes in, kept, and checked again.</p>'}
+        <p class="ask fade" style="--d: 0.36s">Paste a token to see who made it, what that wallet made before, who bought first, and how it ended.</p>
         <form class="lookup fade" id="lookup" style="--d: 0.42s"><input id="lookupinput" type="text" aria-label="Token or pool address" autocomplete="off" spellcheck="false" placeholder="Paste a token address"><button class="btn" type="submit">Look it up</button></form>
         <p class="lookup-note fade" id="lookup-note" role="status" style="--d: 0.5s">Not a buy signal. Most new tokens lose their money, flagged or not.</p>
         <p class="or fade" style="--d: 0.56s">Or start with <a href="#latest">a launch from the last 24 hours</a>.</p>
       </div>
-      ${hero ? `<div class="hero-file fade" style="--d: 0.5s">${CARD.card(hero, { href: `launch.html?p=${hero.pool}`, tag: 'h2', why: 'One launch, as an example', eager: true })}</div>` : ''}
+      ${hero ? `<div class="hero-file fade" style="--d: 0.5s">${CARD.card(hero, { href: `launch.html?p=${hero.pool}`, tag: 'h2', why: 'A clear case, picked as an example', eager: true })}</div>` : ''}
     </section>
+
+    ${claimsSection(claims, ctx, { led: !!lead })}
 
     <section id="latest">
       <div class="picks-head">
         <h2>Start with one of these</h2>
-        <a class="btn quiet" href="launches.html">See all ${n(board.checked)} launches</a>
       </div>
-      <p class="what">Picked from the last 24 hours. <b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches got through in the last 24 hours. Nothing failed, and at least half the money was still there at the second look.</p>
-      ${CAVEAT}
+${picks.length ? `      <p class="what">${picks.length === 1 ? 'One launch' : `${NUM_WORDS[picks.length]?.replace(/^./, (c) => c.toUpperCase()) ?? picks.length} launches`} from the last 24 hours. Each card says why it was picked.${picks.length > 1 ? '<span class="swipe"> Swipe sideways for the next.</span>' : ''}</p>` : ''}
       ${picks.length ? `<div class="files" id="picks">
 ${picks.map((p) => CARD.card(p.doc, { href: `launch.html?p=${p.doc.pool}`, why: p.why })).join('\n')}
       </div>` : '<p class="empty">No launches in the last 24 hours.</p>'}
+      <p class="more"><a class="btn quiet" href="launches.html">See all ${n(board.checked)} launches</a></p>
+      <p class="what small"><b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches got through in the last 24 hours: nothing failed, and at least half the money was still there at the second look. That isn't a pass.</p>
     </section>
-
-    ${claimsSection(claims, ctx)}
 
     ${gapSection(gap)}
 
@@ -300,7 +316,7 @@ ${picks.map((p) => CARD.card(p.doc, { href: `launch.html?p=${p.doc.pool}`, why: 
         <ol class="steps">
 ${checks.map(([q, a, src]) => `          <li><span class="dotk">?</span><span><b class="whatk">${esc(q)}</b><br>${esc(a)}<br><code>${esc(src)}</code></span></li>`).join('\n')}
         </ol>
-        <p class="credit">A check that can't be read never counts as clean. Market data: ${CG}.</p>
+        <p class="credit">A check that can't be read never counts as clean. ${floors}${read ? ` ${read}` : ''} Market data: ${CG}.</p>
       </div>
     </details>
 
@@ -333,7 +349,7 @@ export function boardPage({ board, rows, shownFlagged, ctx }) {
         <button class="chip" type="button" data-f="unjudged" aria-pressed="false">Second look missed<span>${n(board.unjudged)}</span></button>` : ''}
         <button class="chip" type="button" data-f="flagged" aria-pressed="false">${CALLS.flagged}<span>${n(board.flagged)}</span></button>
       </div>
-      <p class="keynote"><b>Got through</b> means no check failed, and at least ${pct(board.keep)} of the money was left at the second look.${board.through ? ` ${n(board.through_passed)} had no red flags. ${n(board.through_unknown)} couldn't be fully checked.` : ''}</p>
+      <p class="keynote"><b>Got through</b> means no check failed, and at least ${pct(board.keep)} of the money was left at the second look.${board.through ? ` ${n(board.through_passed)} had no red flags. ${n(board.through_unknown)} couldn't be fully checked.` : ''}${board.later?.n >= 30 ? ` It isn't a pass: of the ${n(board.later.n)} on record that got through and have been graded at six hours, ${n(board.later.standing)} ${board.later.standing === 1 ? 'was' : 'were'} still trading, ${n(board.later.lost)} had lost their money or 80% of their price, and ${n(board.later.quiet)} had gone quiet.` : ''}</p>
       ${callKey()}
       <div class="board">
         <div id="rows">
@@ -352,6 +368,7 @@ export function launchShell() {
   return `  <main class="view" id="launch">
     <a class="back" href="index.html">← Back to launches</a>
     <p class="lede" id="launch-wait" role="status">Loading this launch…</p>
+    <noscript><p class="caveat">A launch's page is drawn by a script, and scripts are off in this browser. The <a href="launches.html">list of launches</a> and the <a href="report-card.html">report card</a> work without one.</p></noscript>
   </main>`;
 }
 
@@ -366,7 +383,7 @@ const rateBar = (label, t, cls) => {
   const w = Math.max(0.6, s.rate * 100);
   return `<div class="cmp-row"><div class="cmp-name"><b>${label}</b><span>${n(s.k)} of ${n(s.n)} still standing${rest ? ` · ${rest}` : ''}</span></div>
           <div class="cmp-track"><div class="cmp-fill ${cls}" style="width:${w.toFixed(1)}%"></div><div class="cmp-ci" style="left:${(s.lo * 100).toFixed(1)}%; width:${((s.hi - s.lo) * 100).toFixed(1)}%"></div><div class="cmp-val" style="left:${Math.min(78, Math.max(w, s.hi * 100)).toFixed(1)}%">${pct(s.rate)}</div></div>
-          <p class="cmp-note">Could be anywhere from ${pct(s.lo)} to ${pct(s.hi)}</p></div>`;
+          <p class="cmp-note">Likely between ${pct(s.lo)} and ${pct(s.hi)}</p></div>`;
 };
 const CHECK_TITLES = {
   liquidity_pullable: 'Someone can take the money out of the pool', curve_holders: 'One wallet bought up the launchpad sale', linked_buyers: 'The first buyers are one group', copy: 'It copies an earlier name',
@@ -403,7 +420,7 @@ function endings(card) {
       <p class="fsub">All ${n(g)} graded launches.</p>
       <div class="funnel">${parts.map((x) => `<i style="flex:${x.v}; background:${x.color}" title="${x.label}: ${x.v}"></i>`).join('')}</div>
       <div class="funnel-key">${parts.map((x) => `<span><i style="background:${x.color}"></i>${x.label} <b>${n(x.v)}</b></span>`).join('')}</div>
-      ${pulls?.n ? `<p class="fignote big">In ${n(pulls.n)}, someone took out half or more of the money.${med !== null && pulls.timed ? ` Of the ${n(pulls.timed)} with a known time, half came within ${Math.round(med)} minutes.` : ''}${maker?.n ? ` The pool's creator did it in ${n(maker.k)} of the ${n(maker.n)} that could be traced.` : ''}</p>` : ''}
+      ${pulls?.n ? `<p class="fignote big">In ${n(pulls.n)}, someone took out half or more of the money.${med !== null && pulls.timed ? ` Of the ${n(pulls.timed)} with a known time, half came within ${Math.ceil(med)} minutes.` : ''}${maker?.n ? ` The pool's creator did it in ${n(maker.k)} of the ${n(maker.n)} that could be traced.` : ''}</p>` : ''}
     </section>`;
 }
 function standardRows(card) {
@@ -436,7 +453,7 @@ export function reportPage({ card, newest, others, recent, ctx }) {
         ${rateBar(CALLS.passed, c.by_result?.passed, 'ok')}
         ${rateBar('All launches', c.all, 'all')}
       </div>
-      <p class="fignote"><b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These rules were set before anything was graded.${c.left_out?.late_first_looks?.n ? ` ${n(c.left_out.late_first_looks.n)} launch${c.left_out.late_first_looks.n === 1 ? ' reached late isn\'t' : 'es reached late aren\'t'} counted.` : ''}</p>
+      <p class="fignote"><b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These thresholds were set before anything was graded and haven't changed.${c.left_out?.late_first_looks?.n ? ` ${n(c.left_out.late_first_looks.n)} launch${c.left_out.late_first_looks.n === 1 ? ' reached late isn\'t' : 'es reached late aren\'t'} counted.` : ''}</p>
     </section>`;
   }).join('\n');
   const later = hs.filter((h) => !card.horizons[h].all.graded).map((h) => HORIZON_WORDS[h].replace(' later', ''));
@@ -493,14 +510,14 @@ export function agentsPage({ feed, ctx }) {
     </div>
     <section class="figure build">
       <h3>Building something? Test it against the record.</h3>
-      <p class="lede">Every call and every outcome as JSON, dead launches included. Run a filter over a day of launches and see what it would have kept.</p>
+      <p class="lede">Every call and its latest grade as JSON, dead launches included. Run a filter over a day of launches and see what it would have kept.</p>
     </section>
     <div class="a-grid">
       <section class="figure">
         <h3>Latest calls</h3>
         <p class="fsub">Newest first. The file has all of them.</p>
         <div class="stream">
-${latest.map((c) => `          <a class="srow" href="launch.html?p=${esc(c.pool)}"><span class="tm">${esc(String(c.launched_at).slice(11, 16))} UTC</span><span class="nm">${esc(c.name)}</span><span>${CALL_WORDS[{ flagged: 'flagged', could_not_check_everything: 'unknown', no_red_flags: 'passed' }[c.call]]}</span><code>${esc(c.reason ?? PLACE_WORDS[{ got_through: 'through', too_new: 'wait', lost_its_money: 'gone', second_look_missed: 'unjudged', flagged: 'flagged' }[c.place]] ?? '')}</code></a>`).join('\n')}
+${latest.map((c) => `          <a class="srow" href="launch.html?p=${esc(c.pool)}"><span class="tm">${esc(String(c.launched_at).slice(11, 16))} UTC</span><span class="nm"><bdi>${esc(c.name)}</bdi></span><span>${CALL_WORDS[{ flagged: 'flagged', could_not_check_everything: 'unknown', no_red_flags: 'passed' }[c.call]]}</span><code>${esc(c.reason ?? PLACE_WORDS[{ got_through: 'through', too_new: 'wait', lost_its_money: 'gone', second_look_missed: 'unjudged', flagged: 'flagged' }[c.place]] ?? '')}</code></a>`).join('\n')}
         </div>
       </section>
       <div class="side">

@@ -47,6 +47,16 @@ test('a launch\'s first hour: when trading stopped, and whether anyone could sti
   // A first look taken late: a time that falls after the end of the recorded hour is not observed, never "stopped".
   const lateLook = firstHour(Array.from({ length: 62 }, (_, i) => candle(i, 2)), T, T + 8 * 60);
   assert.deepEqual(lateLook.trading, { 5: true, 10: true, 30: true, 55: null });
+  // The money was taken out half-way through minute 12. That minute's last trade can come after the removal, and its
+  // price means nothing, so the record is read up to minute 11: the last price is minute 11's, never the 1000.
+  const cutRows = [...Array.from({ length: 12 }, (_, i) => candle(i, 1 + i / 100)), candle(12, 1000), candle(13, 0.000001)];
+  const cutAt = firstHour(cutRows, T, LOOK, T + 12 * 60 + 30);
+  assert.ok(Math.abs(cutAt.last_price - 1.11 / 1.02) < 1e-9);
+  assert.equal(Math.round(cutAt.stopped_min), 9); // minute 11, counted from the look
+  // taken out exactly as minute 12 ended: that minute had ended by then, and it is read
+  assert.ok(Math.abs(firstHour(cutRows, T, LOOK, T + 13 * 60).last_price - 1000 / 1.02) < 1e-6);
+  // a removal before the look cuts nothing
+  assert.ok(Math.abs(firstHour(cutRows, T, LOOK, T + 60).last_price - 0.000001 / 1.02) < 1e-12);
   // No record is no answer.
   for (const bad of [null, undefined, 'x']) assert.equal(firstHour(bad, T, LOOK), null);
   assert.equal(firstHour(rows, T, NaN), null);

@@ -92,9 +92,16 @@ test('the site builds from a store, counts what is there, and never prints a hol
 
     // the landing page opens with what the site is, and shows the files of launches that got through, and says how many there were
     assert.match(index, /<h1>.*The record on.*new Solana tokens\..*<\/h1>/);
-    // which pools are read, as the rule is: the smaller floor is for PumpSwap pools a launchpad sale made, and no "every"
-    assert.ok(index.includes('Pools that open with $10k or more, and PumpSwap pools that come from a launchpad sale with $1k or more, are read two minutes in, kept, and checked again.'));
-    assert.ok(!index.includes('Every pool that opens'));
+    // Which pools are read, as the rule is: the smaller floor is for PumpSwap pools a launchpad sale made, and no "every".
+    // The rule sits with the checks; the opening says it in a few words, and makes no counted claim on eight launches.
+    assert.ok(index.includes('Pools that open with $10k or more are checked, and so are PumpSwap pools that come from a launchpad sale with $1k or more.'));
+    assert.ok(index.includes('Pools that open with real money in them are read two minutes in, kept, and checked again.') && !index.includes('had lost their money</b>'));
+    assert.ok(!/Every (new )?pool|Each new pool/.test(index));
+    assert.ok(index.includes('Paste a token to see who made it, what that wallet made before, who bought first, and how it ended.'));
+    // the checks are said as the code applies them, and the launches here were read before the big-coin rule
+    assert.ok(index.includes('Also fails if the wallet that made the pool has already taken some out, or if 50% or more is already gone.'));
+    assert.ok(index.includes('Fails if five or more wallets bought the same amount, to three figures, and those buys were 30% or more of the first minute&#39;s buying.'));
+    assert.ok(!index.includes('exact same amount'));
     // the report card's note says the same rule, with the same two floors the checks run on
     const appjs = readFileSync(new URL('../site/assets/app.js', import.meta.url), 'utf8');
     assert.equal(CONFIG.floorUsd, 10_000); assert.equal(CONFIG.graduateFloorUsd, 1_000);
@@ -106,23 +113,26 @@ test('the site builds from a store, counts what is there, and never prints a hol
       assert.equal(flow.split('<svg class="fl ').length - 1, 3);
       assert.ok(!/>[^<\s]/.test(flow) && html.indexOf('class="flow"') < html.indexOf('class="page"'));
     }
-    assert.match(index, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours\./);
+    assert.match(index, /<b>2<\/b> of <b>8<\/b> launches got through in the last 24 hours: nothing failed, and at least half the money was still there at the second look\. That isn't a pass\./);
     // Up to three launches to start with, each a card that is one link, each there for a counted reason. The flagged one
     // is the example beside the opening, so it is not offered twice. With no other pool emptied and no maker with a
     // record, the places go to the one still trading and to launches that got through both looks.
     const picks = index.split('id="picks"')[1].split('</section>')[0];
-    assert.equal(picks.split('<a class="file ').length - 1, 2); // only two launches qualify in this small store
+    assert.equal(picks.split('<article class="file ').length - 1, 2); // only two launches qualify in this small store
+    assert.equal(picks.split('<p class="fgo"><a ').length - 1, 2); // each card has one link,
+    assert.equal(picks.split('<a ').length - 1, 3); // and the way on to the full list sits under the cards
     assert.ok(picks.includes('launch.html?p=PoolPassed') && picks.includes('Still trading at its latest reading'));
     // The only pool that was emptied is the example beside the opening. Its label is a superlative, so it is not
     // handed to some other launch.
     assert.ok(!picks.includes('The biggest pool that was emptied') && !picks.includes('Its maker had the most earlier pools'));
-    assert.ok(index.includes('Picked from the last 24 hours.'));
+    assert.ok(index.includes('Two launches from the last 24 hours. Each card says why it was picked.<span class="swipe"> Swipe sideways for the next.</span>'));
     assert.ok(picks.includes('launch.html?p=PoolHalf') && picks.includes('Got through both looks'));
     for (const pool of ['PoolFlagged', 'PoolDrained', 'PoolUnknown', 'PoolMissed', 'PoolLateFlag', 'PoolMixed']) assert.ok(!picks.includes(`launch.html?p=${pool}`), pool);
-    // each card carries the same six figures, from what the first look read
-    for (const q of ['Pool at the first look', 'One wallet can take out', 'First-minute buyers', 'Repeat first buyers']) assert.equal(picks.split(`<dt>${q}</dt>`).length - 1, 2, q);
-    assert.ok(picks.includes('<dd>12<small>wallets, held'));
-    // the starting launches come before the record's claims, straight after the opening
+    // each card carries a sentence and the same three figures, from what the first look read
+    for (const q of ['In the pool', 'First-hour peak', 'One wallet can take out']) assert.equal(picks.split(`<dt>${q}</dt>`).length - 1, 2, q);
+    assert.equal(picks.split('<p class="fsay">').length - 1, 2);
+    assert.equal(picks.split('<div class="ft').length - 1, 6);
+    // the starting launches come before the checks
     assert.ok(index.indexOf('id="picks"') < index.indexOf('class="how"'));
     assert.match(index, /href="launches\.html">See all 8 launches</);
     // eight launches are far too few to make a statement about the record, so none is made
@@ -200,7 +210,7 @@ test('the site builds from a store, counts what is there, and never prints a hol
     const one1 = join(dir, 'single');
     assert.equal(spawnSync(process.execPath, [BUILD, path, '--out', one1, '--single'], { encoding: 'utf8' }).status, 0);
     const page = readFileSync(join(one1, 'index.html'), 'utf8'), carried = JSON.parse(readFileSync(join(one1, 'launches.json'), 'utf8')).launches;
-    const linked = [...page.matchAll(/<a class="file [^"]+" href="launch\.html\?p=([A-Za-z0-9]+)"/g)].map((m) => m[1]);
+    const linked = [...page.matchAll(/<p class="fgo"><a href="launch\.html\?p=([A-Za-z0-9]+)"/g)].map((m) => m[1]);
     assert.ok(linked.length >= 3);
     for (const pool of linked) assert.ok(Object.hasOwn(carried, pool), `${pool} has a card and no data`);
 
@@ -262,8 +272,11 @@ test('with enough launches on record, the landing page says what the record show
     const index = readFileSync(join(out, 'index.html'), 'utf8');
     const text = index.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
     // 37 of 40 had lost their money at six hours; 34 of those 37 had it taken out
-    assert.ok(index.includes('<p class="fig">9<small>in 10</small></p><p class="say">had lost their money six hours after the pool opened.</p>'));
-    assert.ok(text.includes('37 of the 40 launches old enough to grade. 3 were still trading.'));
+    // The opening says it, with its count, so the list under it does not say it again. The list ends with the ones
+    // still trading.
+    assert.ok(index.includes('<b>9 in 10 had lost their money</b> six hours after the pool opened.'));
+    assert.ok(!index.includes('<p class="fig">9<small>in 10</small></p>'));
+    assert.ok(index.includes('<p class="fig">3</p><p class="say">were still trading six hours after the pool opened.</p><p class="count">3 of 40.</p>'));
     assert.ok(text.includes("34 of 37. 2 were sold down, and for 1 the record can't tell which."));
     assert.ok(!text.includes('The rest were sold down'));
     // the flag came at minute 3 and the first money left at minute 10: seven minutes. The one that had a removal
@@ -271,7 +284,12 @@ test('with enough launches on record, the landing page says what the record show
     assert.ok(index.includes('<p class="fig">7<small>minutes</small></p>'));
     assert.ok(text.includes("A flag came first in 33 of 33. 0 weren't flagged in time. In 1 more, money had started leaving before the first look, so it isn't timed."));
     // 34 of 40 were flagged: most, and the page says a flag alone says little
-    assert.ok(text.includes('Most launches get a flag at some point, so a flag alone says little.'));
+    assert.ok(text.includes("Most launches get flagged (34 of 40), so read what a flag says: each launch's page gives the reason."));
+    // the second claim is a share, so it isn't read as the first one again
+    assert.ok(index.includes('<p class="fig">92<small>%</small></p><p class="say">of the launches that lost their money had it taken out by someone.</p>'));
+    // the opening leads with the first claim and its count, and the record comes before the launches to start with
+    assert.ok(text.includes("9 in 10 had lost their money six hours after the pool opened. That's 37 of the 40 launches old enough to grade."));
+    assert.ok(index.indexOf('id="record"') > 0 && index.indexOf('id="record"') < index.indexOf('id="latest"'));
     // when the money was taken out, with the first look marked; no claim about the price without the trades to count
     assert.ok(text.includes('When the money starts to leave'));
     assert.ok(!text.includes("The price doesn't warn you"));
@@ -385,4 +403,50 @@ test('the new-pools card counts every pool once, and says only what the counts s
   const many = tailFigure(pools({ flagged: 700, small: 900 }), conf);
   assert.ok(many.includes('--sq:5px') && squares(many) === 1600);
   assert.match(many, /<h3>1,600 new pools/);
+});
+
+test('a look on a page keeps the big coin a copied name was taken from, and nothing it was not given', async () => {
+  const { lookView } = await import('../src/view.mjs');
+  const stored = { stage: 't0', at: '2026-12-03T10:03:00Z', status: 'flagged', reason: 'borrowed-name', facts: {},
+    checks: { copy: { state: 'fail', reason: 'borrowed-name', coin: 'Dogecoin', ticker: 'DOGE', top: 250, value: null, secret: 'x' },
+      copy_paste_buyers: { state: 'fail', reason: 'copy-paste-buyers', value: 6, share: 0.42 }, real_money: { state: 'pass', value: 15000, limit: 10000 } } };
+  const v = lookView(stored, '2026-12-03T10:00:00Z');
+  assert.deepEqual([v.checks.copy.coin, v.checks.copy.top, v.checks.copy_paste_buyers.share], ['Dogecoin', 250, 0.42]);
+  assert.ok(!('secret' in v.checks.copy) && !('ticker' in v.checks.copy) && !('coin' in v.checks.real_money) && !('share' in v.checks.real_money));
+  // the page's script says the coin's name when it has it, and never prints a hole when it does not
+  const appjs = readFileSync(new URL('../site/assets/app.js', import.meta.url), 'utf8');
+  assert.ok(appjs.includes("c.coin ? `Uses the name and ticker of ${c.coin}") && appjs.includes('Uses the name and ticker of one of the biggest coins'));
+});
+
+test('the build reads the store it is given wherever the flags sit, shows a name once, and measures a row as a card does', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-site-'));
+  try {
+    const c0 = Date.parse('2026-12-03T10:00:00Z') / 1000;
+    const path = store(dir, (db) => {
+      db.tickPut({ at: '2026-12-03T12:00:00.000Z', pages: 2, seen: 40, fresh: 3, admitted: 3, snapshots: 3, errors: 0, capped: false, note: null });
+      // two tokens under one name, both through both looks, and a third under its own
+      launch(db, { pool: 'PoolTwinAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintTwinAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'TWIN', createdAt: '2026-12-03T10:00:00Z', sol30: 100 });
+      launch(db, { pool: 'PoolTwinBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', mint: 'MintTwinBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', name: 'TWIN', createdAt: '2026-12-03T10:05:00Z', sol30: 100 });
+      launch(db, { pool: 'PoolSoloAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintSoloAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'SOLO', createdAt: '2026-12-03T10:10:00Z', sol30: 100 });
+      // The first pool opened far below its price: its first minute went from 0.001 to 1, then to 1.5.
+      db.candlePut({ pool: 'PoolTwinAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', series: 'm1', at: '2026-12-03T11:05:00.000Z', note: null,
+        rows: [[c0, 0.001, 1, 0.001, 1, 10], [c0 + 60, 1, 1.2, 1, 1.2, 10], [c0 + 120, 1.2, 1.4, 1.2, 1.4, 10], [c0 + 180, 1.4, 1.5, 1.4, 1.5, 10], [c0 + 240, 1.5, 1.5, 1.5, 1.5, 10]] });
+    });
+    // a flag that takes no value, written before the store's path, does not swallow the path
+    const out = join(dir, 'one');
+    const r = spawnSync(process.execPath, [BUILD, '--single', path, '--out', out], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.stdout.includes(`store ${path}`), r.stdout);
+    assert.ok(existsSync(join(out, 'launches.json')));
+    const full = join(dir, 'dist');
+    assert.equal(build(path, full).status, 0);
+    const index = readFileSync(join(full, 'index.html'), 'utf8'), board = readFileSync(join(full, 'launches.html'), 'utf8');
+    // the name TWIN is on one card among the launches to start with, never two
+    const picks = index.split('id="picks"')[1].split('</section>')[0];
+    assert.equal(picks.split('<bdi>TWIN</bdi>').length - 1, 1);
+    assert.ok(picks.includes('<bdi>SOLO</bdi>'));
+    // 1x on the row is the price after the first minute, as on the card: 1.5x, never 1,500x
+    const row = board.split('launch.html?p=PoolTwinAAAA')[1].split('</a>')[0];
+    assert.ok(row.includes('<span class="lt">First hour</span><b>1.5x</b>'), row.slice(0, 600));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

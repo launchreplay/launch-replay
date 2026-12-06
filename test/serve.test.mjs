@@ -175,8 +175,12 @@ test('over http: the built files and nothing else', async () => {
     assert.deepEqual(JSON.parse(bad.body), { state: 'none', why: 'not-an-address' });
     assert.equal((await get('/api/look')).status, 400);
     assert.equal((await get('/api/other')).status, 404);
+    // Asking whether the question is there starts no read.
+    const head = await get(`/api/look?a=${TOKEN}`, 'HEAD');
+    assert.deepEqual([head.status, head.body, w.state.reads.length], [200, '', 0]);
     const first = await get(`/api/look?a=${TOKEN}`);
     assert.equal(first.status, 202);
+    assert.equal(w.state.reads.length, 1);
     assert.deepEqual(JSON.parse(first.body), { state: 'reading' });
     await w.finish();
   } finally {

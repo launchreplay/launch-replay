@@ -37,7 +37,9 @@ const round = (x, d = 3) => (x === null || !Number.isFinite(x) ? null : Number(x
 export function firstHour(candles, created, look, until = null) {
   if (!Array.isArray(candles) || !Number.isFinite(created) || !Number.isFinite(look)) return null;
   const stop = Number.isFinite(until) && until > look ? until : Infinity;
-  const rows = candles.filter((r) => Array.isArray(r) && Number.isFinite(r[0]) && r[2] > 0 && r[0] < stop).sort((a, b) => a[0] - b[0]);
+  // A minute's row closes at its last trade, and in the minute the money left that trade can come after the removal.
+  // So only minutes that had ended by then are read.
+  const rows = candles.filter((r) => Array.isArray(r) && Number.isFinite(r[0]) && r[2] > 0 && r[0] + 60 <= stop).sort((a, b) => a[0] - b[0]);
   const end = created + HOUR;
   if (look > end) return null; // a first look after the recorded hour: nothing here is about what came after it
   // The price at the first look: the close of the last minute that began at or before it. Never a later one.
