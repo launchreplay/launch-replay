@@ -467,6 +467,21 @@ test('a grade that CoinGecko\'s stale pool figure got wrong is set right from th
       // The same grade, where the money really was still there: left alone.
       launch(db, { pool: 'PoolKeptAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintKeptAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'KEPT', createdAt: '2026-12-03T10:05:00Z', sol0: 300, sol30: 290,
         change: held, outcome: { class: 'standing', cause: null, money_ratio: 0.97, price_ratio: 1 } });
+      // Watched between its looks: the watch saw the money go at minute 12, and the hour's grade still says standing.
+      launch(db, { pool: 'PoolWatchAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintWatchAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'WATCHED', createdAt: '2026-12-03T10:20:00Z', sol0: 300,
+        change: held, outcome: { class: 'standing', cause: null, money_ratio: 1.01, price_ratio: 1 } });
+      db.watchStart({ pool: 'PoolWatchAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', dex: 'pumpswap', mint: 'MintWatchAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', quote_mint: SOL, vault: 'V', created_at: '2026-12-03T10:20:00.000Z', started_at: '2026-12-03T10:23:00.000Z', base_lp: '1000', base_money: 300 });
+      db.watchRead('PoolWatchAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', '2026-12-03T10:30:00.000Z', 1, 0.98);
+      db.watchGone('PoolWatchAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', '2026-12-03T10:32:00.000Z', 0, 0.0004);
+      // Watched, the money gone at minute 9, and too new to have a grade at all.
+      launch(db, { pool: 'PoolFreshAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintFreshAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'FRESH', createdAt: '2026-12-03T11:40:00Z', sol0: 300, change: held });
+      db.watchStart({ pool: 'PoolFreshAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', dex: 'pumpswap', mint: 'MintFreshAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', quote_mint: SOL, vault: 'V', created_at: '2026-12-03T11:40:00.000Z', started_at: '2026-12-03T11:43:00.000Z', base_lp: '1000', base_money: 300 });
+      db.watchRead('PoolFreshAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', '2026-12-03T11:47:00.000Z', 1, 1);
+      db.watchGone('PoolFreshAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', '2026-12-03T11:49:00.000Z', 0.4, 0.3);
+      // Watched and still holding everything.
+      launch(db, { pool: 'PoolHoldsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintHoldsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'HOLDS', createdAt: '2026-12-03T11:42:00Z', sol0: 300, change: held });
+      db.watchStart({ pool: 'PoolHoldsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', dex: 'pumpswap', mint: 'MintHoldsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', quote_mint: SOL, vault: 'V', created_at: '2026-12-03T11:42:00.000Z', started_at: '2026-12-03T11:45:00.000Z', base_lp: '1000', base_money: 300 });
+      db.watchRead('PoolHoldsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', '2026-12-03T11:55:00.000Z', 1, 1.1);
       // Sold down to a third: under half, but not a tenth, so the grade stands as it was stored.
       launch(db, { pool: 'PoolThirdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintThirdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'THIRD', createdAt: '2026-12-03T10:10:00Z', sol0: 300, sol30: 100,
         change: held, outcome: { class: 'quiet', cause: null, money_ratio: 0.33, price_ratio: 1 } });
@@ -479,13 +494,31 @@ test('a grade that CoinGecko\'s stale pool figure got wrong is set right from th
     assert.ok(stale.money_ratio < 0.01);
     assert.deepEqual([file('PoolKeptAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').outcomes[0].class, file('PoolKeptAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').outcomes[0].fixed], ['standing', undefined]);
     assert.deepEqual([file('PoolThirdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').outcomes[0].class, file('PoolThirdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').outcomes[0].fixed], ['quiet', undefined]);
-    // the report card counts it as it is, and says one grade was set right
+    // the watch's reading sets a grade right the same way, and the file says where the reading came from
+    const watched = file('PoolWatchAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+    assert.deepEqual([watched.outcomes[0].class, watched.outcomes[0].cause, watched.outcomes[0].fixed, watched.outcomes[0].fixed_by], ['emptied', 'pulled', 'standing', 'watch']);
+    assert.deepEqual([watched.watch.gone_min, watched.watch.prev_min, watched.watch.reads, watched.watch.ended], [12, 10, 2, 'gone']);
+    assert.equal(watched.outcomes[0].pulls.first_remove_min, 12);
+    // half or more gone with some left is "half taken out", and with no grade yet it is the watch that speaks
+    const fresh = file('PoolFreshAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+    assert.deepEqual([fresh.outcomes.length, fresh.watch.gone_min, fresh.watch.lp, fresh.watch.money], [0, 9, 0.4, 0.3]);
+    assert.deepEqual([file('PoolHoldsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').watch.gone_min, file('PoolHoldsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').watch.reads], [null, 1]);
+    assert.equal(file('PoolKeptAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').watch, null); // never watched
+    // the report card counts them as they are, and says two grades were set right
     const card = readFileSync(join(out, 'report-card.html'), 'utf8');
-    assert.match(card, /1 of 3 still standing/);
-    assert.ok(card.includes('1 grade was set right from the Solana read at the second look'));
+    assert.match(card, /1 of 4 still standing/);
+    assert.ok(card.includes('2 grades were set right from the Solana read'));
+    // the feed carries the watch's own reading: a minute, or null while the money is there, and nothing for a pool never watched
+    const feed = JSON.parse(readFileSync(join(out, 'feed.json'), 'utf8')).calls;
+    const call = (name) => feed.find((c) => c.name === name);
+    assert.deepEqual([call('FRESH').money_taken_out_by_minute, call('HOLDS').money_taken_out_by_minute, 'money_taken_out_by_minute' in call('KEPT')], [9, null, false]);
     // the list shows what happened, not the stale grade
     const board = readFileSync(join(out, 'launches.html'), 'utf8');
     assert.ok(board.split('launch.html?p=PoolStale')[1].split('</a>')[0].includes('Money pulled out'));
+    // a launch with no grade yet that the watch saw emptied says so, where it would have said "too new to tell"
+    const freshRow = board.split('launch.html?p=PoolFresh')[1].split('</a>')[0];
+    assert.ok(freshRow.includes('Money taken out<small>by minute 9 · seen on Solana</small>') && !freshRow.includes('Too new to tell'));
+    assert.ok(board.split('launch.html?p=PoolHolds')[1].split('</a>')[0].includes('Too new to tell'));
     // the stored grade itself is untouched
     const db = openDb(path);
     assert.equal(db.raw.prepare("SELECT class FROM outcomes WHERE pool = 'PoolStaleAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'").get().class, 'standing');

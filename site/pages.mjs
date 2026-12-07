@@ -113,7 +113,8 @@ const callCell = (r) => {
 const ebCell = (r, limit) => `<span class="ebw"><small class="lbl">First buyers hold</small>${r.h === null || r.h === undefined
   ? '<span class="eb none">not read</span>'
   : `<span class="eb"><span class="track"><span class="fill" style="width:${Math.min(100, (r.h / (limit * 2)) * 100).toFixed(1)}%"></span><span class="limit"></span></span><span class="pc">${pct(r.h, r.h < 0.1 ? 1 : 0)}</span></span>`}</span>`;
-const outCell = (r) => { const o = outcomeWords(r.o); return `<span class="out ${o.cls}">${o.text}<small>${esc(o.small)}</small></span>`; };
+// A launch the watch saw emptied before its first grade says so, in place of "too new to tell".
+const outCell = (r) => { const o = !r.o && r.wg ? { cls: 'dead', text: 'Money taken out', small: `by minute ${r.wg} · seen on Solana` } : outcomeWords(r.o); return `<span class="out ${o.cls}">${o.text}<small>${esc(o.small)}</small></span>`; };
 // Which token pictures may be shown is decided in one place, for the build and for a late read alike.
 export { safeTokenImage };
 // The round badge for a token: its first letter, with its picture over it when there is one.
@@ -554,6 +555,7 @@ const through = feed.calls.filter((c) => c.place === 'got_through');</pre>
             <span><b>at_minute</b>: the minute it was flagged</span>
             <span><b>place</b>: got_through (shown on the site as Not flagged), too_new, lost_its_money, second_look_missed or flagged</span>
             <span><b>outcome</b>: the latest grade, once there is one</span>
+            <span><b>money_taken_out_by_minute</b>: on a pool that is watched on Solana between looks, the minute by which half or more of its liquidity and money had gone; null while they are still there</span>
           </div>
           <p class="fignote">Launch Replay's calls and grades only. For prices, pool sizes or holder figures, use the CoinGecko API.</p>
         </section>

@@ -50,7 +50,7 @@ export function realMoneyUsd(attrs) {
   return bal !== null && px !== null ? bal * px : num(attrs?.quote_token_liquidity_usd);
 }
 
-export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = () => {}, grader = null, candler = null }) {
+export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = () => {}, grader = null, candler = null, watcher = null }) {
   const network = cfg.network;
   const iso = () => new Date(now()).toISOString();
   const makerFails = new Map(); // pools whose own account would not read, and how many times
@@ -683,6 +683,8 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
         reason: result.reason, checks: result.checks, facts, packet_hash: stored.hash });
     });
     log(`${packet.stage} ${ref.name ?? ref.pool} -> ${result.status}: ${reasonText(result)}`);
+    // A pool someone can take the money out of is read on Solana on every pass from here on (watch.mjs).
+    if (watcher && packet.stage === 't0') { try { watcher.start(ref, packet, result); } catch (e) { log(`watch not started for ${ref.pool}: ${e.message}`); } }
     return result;
   }
 
@@ -716,6 +718,8 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     };
     // Close to the end of the call budget, no new looks are taken. What is left is kept for reading how the
     // launches already on record ended, which is worth more than a few more first looks.
+    // First, the watch: the pools already being watched are read before anything slower, so they are read at an even pace.
+    const watched = watcher ? await step('watch', () => watcher.run(), { read: 0, gone: 0, ended: 0, errors: 0 }) : { read: 0, gone: 0, ended: 0, errors: 0 };
     const looksOpen = cg.calls() < (cfg.budget.looksStop ?? Infinity);
     if (!looksOpen) log(`no new looks: ${cg.calls()} calls used, the line is ${cfg.budget.looksStop}`);
     const d = looksOpen ? await step('discover', discover, { fresh: [], pages: 0, seen: 0, waiting: 0, capped: false, error: 'crashed' })
@@ -760,7 +764,7 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     // here is counted on its own, because it says nothing about how well this pass watched.
     const priced = candler ? await step('candles', () => candler.run(), { done: 0, errors: 0 }) : { done: 0, errors: 0 };
     const summary = { at, pages: d.pages, seen: d.seen, fresh: d.fresh.length, waiting: d.waiting, admitted: a.admitted.length,
-      snapshots: snapshots + later.done, later: later.done, outcomes: graded.done, candles: priced.done, candle_errors: priced.errors, makers_traced: traced.done, looks_open: looksOpen, errors, capped: d.capped, ...counts, calls: cg.calls() };
+      snapshots: snapshots + later.done, later: later.done, outcomes: graded.done, candles: priced.done, candle_errors: priced.errors, makers_traced: traced.done, watched: watched.read, watch_gone: watched.gone, watch_errors: watched.errors, looks_open: looksOpen, errors, capped: d.capped, ...counts, calls: cg.calls() };
     db.tickPut({ ...summary, note: d.error ? `megafilter ${d.error}` : null });
     return summary;
   }

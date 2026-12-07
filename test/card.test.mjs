@@ -317,3 +317,26 @@ test('a token\'s name is text on the card, never markup, and a late read speaks 
   assert.ok(!CARD.hour(late).includes('flagged'));
   assert.equal(CARD.stamp(late), '');
 });
+
+test('a launch the watch saw emptied says so before its first grade, and a late read takes no notice of it', () => {
+  const rows = [[c0, 1, 2], [c0 + 180, 2, 2.5], [c0 + 300, 2.5, 3], [c0 + 540, 3, 3.2], [c0 + 660, 3.2, 0.0001]];
+  const seen = doc({ candles: [{ series: 'm1', rows }], watch: { from_min: 3, reads: 5, last_min: 9.6, gone_min: 11.6, prev_min: 9.6, lp: 0, money: 0.001, ended: 'gone' } });
+  assert.equal(text(CARD.stamp(seen)), 'Money taken out by minute 12');
+  const html = CARD.card(seen), t = text(html);
+  assert.match(html, /^<article class="file tone-dead">/);
+  assert.ok(t.includes('Money taken out by minute 12 Flagged at minute 3'));
+  assert.ok(t.includes('One wallet could take all the money out, and it was taken out by minute 12.'));
+  // The money left after the pass before the one that found it gone, so the price is drawn up to that pass:
+  // minutes 0, 3 and 5. The minute that began at 9.0 had not ended by 9.6, and the one after it is in the emptied pool.
+  assert.equal(CARD.pullMinute(seen), 9.6);
+  assert.equal(/<polyline class="fb-ln" points="([^"]+)"/.exec(html)[1].split(' ').length, 3);
+  // a pool still being watched, with the money there, changes nothing on the card
+  const there = doc({ watch: { from_min: 3, reads: 5, last_min: 13, gone_min: null, prev_min: null, lp: 1, money: 0.9, ended: null } });
+  assert.match(CARD.card(there), /^<article class="file tone-warn">/);
+  assert.equal(CARD.pullMinute(there), null);
+  // once it is graded, the grade speaks
+  const graded = doc({ ...seen, outcomes: [{ horizon: 'h1', class: 'emptied', cause: 'pulled', money_ratio: 0, pulls: { first_remove_min: 10.4 } }] });
+  assert.equal(text(CARD.stamp(graded)), 'Money taken out at minute 10');
+  // a late read is of the pool as it is now
+  assert.equal(CARD.stamp(doc({ late: true, watch: seen.watch })), '');
+});

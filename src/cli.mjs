@@ -19,6 +19,7 @@ import { createCandles } from './candles.mjs';
 import { buildCard, cardText } from './card.mjs';
 import { createLate } from './late.mjs';
 import { createSite } from './serve.mjs';
+import { createWatch } from './watch.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 try { process.loadEnvFile(root + '.env'); } catch { /* no .env: the environment must already hold the settings */ }
@@ -31,9 +32,10 @@ const db = openDb(flag('--db', process.env.LONGTAIL_DB ?? root + 'data/longtail.
 const net = () => {
   const cg = createCoinGecko({ apiKey: process.env.COINGECKO_API_KEY, db, budget: CONFIG.budget, onWarn: (m) => log('WARNING', m) });
   const sol = createSolana({ rpcUrl: process.env.SOLANA_RPC_URL ?? 'https://api.mainnet-beta.solana.com', db, minIntervalMs: CONFIG.budget.rpcMinIntervalMs });
-  const grader = createGrader({ cg, db, cfg: CONFIG, log });
+  const watcher = createWatch({ sol, db, cfg: CONFIG, log });
+  const grader = createGrader({ cg, db, cfg: CONFIG, log, watcher });
   const candler = createCandles({ cg, db, cfg: CONFIG, log });
-  return { cg, sol, grader, logger: createLogger({ cg, sol, db, cfg: CONFIG, version: VERSION, log, grader, candler }) };
+  return { cg, sol, grader, logger: createLogger({ cg, sol, db, cfg: CONFIG, version: VERSION, log, grader, candler, watcher }) };
 };
 // A late read uses the logger's own reads, and nothing of its loop: no grading and no candle passes.
 // It runs beside the watching, from the same address, so it reads Solana at half the watching's pace.

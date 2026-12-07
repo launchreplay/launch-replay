@@ -102,7 +102,9 @@ function holdersNote(facts) {
   };
 }
 
-export function createGrader({ cg, db, cfg, now = Date.now, log = () => {} }) {
+// watcher: the watch (watch.mjs), when there is one. It adds what Solana says the pool holds at the moment of a grade.
+// That is kept beside the grade and decides nothing here: the rules below are unchanged.
+export function createGrader({ cg, db, cfg, now = Date.now, log = () => {}, watcher = null }) {
   const o = cfg.outcomes;
   const network = cfg.network;
   const iso = () => new Date(now()).toISOString();
@@ -163,6 +165,8 @@ export function createGrader({ cg, db, cfg, now = Date.now, log = () => {} }) {
     }
 
     const result = classify({ anchor, reading, pulls, cfg });
+    let onchain = null;
+    if (watcher) { try { const c = await watcher.readOne(p.pool); onchain = c?.ok ? { at: c.at, lp: c.lp, money: c.money } : null; } catch { onchain = null; } }
     const at = iso();
     const price = reading?.quote_price_usd ?? null;
     const usd = (units) => (units !== null && units !== undefined && price !== null ? units * price : null);
@@ -172,7 +176,7 @@ export function createGrader({ cg, db, cfg, now = Date.now, log = () => {} }) {
         detail: { trades_h1: result.trades_h1, anchor, money_now_units: reading?.quote_units ?? null, pulls_source: pullsSource,
           pulls: pulls ? { removes: pulls.removes, removes_after_first_look: pulls.removes_after_first_look, net_removed_units: pulls.net_removed_units, removed_usd: usd(pulls.net_removed_units),
             removed_share: pulls.removed_share, first_remove_min: pulls.first_remove_min, by_maker: pulls.removed_by_maker, more: pulls.more } : null,
-          holders: holdersNote(last) } });
+          holders: holdersNote(last), onchain } });
       // A pull seen here goes into our own record, on the same terms as one seen at a look:
       // the maker, or a wallet that took out at least the floor.
       if (pulls) {

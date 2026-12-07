@@ -295,7 +295,44 @@ export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeout
     return { ok: true, w: wallet, sigs: s.result.length, long: s.result.length >= longHistory };
   }
 
-  return { mintAccount, tokenBalances, accountKinds, pumpswapPool, dammV2Pool, clmmPool, lpState, firstFunder, historyLength, rpc };
+  // What a pool holds now, for the watch: the pool's own count of its liquidity and the money on its money side.
+  // One read for up to a hundred accounts. A PumpSwap pool needs two (the pool, and the token account that holds its
+  // money); a Meteora DAMM v2 pool keeps both figures in its own account.
+  //   items: [{ pool, dex, mint, quote_mint, vault }]   ->   Map pool -> { ok, lp, unowned, money_raw } or { ok: false, error }
+  async function poolStates(items) {
+    const out = new Map(), asked = [];
+    for (const it of items) {
+      if (typeof it?.pool !== 'string') continue;
+      asked.push({ it, kind: 'pool', address: it.pool });
+      if (it.dex === 'pumpswap' && typeof it.vault === 'string') asked.push({ it, kind: 'vault', address: it.vault });
+    }
+    const fail = (pool, error) => out.set(pool, { ok: false, error });
+    for (let i = 0; i < asked.length; i += 100) {
+      const group = asked.slice(i, i + 100);
+      const r = await rpc('getMultipleAccounts', [group.map((g) => g.address), { encoding: 'base64', commitment: 'confirmed' }]);
+      const value = r.ok ? r.result?.value : null;
+      if (!r.ok || !Array.isArray(value) || value.length !== group.length) { for (const g of group) fail(g.it.pool, r.ok ? 'pool answer did not match the request' : r.error); continue; }
+      group.forEach((g, k) => {
+        const have = out.get(g.it.pool);
+        if (have && have.ok === false) return; // one half already failed
+        if (g.kind === 'vault') {
+          const t = parseTokenAccount(value[k]);
+          if (!t.ok || t.mint !== g.it.quote_mint) return fail(g.it.pool, t.ok ? 'the pool\'s money account holds another token' : t.error);
+          out.set(g.it.pool, { ...(have ?? { ok: true }), money_raw: t.amount });
+          return;
+        }
+        const p = g.it.dex === 'pumpswap' ? parsePumpswapPool(value[k], g.it.mint) : g.it.dex === 'meteora-damm-v2' ? parseDammV2Pool(value[k], g.it.mint) : { ok: false, error: 'not a venue the watch reads' };
+        if (!p.ok) return fail(g.it.pool, p.error);
+        if (g.it.dex === 'pumpswap') out.set(g.it.pool, { ...(have ?? { ok: true }), lp: p.lp_supply, unowned: '0' });
+        else out.set(g.it.pool, { ok: true, lp: p.liquidity, unowned: p.unowned_liquidity, money_raw: p.amounts?.find((x) => x.mint === g.it.quote_mint)?.raw ?? null });
+      });
+    }
+    // A PumpSwap pool read without its money account has only half an answer.
+    for (const [pool, s] of out) if (s.ok && s.lp === undefined) fail(pool, 'the pool account was not in the answer');
+    return out;
+  }
+
+  return { mintAccount, tokenBalances, accountKinds, pumpswapPool, dammV2Pool, clmmPool, lpState, firstFunder, historyLength, poolStates, rpc };
 }
 
 // The newest transaction format asked for by default. Version 1 transactions were on mainnet by 2026-12-03, and a read
@@ -331,6 +368,16 @@ export function parseMintAccount(value) {
     extensions: exts.filter(Boolean).map((e) => e.extension),
     hostile_extensions: hostile,
   };
+}
+
+// A token account, read raw: which token it holds, who owns it and how much. The first 72 bytes are the same for
+// both token programs.
+export function parseTokenAccount(value) {
+  if (!value || typeof value !== 'object' || !Array.isArray(value.data) || typeof value.data[0] !== 'string') return { ok: false, error: 'no token account' };
+  if (value.owner !== TOKEN_PROGRAM && value.owner !== TOKEN_2022_PROGRAM) return { ok: false, error: 'not a token account' };
+  const buf = Buffer.from(value.data[0], 'base64');
+  if (buf.length < 72) return { ok: false, error: 'token account is shorter than expected' };
+  return { ok: true, mint: b58encode(buf.subarray(0, 32)), owner: b58encode(buf.subarray(32, 64)), amount: buf.readBigUInt64LE(64).toString() };
 }
 
 export const PUMPSWAP_PROGRAM = 'pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA';

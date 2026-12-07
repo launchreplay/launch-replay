@@ -54,6 +54,20 @@ for (const s of q('SELECT pool, stage, at, screener_version, status, reason, che
   if (!looksBy.has(s.pool)) looksBy.set(s.pool, []);
   looksBy.get(s.pool).push({ stage: s.stage, at: s.at, version: s.screener_version, status: s.status, reason: s.reason, checks: json(s.checks, {}), facts: json(s.facts, {}) });
 }
+// ---------- the watch: pools read on Solana between their looks (src/watch.mjs). An older store has none.
+const hasWatch = q("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'watch'").length > 0;
+const watchBy = new Map(hasWatch ? q('SELECT * FROM watch').map((w) => [w.pool, w]) : []);
+const minsFrom = (a, b) => { const x = Date.parse(a), y = Date.parse(b); return Number.isFinite(x) && Number.isFinite(y) ? (y - x) / 60_000 : null; };
+// What the watch saw of one pool, in minutes since the pool opened. gone_min: the pass that found half or more of the
+// liquidity and the money gone; prev_min: the pass before it, when they were still there.
+function watchView(pool) {
+  const w = watchBy.get(pool);
+  if (!w) return null;
+  return { from_min: minsFrom(w.created_at, w.started_at), reads: w.reads, last_min: w.last_at ? minsFrom(w.created_at, w.last_at) : null,
+    gone_min: w.gone_at ? minsFrom(w.created_at, w.gone_at) : null, prev_min: w.gone_at ? minsFrom(w.created_at, w.last_at ?? w.started_at) : null,
+    lp: num(w.gone_at ? w.gone_lp : w.last_lp), money: num(w.gone_at ? w.gone_money : w.last_money), ended: w.ended_why ?? null };
+}
+
 // ---------- what the pool held on Solana at each look
 // A grade is read from CoinGecko's figure for the money in a pool. That figure moves when the pool trades. When the
 // liquidity is taken out of a pool and nobody trades in it again, the figure stays where it was, and the launch reads
@@ -62,14 +76,24 @@ for (const s of q('SELECT pool, stage, at, screener_version, status, reason, che
 // The stored grade is never changed; the pages say how many were set right this way.
 function goneOnChain(pool) {
   const looks = looksBy.get(pool) ?? [];
+  const found = [];
+  // The watch: the pass that found half or more of the liquidity and the money gone. Emptied when a tenth or less of
+  // the money was left; otherwise half or more was taken out and some is left.
+  const w = watchBy.get(pool);
+  if (w?.gone_at) {
+    const left = num(w.gone_money) ?? num(w.gone_lp) ?? 0;
+    found.push({ at: w.gone_at, ratio: left, cls: left <= CONFIG.outcomes.emptiedRatio ? 'emptied' : 'pulled', cause: 'pulled', first_remove_min: minsFrom(w.created_at, w.gone_at), by_maker: null, by: 'watch' });
+  }
   const a = looks.find((l) => l.stage === 't0'), b = [...looks].reverse().find((l) => l.stage === 't30');
-  if (!a || !b) return null;
-  const L0 = a.facts?.liquidity, L = b.facts?.liquidity;
+  const L0 = a?.facts?.liquidity, L = b?.facts?.liquidity;
   const m0 = num(L0?.pool_money_onchain_usd), m1 = num(L?.pool_money_onchain_usd);
-  if (m0 === null || m1 === null || !(m0 > 0) || m1 / m0 > CONFIG.outcomes.emptiedRatio) return null;
-  // Taken out as liquidity, by what Solana and the liquidity events say; otherwise how it went is not known.
-  const taken = (num(L.removed_share) !== null && L.removed_share >= CONFIG.outcomes.pulledShare) || (L.lp_outstanding === false && L0.lp_outstanding === true) || L.pool_liquidity_zero === true;
-  return { at: b.at, ratio: m1 / m0, cause: taken ? 'pulled' : 'unread', first_remove_min: num(L.first_remove_min), by_maker: L.removed_by_maker ?? null };
+  if (a && b && m0 !== null && m1 !== null && m0 > 0 && m1 / m0 <= CONFIG.outcomes.emptiedRatio) {
+    // Taken out as liquidity, by what Solana and the liquidity events say; otherwise how it went is not known.
+    const taken = (num(L.removed_share) !== null && L.removed_share >= CONFIG.outcomes.pulledShare) || (L.lp_outstanding === false && L0.lp_outstanding === true) || L.pool_liquidity_zero === true;
+    found.push({ at: b.at, ratio: m1 / m0, cls: 'emptied', cause: taken ? 'pulled' : 'unread', first_remove_min: num(L.first_remove_min), by_maker: L.removed_by_maker ?? null, by: 'look' });
+  }
+  // the earliest of them is the one a later grade is set against
+  return found.sort((x, y) => (x.at < y.at ? -1 : 1))[0] ?? null;
 }
 const STILL = new Set(['standing', 'quiet', 'dumped', 'unknown', 'delisted']);
 const setRight = new Map(); // "horizon" -> how many grades were set right from the Solana read
@@ -77,10 +101,15 @@ const goneCache = new Map();
 const goneFor = (pool) => { if (!goneCache.has(pool)) goneCache.set(pool, goneOnChain(pool)); return goneCache.get(pool); };
 // One grade, set right when the second look had already found the money gone. "fixed" says what the stored grade was.
 function graded(pool, o) {
-  const g = goneFor(pool);
-  if (!g || !STILL.has(o.class) || !(o.at >= g.at)) return o;
+  // The Solana read taken with the grade itself (kept beside it by the grader, once the watch is running).
+  const c = o.detail?.onchain;
+  const here = c && typeof c.lp === 'number' && c.lp <= CONFIG.watch.goneShare && (c.money === null || c.money === undefined || c.money <= CONFIG.watch.goneShare)
+    ? { at: o.at, ratio: c.money ?? c.lp, cls: (c.money ?? c.lp) <= CONFIG.outcomes.emptiedRatio ? 'emptied' : 'pulled', cause: 'pulled', first_remove_min: null, by_maker: null, by: 'grade' } : null;
+  const seen = goneFor(pool);
+  const g = seen && o.at >= seen.at ? seen : here;
+  if (!g || !STILL.has(o.class)) return o;
   const pulls = o.detail?.pulls ?? (g.first_remove_min !== null ? { removes: null, removed_usd: null, first_remove_min: g.first_remove_min, by_maker: g.by_maker } : undefined);
-  return { ...o, class: 'emptied', cause: g.cause, money_ratio: g.ratio, fixed: o.class, detail: { ...o.detail, ...(pulls ? { pulls } : {}) } };
+  return { ...o, class: g.cls, cause: g.cause, money_ratio: g.ratio, fixed: o.class, fixed_by: g.by, detail: { ...o.detail, ...(pulls ? { pulls } : {}) } };
 }
 for (const o of q('SELECT * FROM outcomes WHERE version = ?', OV)) {
   if (!outcomesBy.has(o.pool)) outcomesBy.set(o.pool, []);
@@ -230,7 +259,8 @@ const board = {
   keep: BOARD_KEEP,
 };
 // A row for the report card says what the first look said. A row for the board also says where the launch sits now.
-const row = (s) => ({ p: s.pool, n: s.name, d: s.dex, c: s.created_at, i: imageBy.get(s.pool) ?? undefined, q: sparkFor(s.pool, s.created_at, wasPulled(s) ? removedAt(s) : null) ?? undefined, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
+const watchGone = (s) => { const v = watchView(s.pool); return v && v.gone_min !== null ? v : null; };
+const row = (s) => ({ ...(!s.outcome && watchGone(s) ? { wg: Math.max(1, Math.round(watchGone(s).gone_min)) } : {}), p: s.pool, n: s.name, d: s.dex, c: s.created_at, i: imageBy.get(s.pool) ?? undefined, q: sparkFor(s.pool, s.created_at, wasPulled(s) ? removedAt(s) : null) ?? undefined, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
   o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
 const boardRow = (s) => ({ ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30 });
 const SHOWN_FLAGGED = SINGLE ? 120 : 300;
@@ -373,7 +403,7 @@ function launchFile(s) {
     looks: s.looks.map((l) => lookView(l, p.created_at)),
     born: bornView(s.first.facts),
     liquidity: liquidityView(s.last.facts),
-    outcomes: outs.map((o) => ({ horizon: o.horizon, at: o.at, class: o.class, cause: o.cause, late: o.late, money_ratio: o.money_ratio, price_ratio: o.price_ratio, ...(o.fixed ? { fixed: o.fixed } : {}),
+    outcomes: outs.map((o) => ({ horizon: o.horizon, at: o.at, class: o.class, cause: o.cause, late: o.late, money_ratio: o.money_ratio, price_ratio: o.price_ratio, ...(o.fixed ? { fixed: o.fixed, fixed_by: o.fixed_by } : {}),
       money: o.money_ratio !== null && money0 !== null ? o.money_ratio * money0 : null,
       pulls: o.detail?.pulls ? { removes: num(o.detail.pulls.removes), removed_usd: num(o.detail.pulls.removed_usd), first_remove_min: num(o.detail.pulls.first_remove_min), by_maker: o.detail.pulls.by_maker ?? null } : null })),
     tape, tape_whole: t0?.trades?.first ? !t0.trades.first.truncated && !t0.trades.first.error : null,
@@ -387,6 +417,8 @@ function launchFile(s) {
     buyers: buyersView(s.first.facts),
     limit_early: CONFIG.screener.earlyBuyersMaxShare,
     same_name: sameName(s),
+    // what the watch saw of this pool between its looks, if it was watched
+    watch: watchView(s.pool),
   };
 }
 
@@ -401,6 +433,8 @@ const feed = {
     token: s.mint, pool: s.pool, name: s.name, venue: s.dex, launched_at: s.created_at, checks_version: s.version,
     call: CALL[s.board_status], reason: s.status === 'flagged' ? s.reason : null, at_minute: s.flagged_min === null ? null : Math.max(1, Math.round(s.flagged_min)),
     place: PLACE[s.place], outcome: s.outcome ? { at: s.outcome.horizon, result: s.outcome.class } : null,
+    // Launch Replay's own Solana read between looks: the minute by which half or more of the liquidity and money had gone.
+    ...(watchBy.has(s.pool) ? { money_taken_out_by_minute: watchGone(s) ? Math.max(1, Math.round(watchGone(s).gone_min)) : null } : {}),
   })),
 };
 

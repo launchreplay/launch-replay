@@ -105,6 +105,10 @@ export const CONFIG = {
   // day. A list older than maxAgeDays is not used. A name or ticker shorter than minLength is never matched.
   listedNames: { since: 'v0.11', top: 250, refreshHours: 24, retryMin: 60, maxAgeDays: 7, minLength: 3 },
   quoteDecimals: { SOL: 9, USDC: 6, USDT: 6 },
+  // The watch. A pool whose liquidity a wallet can take out is read on Solana on every pass (watch.mjs): its own count
+  // of liquidity and the money on its money side, against what the first look found. One Solana read for fifty pools,
+  // and no CoinGecko call. It stops when half or more of both has gone, or when the pool is this many minutes old.
+  watch: { dexes: ['pumpswap', 'meteora-damm-v2'], minutes: 360, goneShare: 0.5, giveUpAfter: 5 },
   // The first hour's price, minute by minute, for a launch's page: one CoinGecko call per launch once the hour is over.
   // Launches older than maxAgeHours are not gone back for. A pass stops after a few failed calls and tries again later.
   // A pass stops at the first failed read and after maxRunMs. A pool whose read fails on giveUpAfter passes is recorded

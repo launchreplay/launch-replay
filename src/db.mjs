@@ -57,6 +57,13 @@ CREATE TABLE IF NOT EXISTS candles (
   pool TEXT NOT NULL, series TEXT NOT NULL, at TEXT NOT NULL, rows TEXT NOT NULL, note TEXT, PRIMARY KEY(pool, series)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS late_looks (id INTEGER PRIMARY KEY, pool TEXT NOT NULL, mint TEXT, at TEXT NOT NULL, doc TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS watch (
+  pool TEXT PRIMARY KEY, dex TEXT NOT NULL, mint TEXT, quote_mint TEXT, vault TEXT, created_at TEXT NOT NULL, started_at TEXT NOT NULL,
+  base_lp TEXT NOT NULL, base_unowned TEXT NOT NULL, base_money REAL,
+  reads INTEGER NOT NULL DEFAULT 0, fails INTEGER NOT NULL DEFAULT 0, prev_at TEXT, last_at TEXT, last_lp REAL, last_money REAL,
+  gone_at TEXT, gone_lp REAL, gone_money REAL, ended_at TEXT, ended_why TEXT
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS watch_open ON watch(ended_at);
 CREATE INDEX IF NOT EXISTS late_looks_pool ON late_looks(pool, id);
 CREATE INDEX IF NOT EXISTS late_looks_mint ON late_looks(mint);
 CREATE TABLE IF NOT EXISTS ticks (
@@ -82,6 +89,14 @@ export function openDb(file) {
 
   const q = {
     kvGet: db.prepare('SELECT value FROM kv WHERE key = ?'),
+    watchStart: db.prepare('INSERT OR IGNORE INTO watch(pool, dex, mint, quote_mint, vault, created_at, started_at, base_lp, base_unowned, base_money) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+    watchOpen: db.prepare('SELECT * FROM watch WHERE ended_at IS NULL ORDER BY started_at'),
+    watchFor: db.prepare('SELECT * FROM watch WHERE pool = ?'),
+    // a reading that is not the end: the one before it is kept, so the moment the money left lies between the two
+    watchRead: db.prepare('UPDATE watch SET reads = reads + 1, fails = 0, prev_at = last_at, last_at = ?2, last_lp = ?3, last_money = ?4 WHERE pool = ?1'),
+    watchGone: db.prepare("UPDATE watch SET reads = reads + 1, fails = 0, gone_at = ?2, gone_lp = ?3, gone_money = ?4, ended_at = ?2, ended_why = 'gone' WHERE pool = ?1 AND ended_at IS NULL"),
+    watchFail: db.prepare('UPDATE watch SET fails = fails + 1 WHERE pool = ?'),
+    watchEnd: db.prepare('UPDATE watch SET ended_at = ?2, ended_why = ?3 WHERE pool = ?1 AND ended_at IS NULL'),
     kvSet: db.prepare('INSERT INTO kv(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
     call: db.prepare('INSERT INTO api_calls(at, vendor, endpoint, status, ms, note) VALUES(?, ?, ?, ?, ?, ?)'),
     poolGet: db.prepare('SELECT * FROM pools WHERE pool = ?'),
@@ -190,6 +205,14 @@ export function openDb(file) {
     raw: db,
     close: () => db.close(),
     kvGet: (k) => q.kvGet.get(k)?.value ?? null,
+    // The watch: one row for each pool being read on Solana between its looks.
+    watchStart: (w) => q.watchStart.run(w.pool, w.dex, w.mint ?? null, w.quote_mint ?? null, w.vault ?? null, w.created_at, w.started_at, w.base_lp, w.base_unowned ?? '0', w.base_money ?? null).changes === 1,
+    watchOpen: () => q.watchOpen.all(),
+    watchFor: (pool) => q.watchFor.get(pool) ?? null,
+    watchRead: (pool, at, lp, money) => { q.watchRead.run(pool, at, lp, money); },
+    watchGone: (pool, at, lp, money) => q.watchGone.run(pool, at, lp, money).changes === 1,
+    watchFail: (pool) => { q.watchFail.run(pool); return q.watchFor.get(pool)?.fails ?? 0; },
+    watchEnd: (pool, at, why) => { q.watchEnd.run(pool, at, why); },
     kvSet: (k, v) => { q.kvSet.run(k, String(v)); },
 
     // Count a call BEFORE it is made. Returns { allowed, n }. Past the hard stop nothing is counted or sent.
