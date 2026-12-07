@@ -290,6 +290,8 @@ test('with enough launches on record, the landing page says what the record show
     // the opening leads with the first claim and its count, and the record comes before the launches to start with
     assert.ok(text.includes("9 in 10 had lost their money six hours after the pool opened. That's 37 of the 40 launches old enough to grade."));
     assert.ok(index.indexOf('id="record"') > 0 && index.indexOf('id="record"') < index.indexOf('id="latest"'));
+    // six clean launches are far too few to set against the flagged ones, so that comparison is not made
+    assert.ok(!text.includes('of flagged launches were still trading'));
     // when the money was taken out, with the first look marked; no claim about the price without the trades to count
     assert.ok(text.includes('When the money starts to leave'));
     assert.ok(!text.includes("The price doesn't warn you"));

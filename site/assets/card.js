@@ -20,6 +20,7 @@
     return (Array.from(t)[0] ?? '?').toUpperCase();
   };
   const DEAD = ['emptied', 'pulled', 'dumped'];
+  const PULLS_READ = ['pumpswap', 'meteora-damm-v2'];
   // The reading a card speaks from: the latest one that was graded. A later reading that says nothing about the pool
   // (CoinGecko dropped it, or it could not be graded) does not undo an earlier one that found the money gone.
   const lastGraded = (d) => {
@@ -248,7 +249,9 @@
     if (m && pulls > 0) out.push(pools >= pulls ? `The wallet that made it had ${pl(pools, 'earlier pool')} on record, and is on record taking money out of ${N(pulls)}.` : `The wallet that made it is on record taking money out of ${pl(pulls, 'earlier pool')}.`);
     else if (eb === 'fail' && l.held !== null && l.held !== undefined) out.push(`First-minute buyers ${late ? 'hold' : 'held'} ${share(l.held)} of all the tokens.`);
     else if (regulars) out.push(`${N(b.seen_5)} of its ${N(b.checked)} ${l && b.checked < l.early_buyers ? 'biggest ' : ''}first buyers had been first into five or more earlier launches.`);
-    else if (m && pools > 0) out.push(`The wallet that made it had ${pl(pools, 'earlier pool')} on record${m.pulls_before === 0 ? ', and isn\'t on record taking money out of any pool' : ''}.`);
+    // "Isn't on record taking money out" is only said where the record could have seen it: who takes money out is
+    // read on these venues and no others.
+    else if (m && pools > 0) out.push(`The wallet that made it had ${pl(pools, 'earlier pool')} on record${m.pulls_before === 0 && PULLS_READ.includes(d.dex) ? ', and isn\'t on record taking money out of any pool' : ''}.`);
     else if (m && pools === 0) out.push('It\'s the first pool on record from the wallet that made it.');
     else if (!m && d.born?.route === 'curve') out.push('It came off a launchpad sale.');
     // nothing on the maker: say who bought, when that was read

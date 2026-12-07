@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { openDb } from '../src/db.mjs';
 import { CONFIG } from '../src/config.mjs';
-import { buildCard } from '../src/card.mjs';
+import { buildCard, wilson } from '../src/card.mjs';
 import { CHECK_ORDER } from '../src/screener.mjs';
 import { lateDoc } from '../src/late.mjs';
 import { kindOf, firstHour, cohortStats } from './cohort.mjs';
@@ -220,12 +220,19 @@ const tail = q('SELECT pool, real_money_usd, admitted, reason FROM pools WHERE c
 
 // ---------- the report card, one per version of the checks that has anything graded
 const versions = [...new Set(q('SELECT DISTINCT screener_version AS v FROM screens').map((r) => r.v))].sort(byVersion).reverse();
+function* onlyRoute(rows, route) { for (const r of rows) { if (json(r.facts, {})?.born?.route === route) yield r; } }
 const cards = [];
 for (const v of versions) {
   const perHorizon = {};
   for (const h of HORIZONS) {
     const card = buildCard(db.cardRows(h, OV, v), { horizon: h, screener: v, cfg: CONFIG });
-    if (card.all.n > 0) perHorizon[h] = card;
+    if (card.all.n > 0) {
+      // Like with like. A launch that passes every check has, so far, always come off a launchpad sale, while most
+      // flagged launches are pools a wallet made itself. So the same grading is also done on launchpad launches alone.
+      const pad = buildCard(onlyRoute(db.cardRows(h, OV, v), 'curve'), { horizon: h, screener: v, cfg: CONFIG });
+      card.launchpad = { flagged: pad.by_result?.flagged?.standing ?? null, passed: pad.by_result?.passed?.standing ?? null, passed_n: pad.by_result?.passed?.n ?? 0 };
+      perHorizon[h] = card;
+    }
   }
   const span = q("SELECT MIN(at) AS a, MAX(at) AS b, COUNT(*) AS n FROM screens WHERE screener_version = ? AND stage = 't0'", v)[0];
   const graded = Math.max(0, ...Object.values(perHorizon).map((c) => c.all.graded));
@@ -274,7 +281,7 @@ const record = all.map((s) => {
   const outs = outcomesBy.get(s.pool) ?? [], six = outs.find((o) => o.horizon === 'h6') ?? null;
   const flaggedAt = s.looks.find((l) => l.status === 'flagged') ?? null, p = pools.get(s.pool);
   return { six: six && !['missed', 'unknown', 'delisted'].includes(six.class) ? six : null, look: s.first_look_min, flag: flaggedAt ? minutesIn(p, flaggedAt.at) : null, place: s.place,
-    pulled: wasPulled(s), start: wasPulled(s) ? removedAt(s) : null }; // start: the minute the first money left a pool that was pulled
+    pulled: wasPulled(s), start: wasPulled(s) ? removedAt(s) : null, v: s.version }; // start: the minute the first money left a pool that was pulled
 });
 const graded6 = record.filter((r) => r.six), gone6 = graded6.filter((r) => GONE.has(r.six.class));
 const taken6 = (r) => r.six.cause === 'pulled' || r.six.class === 'pulled';
@@ -294,6 +301,14 @@ const claims = {
   // Money had started leaving before the first look, so the pull has no minute on record and nothing is timed from it.
   untimed: pulled.length - timed.length, late_looks: pulledAll.length - pulled.length,
 };
+// Which versions of the checks the misses came from: the newest run of versions with timed pulls and no miss among them.
+{
+  const flaggedSet = new Set(flaggedFirst), byV = new Map();
+  for (const r of timed) { const t = byV.get(r.v) ?? { n: 0, missed: 0 }; t.n++; if (!flaggedSet.has(r)) t.missed++; byV.set(r.v, t); }
+  const vs = [...byV.keys()].sort(byVersion), clean = [];
+  for (let i = vs.length - 1; i >= 0 && byV.get(vs[i]).missed === 0; i--) clean.unshift(vs[i]);
+  claims.clean_since = clean.length && clean.length < vs.length ? { from: clean[0], to: clean[clean.length - 1], n: clean.reduce((s, v) => s + byV.get(v).n, 0), before: vs[vs.length - clean.length - 1] } : null;
+}
 // How the launches listed as not flagged (through both looks with their money) went on: of those graded at six hours, how many were still trading.
 const throughSix = record.filter((r) => r.place === 'through' && r.six);
 board.later = { n: throughSix.length, standing: throughSix.filter((r) => r.six.class === 'standing').length, quiet: throughSix.filter((r) => r.six.class === 'quiet').length,
@@ -377,6 +392,12 @@ const firstVersions = [...new Set(all.map((s) => s.version))].sort(byVersion);
 const bigCoin = firstVersions.some((v) => byVersion(v, CONFIG.listedNames.since) >= 0);
 const noPullCheck = all.filter((s) => !s.first.checks?.liquidity_pullable).length;
 const readBy = firstVersions.length ? `The launches here were first read by checks ${firstVersions.length > 1 ? `${firstVersions[0]} to ${firstVersions[firstVersions.length - 1]}` : firstVersions[0]}.${noPullCheck ? ` ${noPullCheck.toLocaleString('en-US')} of the earliest ${noPullCheck === 1 ? 'was' : 'were'} read before the check on who can take the money out existed.` : ''}` : null;
+// Does a flag mean anything? The report card's own six-hour figures for the newest graded version of the checks: of the
+// launches the first look flagged, and of those it found no red flags on, how many were still standing.
+// What the first look's reading of the pool means, at six hours: launches one wallet could empty against launches
+// that came off a launchpad sale. Counted over every launch on record that was graded then.
+const goneBy = (kind) => { const g = cohortRows.filter((r) => r.kind === kind && ['gone', 'dumped', 'kept'].includes(r.six)); return wilson(g.filter((r) => r.six === 'gone').length, g.length); };
+claims.kinds = { pullable: goneBy('pullable'), launchpad: goneBy('launchpad') };
 const home = landingPage({ board, picks, hero: heroData, tail, checks: aboutChecks(CONFIG, { bigCoin }), claims, gap, read: readBy, ctx });
 const boardHtml = boardPage({ board, rows: boardRows, shownFlagged: SHOWN_FLAGGED, ctx });
 const cardBody = (c) => reportPage({ card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });

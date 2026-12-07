@@ -218,6 +218,12 @@ function claimsSection(c, ctx, { led = false } = {}) {
   const inTen = (k, of) => { const t = Math.round((k / of) * 10); return t >= 1 && t <= 9 ? `${t}<small>in 10</small>` : `${pct(k / of)}`; };
   const was = (k) => (k === 1 ? 'was' : 'were');
   const items = [];
+  // What the first look's reading of the pool means: launches one wallet could empty against launches off a launchpad
+  // sale. Said only when both counts are 30 or more and their likely ranges do not overlap. (Flagged against not
+  // flagged is not said here: nearly every unflagged launch is a launchpad one, so that would compare kinds of pool.)
+  const f = c.kinds?.pullable, p = c.kinds?.launchpad;
+  if (f && p && f.n >= 30 && p.n >= 30 && f.lo > p.hi) items.push([`${pct(f.rate)}`.replace('%', '<small>%</small>'), `of launches one wallet could empty had lost their money by six hours. Of those that came off a launchpad sale, ${pct(p.rate)} had.`,
+    `${n(f.k)} of ${n(f.n)} against ${n(p.k)} of ${n(p.n)}. Which of the two a launch is gets read at the first look.`]);
   if (c.six_n >= 30 && !led) items.push([inTen(c.six_gone, c.six_n), 'had lost their money six hours after the pool opened.',
     `${n(c.six_gone)} of the ${n(c.six_n)} launches old enough to grade. ${n(c.six_standing)} ${was(c.six_standing)} still trading.`]);
   if (c.six_gone >= 30) {
@@ -229,7 +235,7 @@ function claimsSection(c, ctx, { led = false } = {}) {
   if (c.flagged_first >= 30 && c.lead_median !== null) {
     const m = Math.max(1, Math.round(c.lead_median)), flaggedShare = c.launches ? c.flagged_any / c.launches : 0;
     items.push([`${m}<small>minute${m === 1 ? '' : 's'}</small>`, 'is how far ahead the flag came, at the median, when the money was taken out.',
-      `A flag came first in ${n(c.flagged_first)} of ${n(c.timed)}. ${n(c.not_flagged_in_time)} ${c.not_flagged_in_time === 1 ? 'wasn\'t' : 'weren\'t'} flagged in time.${c.untimed ? ` In ${n(c.untimed)} more, money had started leaving before the first look, so ${c.untimed === 1 ? 'it isn\'t' : 'they aren\'t'} timed.` : ''}${c.late_looks ? ` ${n(c.late_looks)} more whose money was taken out ${c.late_looks === 1 ? 'was' : 'were'} first read more than ten minutes in, and ${c.late_looks === 1 ? 'is' : 'are'} left out.` : ''}${flaggedShare >= 0.5 ? ` ${flaggedShare >= 0.9 ? 'Nearly every launch gets' : 'Most launches get'} flagged (${n(c.flagged_any)} of ${n(c.launches)}), so read what a flag says: each launch's page gives the reason.` : ''}`]);
+      `A flag came first in ${n(c.flagged_first)} of ${n(c.timed)}. ${n(c.not_flagged_in_time)} ${c.not_flagged_in_time === 1 ? 'wasn\'t' : 'weren\'t'} flagged in time.${c.untimed ? ` In ${n(c.untimed)} more, money had started leaving before the first look, so ${c.untimed === 1 ? 'it isn\'t' : 'they aren\'t'} timed.` : ''}${c.clean_since ? ` Every miss was read by checks ${esc(c.clean_since.before)} or earlier; checks ${esc(c.clean_since.from)}${c.clean_since.to !== c.clean_since.from ? ` to ${esc(c.clean_since.to)}` : ''} flagged all ${n(c.clean_since.n)} of theirs first.` : ''}${c.late_looks ? ` ${n(c.late_looks)} more whose money was taken out ${c.late_looks === 1 ? 'was' : 'were'} first read more than ten minutes in, and ${c.late_looks === 1 ? 'is' : 'are'} left out.` : ''}${flaggedShare >= 0.5 ? ` ${flaggedShare >= 0.9 ? 'Nearly every launch gets' : 'Most launches get'} flagged (${n(c.flagged_any)} of ${n(c.launches)}), so read what a flag says: each launch's page gives the reason.` : ''}`]);
   }
   if (led && c.six_n >= 30) {
     const rest = [c.six_quiet ? `${n(c.six_quiet)} more had gone quiet (under five trades in the last hour) without being emptied` : '', c.six_dumped ? `${n(c.six_dumped)} had fallen 80% or more in price` : ''].filter(Boolean).join(', and ');
@@ -420,7 +426,7 @@ function endings(card) {
       <p class="fsub">All ${n(g)} graded launches.</p>
       <div class="funnel">${parts.map((x) => `<i style="flex:${x.v}; background:${x.color}" title="${x.label}: ${x.v}"></i>`).join('')}</div>
       <div class="funnel-key">${parts.map((x) => `<span><i style="background:${x.color}"></i>${x.label} <b>${n(x.v)}</b></span>`).join('')}</div>
-      ${pulls?.n ? `<p class="fignote big">In ${n(pulls.n)}, someone took out half or more of the money.${med !== null && pulls.timed ? ` Of the ${n(pulls.timed)} with a known time, half came within ${Math.ceil(med)} minutes.` : ''}${maker?.n ? ` The pool's creator did it in ${n(maker.k)} of the ${n(maker.n)} that could be traced.` : ''}</p>` : ''}
+      ${pulls?.n ? `<p class="fignote big">In ${n(pulls.n)}, someone took out half or more of the money.${med !== null && pulls.timed ? ` Of the ${n(pulls.timed)} with a known time, half came within ${Math.ceil(med)} minutes.` : ''}${maker?.n ? (maker.k === maker.n ? ` The record shows the pool's creator did it in ${n(maker.k)}${pulls.n > maker.n ? `; for the other ${n(pulls.n - maker.n)} it can't tell who` : ''}.` : ` The pool's creator did it in ${n(maker.k)} of the ${n(maker.n)} that could be traced.`) : ''}</p>` : ''}
     </section>`;
 }
 function standardRows(card) {
@@ -462,8 +468,20 @@ export function reportPage({ card, newest, others, recent, ctx }) {
   const mainH = main.horizon;
   // The answer first, in a sentence. "Yes" or "no" only when the two ranges don't overlap; otherwise it is too early.
   const fl = main.by_result?.flagged?.standing, ps = main.by_result?.passed?.standing;
-  const answer = fl?.n && ps?.n ? `<div class="say-wrap"><p class="say">Does the screening work? ${ps.lo > fl.hi ? 'So far, yes.' : ps.hi < fl.lo ? 'So far, no.' : 'Too early to say.'}</p>
-      <p class="lede">${HORIZON_WORDS[mainH].replace(/^./, (c) => c.toUpperCase())}, <b>${n(fl.k)} of ${n(fl.n)}</b> flagged launches were still standing (${pct(fl.rate)}). Of those that passed every check, <b>${n(ps.k)} of ${n(ps.n)}</b> were (${pct(ps.rate)}).${ps.n < 30 ? ` ${n(ps.n)} is too few to trust yet.` : ''}</p></div>` : '';
+  // When every launch that passed came off a launchpad sale, flagged against passed over all launches compares two
+  // kinds of pool: most flagged launches are pools a wallet made itself. Then the answer is taken among launchpad
+  // launches alone, and the page says so.
+  const lp = main.launchpad, sameKind = !!(lp?.flagged?.n && lp?.passed?.n && main.by_result?.passed?.n === lp.passed_n);
+  const [af, ap] = sameKind ? [lp.flagged, lp.passed] : [fl, ps];
+  const When = HORIZON_WORDS[mainH].replace(/^./, (c) => c.toUpperCase());
+  // The same like-for-like figures at the later readings, each said with whether its two ranges overlap. No reading
+  // is picked for looking best: every one with 30 or more on both sides is given.
+  const laterSay = !sameKind ? '' : hs.filter((h) => h !== mainH).map((h) => { const l = card.horizons[h].launchpad; return l?.flagged?.n >= 30 && l?.passed?.n >= 30
+    ? ` ${HORIZON_WORDS[h].replace(/^./, (c) => c.toUpperCase())} it's ${pct(l.flagged.rate)} (${n(l.flagged.k)} of ${n(l.flagged.n)}) against ${pct(l.passed.rate)} (${n(l.passed.k)} of ${n(l.passed.n)}), and the ranges ${l.passed.lo > l.flagged.hi || l.passed.hi < l.flagged.lo ? "don't overlap" : 'overlap'}.` : ''; }).join('');
+  const answer = fl?.n && ps?.n ? `<div class="say-wrap"><p class="say">Does the screening work? ${ap.lo > af.hi ? 'So far, yes.' : ap.hi < af.lo ? 'So far, no.' : 'Too early to say.'}</p>
+      ${sameKind ? `<p class="lede">Every launch that passed every check came off a launchpad sale, so they're set against flagged launches that did too. ${When}, <b>${n(af.k)} of ${n(af.n)}</b> of those flagged launches were still standing (${pct(af.rate)}, likely ${pct(af.lo)} to ${pct(af.hi)}). Of those that passed, <b>${n(ap.k)} of ${n(ap.n)}</b> were (${pct(ap.rate)}, likely ${pct(ap.lo)} to ${pct(ap.hi)}).${ap.lo > af.hi || ap.hi < af.lo ? '' : ' The two ranges overlap.'}${laterSay}</p>
+      <p class="caveat">Over all launches it's ${pct(fl.rate)} of flagged (${n(fl.k)} of ${n(fl.n)}) against ${pct(ps.rate)} of passed. Most of that gap is the kind of pool: most flagged launches are pools a wallet made itself, and nearly all of those die.</p>`
+    : `<p class="lede">${When}, <b>${n(fl.k)} of ${n(fl.n)}</b> flagged launches were still standing (${pct(fl.rate)}). Of those that passed every check, <b>${n(ps.k)} of ${n(ps.n)}</b> were (${pct(ps.rate)}).${ps.n < 30 ? ` ${n(ps.n)} is too few to trust yet.` : ''}</p>`}</div>` : '';
   return `  <main class="view">
     <div class="sec-head">
       <h2>Report card</h2>

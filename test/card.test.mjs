@@ -79,6 +79,8 @@ test('the sentence on a card says what was read and what became of it, and leave
   assert.equal(second({ maker: { w: MAKER, pools_before: 3, pulls_before: 5 } }), 'The wallet that made it is on record taking money out of 5 earlier pools.');
   assert.equal(second({ maker: { w: MAKER, pools_before: 0, pulls_before: 2 } }), 'The wallet that made it is on record taking money out of 2 earlier pools.');
   assert.equal(second({ maker: { w: MAKER, pools_before: 1, pulls_before: 0 }, buyers: null }), "The wallet that made it had 1 earlier pool on record, and isn't on record taking money out of any pool.");
+  // on a venue where the record can't see who takes money out, "isn't on record" would say nothing, so it isn't said
+  assert.equal(second({ dex: 'raydium-clmm', maker: { w: MAKER, pools_before: 36, pulls_before: 0 }, buyers: null }), 'The wallet that made it had 36 earlier pools on record.');
   assert.equal(second({ maker: { w: MAKER, pools_before: 3, pulls_before: null }, buyers: null }), 'The wallet that made it had 3 earlier pools on record.');
   assert.equal(second({ maker: { w: MAKER, pools_before: 0, pulls_before: 0 }, buyers: null }), "It's the first pool on record from the wallet that made it.");
   assert.equal(second({ maker: null, born: { route: 'curve' }, buyers: null }), 'It came off a launchpad sale.');
