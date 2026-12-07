@@ -105,6 +105,11 @@ export const CONFIG = {
   // day. A list older than maxAgeDays is not used. A name or ticker shorter than minLength is never matched.
   listedNames: { since: 'v0.11', top: 250, refreshHours: 24, retryMin: 60, maxAgeDays: 7, minLength: 3 },
   quoteDecimals: { SOL: 9, USDC: 6, USDT: 6 },
+  // The day-three look. A launch still standing at its day-three reading is read again in full, with its price hour by
+  // hour since it opened. This is what the judge reads (the judge itself is not called here). It has to be taken on
+  // the day: holders, balances and the pool as they stood then cannot be read back later.
+  //   withinHours: how long after the reading a look may still be taken. tries: looks attempted for one launch.
+  deep: { horizon: 'd3', stage: 'd3', perTick: 3, withinHours: 12, tries: 3, hourlyLimit: 100 },
   // The watch. A pool whose liquidity a wallet can take out is read on Solana on every pass (watch.mjs): its own count
   // of liquidity and the money on its money side, against what the first look found. One Solana read for fifty pools,
   // and no CoinGecko call. It stops when half or more of both has gone, or when the pool is this many minutes old.

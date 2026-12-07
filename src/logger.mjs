@@ -709,6 +709,38 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     return { done, errors };
   }
 
+  // 5. The day-three look: a launch still standing at its day-three reading is read again in full, and its price hour
+  //    by hour since it opened is kept with the look. It is stored like any other look, under its own stage.
+  const deepTries = new Map(); // pool -> looks attempted
+  async function deepLooks() {
+    const d = cfg.deep;
+    let done = 0, errors = 0;
+    if (!d) return { done, errors };
+    const due = db.deepDue(d.horizon, cfg.outcomes.version, new Date(now() - d.withinHours * 3_600_000).toISOString(), d.stage, d.perTick * 4)
+      .filter((p) => (deepTries.get(p.pool) ?? 0) < d.tries).slice(0, d.perTick);
+    if (!due.length) return { done, errors };
+    const r = await cg.poolsMulti(network, due.map((g) => g.pool));
+    if (!r.ok) return { done, errors: 1 };
+    const readAt = iso(), byAddr = byAddress(r.body);
+    for (const ref of due) {
+      deepTries.set(ref.pool, (deepTries.get(ref.pool) ?? 0) + 1);
+      try {
+        const packet = await snapshot(ref, d.stage, byAddr.get(ref.pool) ?? null, readAt);
+        // Price by the hour since the pool opened. Kept as it came: the hour, open, high, low, close and dollars traded.
+        let hourly = { ok: false, error: 'not read' };
+        if (typeof cg.ohlcv === 'function') {
+          const h = await cg.ohlcv(network, ref.pool, 'hour', { aggregate: 1, limit: d.hourlyLimit, currency: 'usd', token: 'base' });
+          const list = h.ok ? h.body?.data?.attributes?.ohlcv_list : null;
+          hourly = Array.isArray(list) ? { ok: true, rows: list.filter((x) => Array.isArray(x) && x.length >= 6 && x.every((v) => typeof v === 'number' && Number.isFinite(v))).sort((a, b) => a[0] - b[0]) }
+            : { ok: false, error: h.ok ? 'malformed' : (h.status || 'network') };
+        }
+        judge(ref, { ...packet, hourly });
+        done++;
+      } catch (e) { if (e instanceof BudgetError) throw e; errors++; log(`error ${d.stage} ${ref.pool}: ${e.message}`); }
+    }
+    return { done, errors };
+  }
+
   async function tick({ maxSnapshots = Infinity } = {}) {
     const at = iso();
     // Each step is fenced off: one bad answer must not cost the steps after it.
@@ -760,14 +792,17 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     // What became of earlier launches: every reading that has come due.
     const graded = grader ? await step('outcomes', () => grader.run(), { done: 0, errors: 0 }) : { done: 0, errors: 0 };
     errors += graded.errors;
+    // Launches a reading just found still standing at day three are looked at again in full, for the judge.
+    const deep = looksOpen ? await step('day-three looks', () => deepLooks(), { done: 0, errors: 0 }) : { done: 0, errors: 0 };
+    errors += deep.errors;
     // The first hour's price for launches whose hour is over. For the launch's page only; it comes last, and a failure
     // here is counted on its own, because it says nothing about how well this pass watched.
     const priced = candler ? await step('candles', () => candler.run(), { done: 0, errors: 0 }) : { done: 0, errors: 0 };
     const summary = { at, pages: d.pages, seen: d.seen, fresh: d.fresh.length, waiting: d.waiting, admitted: a.admitted.length,
-      snapshots: snapshots + later.done, later: later.done, outcomes: graded.done, candles: priced.done, candle_errors: priced.errors, makers_traced: traced.done, watched: watched.read, watch_gone: watched.gone, watch_errors: watched.errors, looks_open: looksOpen, errors, capped: d.capped, ...counts, calls: cg.calls() };
+      snapshots: snapshots + later.done, later: later.done, outcomes: graded.done, candles: priced.done, candle_errors: priced.errors, makers_traced: traced.done, day3_looks: deep.done, watched: watched.read, watch_gone: watched.gone, watch_errors: watched.errors, looks_open: looksOpen, errors, capped: d.capped, ...counts, calls: cg.calls() };
     db.tickPut({ ...summary, note: d.error ? `megafilter ${d.error}` : null });
     return summary;
   }
 
-  return { discover, admit, snapshot, tick, laterLooks, traceMakers, tokenPools };
+  return { discover, admit, snapshot, tick, laterLooks, deepLooks, traceMakers, tokenPools };
 }

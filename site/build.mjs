@@ -50,7 +50,11 @@ const firstSeen = q('SELECT MIN(first_seen_at) AS at FROM pools')[0]?.at ?? null
 // ---------- every launch we looked at
 const pools = new Map(q('SELECT * FROM pools').map((p) => [p.pool, p]));
 const looksBy = new Map(), outcomesBy = new Map();
+// A day-three look is the judge's reading of a launch that lasted. It is kept apart: every count on the site is made
+// from the looks at the launch itself.
+const deepBy = new Map();
 for (const s of q('SELECT pool, stage, at, screener_version, status, reason, checks, facts FROM screens ORDER BY at')) {
+  if (s.stage !== 't0' && s.stage !== 't30') { deepBy.set(s.pool, { stage: s.stage, at: s.at, version: s.screener_version, status: s.status, reason: s.reason, checks: json(s.checks, {}), facts: json(s.facts, {}) }); continue; }
   if (!looksBy.has(s.pool)) looksBy.set(s.pool, []);
   looksBy.get(s.pool).push({ stage: s.stage, at: s.at, version: s.screener_version, status: s.status, reason: s.reason, checks: json(s.checks, {}), facts: json(s.facts, {}) });
 }

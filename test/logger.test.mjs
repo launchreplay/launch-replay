@@ -30,6 +30,8 @@ function world(useCfg = cfg) {
     topHolders: async () => { n++; return { ok: true, status: 200, body: { data: { attributes: { holders: [] } } } }; },
     tokenPools: async () => { n++; return { ok: true, status: 200, body: { data: [] } }; },
     liquidityEvents: async () => { n++; return { ok: true, status: 200, body: { data: [] } }; },
+    ohlcv: async (_net, pool, timeframe, params) => { n++; calls.push(['ohlcv', pool, timeframe, params.limit]); return state.failHourly ? { ok: false, status: 500 } : { ok: true, status: 200, body: { data: { attributes: { ohlcv_list: state.hourly ?? [] } } } }; },
+    ohlcv: async (_net, pool, timeframe, params) => { n++; calls.push(['ohlcv', pool, timeframe, params.limit]); return state.failHourly ? { ok: false, status: 500 } : { ok: true, status: 200, body: { data: { attributes: { ohlcv_list: state.hourly ?? [] } } } }; },
     tradesRange: async (_net, pool, from, to) => {
       n++; calls.push(['trades', pool, from, to]);
       if (state.failTrades) return { rows: [], pages: 0, truncated: true, error: 500 };
@@ -367,4 +369,142 @@ test('a first look that could not read the first minute built no list of wallets
   const t30 = db.snapshotGet('PoolOk', 't30').packet;
   const checks30 = JSON.parse(db.raw.prepare("SELECT checks FROM screens WHERE stage = 't30'").get().checks);
   assert.deepEqual([t30.trades.first.rows.length > 0, t30.funding.wallets, t30.funding.finished_at ?? null, state.lateTraces ?? null, checks30.linked_buyers.state], [true, [], null, null, 'unread']);
+});
+
+test('a launch still standing at its day-three reading is looked at again in full, once, with its price by the hour', async () => {
+  const { db, state, logger, clock, calls } = world();
+  state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200), mfRow('PoolGone', 'MintG', 'pumpswap', 190)];
+  state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  state.multi.set('PoolGone', multiRow('PoolGone', 100));
+  await logger.tick();
+  state.megafilter = [];
+  // three days on: one launch is graded standing, the other emptied
+  clock.advance(3 * 24 * 3_600_000);
+  const grade = (pool, cls) => db.outcomePut({ pool, horizon: 'd3', version: cfg.outcomes.version, at: new Date(clock.now()).toISOString(), age_min: 4320, late: false, class: cls, cause: null, money_ratio: 1, price_ratio: 1, detail: {} });
+  grade('PoolOk', 'standing'); grade('PoolGone', 'emptied');
+  // newest first, as CoinGecko sends them, with one row that is not six numbers
+  state.hourly = [[7200, 1.2, 1.4, 1.1, 1.3, 900], [3600, 1, 1.2, 0.9, 1.2, 500], [0, 'x', 1, 1, 1, 1]];
+  calls.length = 0;
+  const t = await logger.tick();
+  assert.equal(t.day3_looks, 1);
+  const looks = db.raw.prepare("SELECT pool, stage, status FROM screens WHERE stage = 'd3'").all();
+  assert.deepEqual(looks.map((l) => l.pool), ['PoolOk']); // only the one still standing
+  assert.deepEqual(calls.filter((c) => c[0] === 'ohlcv'), [['ohlcv', 'PoolOk', 'hour', cfg.deep.hourlyLimit]]);
+  const packet = db.snapshotGet('PoolOk', 'd3').packet;
+  assert.deepEqual(packet.hourly, { ok: true, rows: [[3600, 1, 1.2, 0.9, 1.2, 500], [7200, 1.2, 1.4, 1.1, 1.3, 900]] }); // oldest first, the bad row dropped
+  assert.equal(packet.stage, 'd3');
+  // it is read as it is now: the first buyers' balances were read again
+  assert.ok(state.balanceReads >= 2);
+  // once is enough: the next pass takes no second look
+  assert.equal((await logger.tick()).day3_looks, 0);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM snapshots WHERE stage = 'd3'").get().n, 1);
+  // the looks at the launch itself are untouched, and nothing new is watched or recorded as a first buyer
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM screens WHERE stage = 't0'").get().n, 2);
+});
+
+test('a day-three look that fails is tried a few times and then left, and a reading too long ago is not looked at late', async () => {
+  const { db, state, logger, clock } = world();
+  state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200)];
+  state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  await logger.tick();
+  state.megafilter = [];
+  clock.advance(3 * 24 * 3_600_000);
+  db.outcomePut({ pool: 'PoolOk', horizon: 'd3', version: cfg.outcomes.version, at: new Date(clock.now()).toISOString(), age_min: 4320, late: false, class: 'standing', cause: null, money_ratio: 1, price_ratio: 1, detail: {} });
+  // the price by the hour does not come back: the look is still taken, and says so
+  state.failHourly = true;
+  assert.equal((await logger.tick()).day3_looks, 1);
+  assert.deepEqual(db.snapshotGet('PoolOk', 'd3').packet.hourly, { ok: false, error: 500 });
+
+  // another launch, whose look keeps crashing: three tries, then no more
+  const w = world();
+  w.state.megafilter = [mfRow('PoolBad', 'MintB2', 'pumpswap', 200)];
+  w.state.multi.set('PoolBad', multiRow('PoolBad', 100));
+  await w.logger.tick();
+  w.state.megafilter = [];
+  w.clock.advance(3 * 24 * 3_600_000);
+  w.db.outcomePut({ pool: 'PoolBad', horizon: 'd3', version: cfg.outcomes.version, at: new Date(w.clock.now()).toISOString(), age_min: 4320, late: false, class: 'standing', cause: null, money_ratio: 1, price_ratio: 1, detail: {} });
+  w.state.failBalances = true; // the Solana read of the first buyers throws
+  let tried = 0;
+  for (let i = 0; i < 6; i++) { const t = await w.logger.tick(); tried += t.errors; assert.equal(t.day3_looks, 0); }
+  assert.equal(w.db.raw.prepare("SELECT COUNT(*) n FROM snapshots WHERE stage = 'd3'").get().n, 0);
+  assert.ok(tried <= cfg.deep.tries, `${tried} tries`);
+  // and a reading from longer ago than the window is not looked at now: the launch as it is today is not the launch then
+  const late = world();
+  late.state.megafilter = [mfRow('PoolOld', 'MintOld', 'pumpswap', 200)];
+  late.state.multi.set('PoolOld', multiRow('PoolOld', 100));
+  await late.logger.tick();
+  late.state.megafilter = [];
+  late.clock.advance(3 * 24 * 3_600_000);
+  late.db.outcomePut({ pool: 'PoolOld', horizon: 'd3', version: cfg.outcomes.version, at: new Date(late.clock.now()).toISOString(), age_min: 4320, late: false, class: 'standing', cause: null, money_ratio: 1, price_ratio: 1, detail: {} });
+  late.clock.advance((cfg.deep.withinHours + 1) * 3_600_000);
+  assert.equal((await late.logger.tick()).day3_looks, 0);
+});
+
+test('a launch still standing at its day-three reading is looked at again in full, once, with its price by the hour', async () => {
+  const { db, state, logger, clock, calls } = world();
+  state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200), mfRow('PoolGone', 'MintG', 'pumpswap', 190)];
+  state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  state.multi.set('PoolGone', multiRow('PoolGone', 100));
+  await logger.tick();
+  state.megafilter = [];
+  // three days on: one launch is graded standing, the other emptied
+  clock.advance(3 * 24 * 3_600_000);
+  const grade = (pool, cls) => db.outcomePut({ pool, horizon: 'd3', version: cfg.outcomes.version, at: new Date(clock.now()).toISOString(), age_min: 4320, late: false, class: cls, cause: null, money_ratio: 1, price_ratio: 1, detail: {} });
+  grade('PoolOk', 'standing'); grade('PoolGone', 'emptied');
+  // newest first, as CoinGecko sends them, with one row that is not six numbers
+  state.hourly = [[7200, 1.2, 1.4, 1.1, 1.3, 900], [3600, 1, 1.2, 0.9, 1.2, 500], [0, 'x', 1, 1, 1, 1]];
+  calls.length = 0;
+  const t = await logger.tick();
+  assert.equal(t.day3_looks, 1);
+  const looks = db.raw.prepare("SELECT pool, stage, status FROM screens WHERE stage = 'd3'").all();
+  assert.deepEqual(looks.map((l) => l.pool), ['PoolOk']); // only the one still standing
+  assert.deepEqual(calls.filter((c) => c[0] === 'ohlcv'), [['ohlcv', 'PoolOk', 'hour', cfg.deep.hourlyLimit]]);
+  const packet = db.snapshotGet('PoolOk', 'd3').packet;
+  assert.deepEqual(packet.hourly, { ok: true, rows: [[3600, 1, 1.2, 0.9, 1.2, 500], [7200, 1.2, 1.4, 1.1, 1.3, 900]] }); // oldest first, the bad row dropped
+  assert.equal(packet.stage, 'd3');
+  // it is read as it is now: the first buyers' balances were read again
+  assert.ok(state.balanceReads >= 2);
+  // once is enough: the next pass takes no second look
+  assert.equal((await logger.tick()).day3_looks, 0);
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM snapshots WHERE stage = 'd3'").get().n, 1);
+  // the looks at the launch itself are untouched, and nothing new is watched or recorded as a first buyer
+  assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM screens WHERE stage = 't0'").get().n, 2);
+});
+
+test('a day-three look that fails is tried a few times and then left, and a reading too long ago is not looked at late', async () => {
+  const { db, state, logger, clock } = world();
+  state.megafilter = [mfRow('PoolOk', 'MintO', 'pumpswap', 200)];
+  state.multi.set('PoolOk', multiRow('PoolOk', 100));
+  await logger.tick();
+  state.megafilter = [];
+  clock.advance(3 * 24 * 3_600_000);
+  db.outcomePut({ pool: 'PoolOk', horizon: 'd3', version: cfg.outcomes.version, at: new Date(clock.now()).toISOString(), age_min: 4320, late: false, class: 'standing', cause: null, money_ratio: 1, price_ratio: 1, detail: {} });
+  // the price by the hour does not come back: the look is still taken, and says so
+  state.failHourly = true;
+  assert.equal((await logger.tick()).day3_looks, 1);
+  assert.deepEqual(db.snapshotGet('PoolOk', 'd3').packet.hourly, { ok: false, error: 500 });
+
+  // another launch, whose look keeps crashing: three tries, then no more
+  const w = world();
+  w.state.megafilter = [mfRow('PoolBad', 'MintB2', 'pumpswap', 200)];
+  w.state.multi.set('PoolBad', multiRow('PoolBad', 100));
+  await w.logger.tick();
+  w.state.megafilter = [];
+  w.clock.advance(3 * 24 * 3_600_000);
+  w.db.outcomePut({ pool: 'PoolBad', horizon: 'd3', version: cfg.outcomes.version, at: new Date(w.clock.now()).toISOString(), age_min: 4320, late: false, class: 'standing', cause: null, money_ratio: 1, price_ratio: 1, detail: {} });
+  w.state.failBalances = true; // the Solana read of the first buyers throws
+  let tried = 0;
+  for (let i = 0; i < 6; i++) { const t = await w.logger.tick(); tried += t.errors; assert.equal(t.day3_looks, 0); }
+  assert.equal(w.db.raw.prepare("SELECT COUNT(*) n FROM snapshots WHERE stage = 'd3'").get().n, 0);
+  assert.ok(tried <= cfg.deep.tries, `${tried} tries`);
+  // and a reading from longer ago than the window is not looked at now: the launch as it is today is not the launch then
+  const late = world();
+  late.state.megafilter = [mfRow('PoolOld', 'MintOld', 'pumpswap', 200)];
+  late.state.multi.set('PoolOld', multiRow('PoolOld', 100));
+  await late.logger.tick();
+  late.state.megafilter = [];
+  late.clock.advance(3 * 24 * 3_600_000);
+  late.db.outcomePut({ pool: 'PoolOld', horizon: 'd3', version: cfg.outcomes.version, at: new Date(late.clock.now()).toISOString(), age_min: 4320, late: false, class: 'standing', cause: null, money_ratio: 1, price_ratio: 1, detail: {} });
+  late.clock.advance((cfg.deep.withinHours + 1) * 3_600_000);
+  assert.equal((await late.logger.tick()).day3_looks, 0);
 });

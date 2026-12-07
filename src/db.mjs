@@ -91,6 +91,10 @@ export function openDb(file) {
     kvGet: db.prepare('SELECT value FROM kv WHERE key = ?'),
     watchStart: db.prepare('INSERT OR IGNORE INTO watch(pool, dex, mint, quote_mint, vault, created_at, started_at, base_lp, base_unowned, base_money) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     watchOpen: db.prepare('SELECT * FROM watch WHERE ended_at IS NULL ORDER BY started_at'),
+    // launches graded standing at one reading, with no look of the given stage yet
+    deepDue: db.prepare(`SELECT p.pool, p.mint, p.quote_mint, p.dex, p.name, p.created_at FROM outcomes o JOIN pools p ON p.pool = o.pool
+      WHERE o.horizon = ?1 AND o.version = ?2 AND o.class = 'standing' AND o.at >= ?3
+        AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = o.pool AND s.stage = ?4) ORDER BY o.at LIMIT ?5`),
     watchFor: db.prepare('SELECT * FROM watch WHERE pool = ?'),
     // a reading that is not the end: the one before it is kept, so the moment the money left lies between the two
     watchRead: db.prepare('UPDATE watch SET reads = reads + 1, fails = 0, prev_at = last_at, last_at = ?2, last_lp = ?3, last_money = ?4 WHERE pool = ?1'),
@@ -208,6 +212,7 @@ export function openDb(file) {
     // The watch: one row for each pool being read on Solana between its looks.
     watchStart: (w) => q.watchStart.run(w.pool, w.dex, w.mint ?? null, w.quote_mint ?? null, w.vault ?? null, w.created_at, w.started_at, w.base_lp, w.base_unowned ?? '0', w.base_money ?? null).changes === 1,
     watchOpen: () => q.watchOpen.all(),
+    deepDue: (horizon, version, sinceIso, stage, limit) => q.deepDue.all(horizon, version, sinceIso, stage, Math.max(0, Math.floor(limit))),
     watchFor: (pool) => q.watchFor.get(pool) ?? null,
     watchRead: (pool, at, lp, money) => { q.watchRead.run(pool, at, lp, money); },
     watchGone: (pool, at, lp, money) => q.watchGone.run(pool, at, lp, money).changes === 1,
