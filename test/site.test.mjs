@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { openDb } from '../src/db.mjs';
 import { deriveFacts } from '../src/features.mjs';
 import { screen } from '../src/screener.mjs';
@@ -42,6 +43,25 @@ function launch(db, { pool, mint, name, createdAt, change = (p) => p, outcome = 
   if (sol30 !== null) look('t30', new Date(Date.parse(createdAt) + 1_860_000).toISOString(), sol30, version30, change30);
   if (outcome) db.outcomePut({ pool, horizon: 'h1', version: cfg.outcomes.version, at: new Date(Date.parse(createdAt) + 3_660_000).toISOString(), age_min: 61, late: false, ...outcome, detail: outcome.detail ?? {} });
   return result.status;
+}
+// A launch's own page is drawn in the browser by app.js, from the launch's file. This draws it here, with just enough
+// of a page for the script to run: the address names the launch, and the file is what "fetch" answers with.
+// Returns the page's text. If drawing throws, the page still says "Loading this launch", and a test sees that.
+const SCRIPTS = ['card.js', 'app.js'].map((f) => readFileSync(new URL(`../site/assets/${f}`, import.meta.url), 'utf8'));
+async function drawLaunch(doc, pool = 'So11111111111111111111111111111111111111112') {
+  const el = () => ({ html: '', hidden: false, textContent: '', dataset: {}, classList: { add() {}, remove() {} }, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [],
+    get innerHTML() { return this.html; }, set innerHTML(v) { this.html = v; }, offsetWidth: 0 });
+  const root = el(), wait = el();
+  const page = { title: '', body: { dataset: {} }, documentElement: { dataset: {} }, addEventListener() {}, getElementById: () => null, querySelectorAll: () => [],
+    querySelector: (q) => (q === '#launch' ? root : q === '#launch-wait' ? wait : null) };
+  const world = { document: page, location: { search: `?p=${pool}`, hash: '', href: '' }, innerWidth: 390, matchMedia: () => ({ matches: true }), localStorage: { getItem: () => null, setItem() {} },
+    URLSearchParams, setTimeout: () => 0, clearTimeout() {}, requestAnimationFrame() {}, console,
+    fetch: async () => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => structuredClone(doc) }) };
+  world.window = world;
+  vm.createContext(world);
+  for (const src of SCRIPTS) vm.runInContext(src, world);
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  return { text: root.html.replace(/<svg[\s\S]*?<\/svg>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim(), failed: wait.textContent };
 }
 const build = (path, out) => spawnSync(process.execPath, [BUILD, path, '--out', out], { encoding: 'utf8' });
 const pages = (out) => readdirSync(out).filter((f) => f.endsWith('.html')).map((f) => [f, readFileSync(join(out, f), 'utf8')]);
@@ -453,7 +473,7 @@ test('the build reads the store it is given wherever the flags sit, shows a name
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a grade that CoinGecko\'s stale pool figure got wrong is set right from the second look\'s Solana read, and the page says so', () => {
+test('a grade that CoinGecko\'s stale pool figure got wrong is set right from the second look\'s Solana read, and the page says so', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-site-'));
   try {
     const held = (p) => { p.lp = { ...p.lp, mint_supply: '1000', holder_balance: '1000' }; return p; };
@@ -498,7 +518,8 @@ test('a grade that CoinGecko\'s stale pool figure got wrong is set right from th
     const watched = file('PoolWatchAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
     assert.deepEqual([watched.outcomes[0].class, watched.outcomes[0].cause, watched.outcomes[0].fixed, watched.outcomes[0].fixed_by], ['emptied', 'pulled', 'standing', 'watch']);
     assert.deepEqual([watched.watch.gone_min, watched.watch.prev_min, watched.watch.reads, watched.watch.ended], [12, 10, 2, 'gone']);
-    assert.equal(watched.outcomes[0].pulls.first_remove_min, 12);
+    // the pass that found it gone is not the minute the first of it left, so no first removal is claimed
+    assert.equal(watched.outcomes[0].pulls, null);
     // half or more gone with some left is "half taken out", and with no grade yet it is the watch that speaks
     const fresh = file('PoolFreshAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
     assert.deepEqual([fresh.outcomes.length, fresh.watch.gone_min, fresh.watch.lp, fresh.watch.money], [0, 9, 0.4, 0.3]);
@@ -507,7 +528,7 @@ test('a grade that CoinGecko\'s stale pool figure got wrong is set right from th
     // the report card counts them as they are, and says two grades were set right
     const card = readFileSync(join(out, 'report-card.html'), 'utf8');
     assert.match(card, /1 of 4 still standing/);
-    assert.ok(card.includes('2 grades were set right from the Solana read'));
+    assert.match(card, /2 grades were set right from Launch Replay.s own Solana reads: the money had already left the pool/);
     // the feed carries the watch's own reading: a minute, or null while the money is there, and nothing for a pool never watched
     const feed = JSON.parse(readFileSync(join(out, 'feed.json'), 'utf8')).calls;
     const call = (name) => feed.find((c) => c.name === name);
@@ -517,8 +538,29 @@ test('a grade that CoinGecko\'s stale pool figure got wrong is set right from th
     assert.ok(board.split('launch.html?p=PoolStale')[1].split('</a>')[0].includes('Money pulled out'));
     // a launch with no grade yet that the watch saw emptied says so, where it would have said "too new to tell"
     const freshRow = board.split('launch.html?p=PoolFresh')[1].split('</a>')[0];
-    assert.ok(freshRow.includes('Money taken out<small>by minute 9 · seen on Solana</small>') && !freshRow.includes('Too new to tell'));
+    // (30% of its money was left: half or more taken out, not all of it)
+    assert.ok(freshRow.includes('Half the money taken out<small>by minute 9 · seen on Solana</small>') && !freshRow.includes('Too new to tell'));
     assert.ok(board.split('launch.html?p=PoolHolds')[1].split('</a>')[0].includes('Too new to tell'));
+    // Each launch's own page draws, whatever its file holds: no grade yet, a grade set right, a watch reading or none.
+    const drawn = {};
+    for (const name of ['Stale', 'Kept', 'Third', 'Watch', 'Fresh', 'Holds']) {
+      const d = file(`Pool${name}`.padEnd(44, 'A'));
+      const page = await drawLaunch(d);
+      assert.equal(page.failed, '', `${name}: ${page.failed}`);
+      assert.ok(page.text.includes(d.name) && !page.text.includes('Loading this launch'), `${name} did not draw`);
+      assert.ok(!/undefined|NaN/.test(page.text), `${name} prints a hole`);
+      drawn[name] = page.text;
+    }
+    // no grade yet, and the watch saw half or more go: that is the headline, with the two passes it lies between
+    assert.ok(drawn.Fresh.includes('Seen on Solana · minute 9') && drawn.Fresh.includes('Half or more of the money was taken out by minute 9.'));
+    assert.ok(drawn.Fresh.includes('Seen on Solana, between minute 7 and minute 9. 40% of the liquidity and 30% of the money were left.'));
+    // no grade yet and the money still there: the page says it was watched, and claims no more than the watch checks
+    assert.ok(drawn.Holds.includes('Watched on Solana between looks: 1 reading up to minute 13. At each, at least half of the liquidity or of the money was still in.'));
+    // a grade set right says where the reading came from
+    assert.ok(drawn.Stale.includes("The money was pulled out.") && drawn.Stale.includes("Read on Solana at the second look. CoinGecko's figure for the pool hadn't moved, because nobody traded in it again."), drawn.Stale.slice(0, 1500));
+    assert.ok(drawn.Watch.includes("Read on Solana by the watch. CoinGecko's figure for the pool hadn't moved."));
+    assert.ok(drawn.Watch.includes('Seen on Solana, between minute 10 and minute 12.'));
+    assert.ok(!/figure for the pool hadn/.test(drawn.Kept) && !drawn.Kept.includes('Watched on Solana'));
     // the stored grade itself is untouched
     const db = openDb(path);
     assert.equal(db.raw.prepare("SELECT class FROM outcomes WHERE pool = 'PoolStaleAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'").get().class, 'standing');

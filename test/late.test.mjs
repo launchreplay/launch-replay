@@ -154,7 +154,9 @@ test('a pasted pool is read as that pool, and its first buyers only count if it 
   assert.equal(r.look.first_pool, 'no'); // an older pool of the token is on the list
   assert.equal(r.look.mint, TOKEN);
   assert.equal(r.look.other_pool, null);
-  assert.equal(r.look.looks[0].money, 45_000);
+  // The money shown is the look's own Solana read when it has one (this test's node answers 100 SOL at $150 for every
+  // pool), ahead of CoinGecko's figure (300 SOL here), which only moves when a pool trades.
+  assert.equal(r.look.looks[0].money, 15_000);
   for (const k of FIRST_BUYER_CHECKS) assert.deepEqual(r.look.looks[0].checks[k], { state: 'unread', value: null, limit: null, note: LATE_NOTES.notFirstPool, reason: null }, k);
   assert.notEqual(r.look.status, 'passed');
   // Found again by that pool's address. Pasting the token is a different question, and is not answered with this pool.

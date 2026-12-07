@@ -311,7 +311,8 @@ export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeout
       const group = asked.slice(i, i + 100);
       const r = await rpc('getMultipleAccounts', [group.map((g) => g.address), { encoding: 'base64', commitment: 'confirmed' }]);
       const value = r.ok ? r.result?.value : null;
-      if (!r.ok || !Array.isArray(value) || value.length !== group.length) { for (const g of group) fail(g.it.pool, r.ok ? 'pool answer did not match the request' : r.error); continue; }
+      // The read itself failed: that is the node's trouble, and says nothing about any one pool.
+      if (!r.ok || !Array.isArray(value) || value.length !== group.length) { for (const g of group) out.set(g.it.pool, { ok: false, error: r.ok ? 'pool answer did not match the request' : r.error, node: true }); continue; }
       group.forEach((g, k) => {
         const have = out.get(g.it.pool);
         if (have && have.ok === false) return; // one half already failed

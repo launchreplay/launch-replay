@@ -151,10 +151,10 @@ test('the watch starts on pools someone can empty, records the pass that found t
   t += 120_000; assert.deepEqual(await watch.run(), { read: 0, gone: 0, ended: 0, errors: 0 });
 
   // one reading for a grade, whenever it is asked: what the pool holds now, or that it could not be read
-  const now = await watch.readOne(POOL_A);
-  assert.deepEqual([now.ok, now.lp], [true, 0]);
+  // A pool the watch saw emptied is not read again: what it found stands, even with the node down.
   state.fail = true;
-  assert.equal((await watch.readOne(POOL_A)).ok, false);
+  const now = await watch.readOne(POOL_A);
+  assert.deepEqual([now.ok, now.lp, now.seen, now.at], [true, 0, 'watch', '2026-12-03T10:13:00.000Z']);
   assert.equal(await watch.readOne(POOL_B), null); // never watched
   db.close();
 });
@@ -162,8 +162,9 @@ test('the watch starts on pools someone can empty, records the pass that found t
 test('the watch gives up on a pool it cannot read, and lets go of one that is old', async () => {
   const db = openDb(':memory:');
   let t = Date.parse('2026-12-03T10:03:00Z');
-  const state = { fail: true };
-  const sol = node(() => (state.fail ? 'fail' : [dammPool({ liquidity: 1_000n, money: 85_000_000_000n })]));
+  // fail: this pool's own account is not there. down: the node itself does not answer.
+  const state = { fail: true, down: false };
+  const sol = node(() => (state.down ? 'fail' : state.fail ? [null] : [dammPool({ liquidity: 1_000n, money: 85_000_000_000n })]));
   const watch = createWatch({ sol, db, cfg, now: () => t });
   const first = { stage: 't0', at: '2026-12-03T10:03:00.000Z', pool: { dex: 'meteora-damm-v2', quote_mint: SOL }, damm_v2: { ok: true, liquidity: '1000', unowned_liquidity: '0', amounts: [{ mint: SOL, raw: '85000000000' }] } };
   const ref = { pool: POOL_B, mint: USDC, quote_mint: SOL, dex: 'meteora-damm-v2', created_at: '2026-12-03T10:00:00Z' };
@@ -174,7 +175,13 @@ test('the watch gives up on a pool it cannot read, and lets go of one that is ol
   state.fail = false;
   t += 120_000; assert.deepEqual(await watch.run(), { read: 1, gone: 0, ended: 0, errors: 0 });
   assert.deepEqual([db.watchFor(POOL_B).fails, db.watchFor(POOL_B).last_lp, db.watchFor(POOL_B).last_money], [0, 1, 1]);
-  state.fail = true;
+  // The node goes down for longer than the watch's patience. That says nothing about the pool, so nothing is given up.
+  state.fail = false; state.down = true;
+  for (let i = 0; i < cfg.watch.giveUpAfter + 3; i++) { t += 120_000; assert.deepEqual(await watch.run(), { read: 0, gone: 0, ended: 0, errors: 1 }); }
+  assert.deepEqual([db.watchFor(POOL_B).fails, db.watchFor(POOL_B).ended_at], [0, null]);
+  // a reading for a grade, with the node down: no reading, and the pool is still watched
+  assert.equal((await watch.readOne(POOL_B)).ok, false);
+  state.down = false; state.fail = true;
   for (let i = 1; i < cfg.watch.giveUpAfter; i++) { t += 120_000; await watch.run(); }
   t += 120_000; assert.deepEqual(await watch.run(), { read: 0, gone: 0, ended: 1, errors: 1 });
   assert.equal(db.watchFor(POOL_B).ended_why, 'unread');

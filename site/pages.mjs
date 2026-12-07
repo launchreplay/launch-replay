@@ -114,7 +114,7 @@ const ebCell = (r, limit) => `<span class="ebw"><small class="lbl">First buyers 
   ? '<span class="eb none">not read</span>'
   : `<span class="eb"><span class="track"><span class="fill" style="width:${Math.min(100, (r.h / (limit * 2)) * 100).toFixed(1)}%"></span><span class="limit"></span></span><span class="pc">${pct(r.h, r.h < 0.1 ? 1 : 0)}</span></span>`}</span>`;
 // A launch the watch saw emptied before its first grade says so, in place of "too new to tell".
-const outCell = (r) => { const o = !r.o && r.wg ? { cls: 'dead', text: 'Money taken out', small: `by minute ${r.wg} · seen on Solana` } : outcomeWords(r.o); return `<span class="out ${o.cls}">${o.text}<small>${esc(o.small)}</small></span>`; };
+const outCell = (r) => { const o = !r.o && r.wg ? { cls: 'dead', text: r.wh ? 'Half the money taken out' : 'Money taken out', small: `by minute ${r.wg} · seen on Solana` } : outcomeWords(r.o); return `<span class="out ${o.cls}">${o.text}<small>${esc(o.small)}</small></span>`; };
 // Which token pictures may be shown is decided in one place, for the build and for a late read alike.
 export { safeTokenImage };
 // The round badge for a token: its first letter, with its picture over it when there is one.
@@ -248,7 +248,7 @@ function claimsSection(c, ctx, { led = false } = {}) {
       <ol class="claims">
 ${items.map(([fig, say, count]) => `        <li><p class="fig">${fig}</p><p class="say">${say}</p><p class="count">${count}</p></li>`).join('\n')}
       </ol>
-      <p class="fignote">Counted from every launch checked since ${when(ctx.record_since)}, dead ones included.${ctx.set_right?.h6 ? ` ${n(ctx.set_right.h6)} six-hour grade${ctx.set_right.h6 === 1 ? ' was' : 's were'} set right from Launch Replay's own Solana read: the money had been taken out, and CoinGecko's figure for the pool hadn't moved because nobody traded in it again.` : ''} <a href="report-card.html">See the report card</a></p>
+      <p class="fignote">Counted from every launch checked since ${when(ctx.record_since)}, dead ones included.${ctx.set_right?.h6 ? ` ${n(ctx.set_right.h6)} six-hour grade${ctx.set_right.h6 === 1 ? ' was' : 's were'} set right from Launch Replay's own Solana reads: the money had left the pool, and CoinGecko's figure for it hadn't moved.` : ''} <a href="report-card.html">See the report card</a></p>
     </section>`;
 }
 
@@ -460,7 +460,7 @@ export function reportPage({ card, newest, others, recent, ctx }) {
         ${rateBar(CALLS.passed, c.by_result?.passed, 'ok')}
         ${rateBar('All launches', c.all, 'all')}
       </div>
-      <p class="fignote"><b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These thresholds were set before anything was graded and haven't changed.${c.left_out?.late_first_looks?.n ? ` ${n(c.left_out.late_first_looks.n)} launch${c.left_out.late_first_looks.n === 1 ? ' reached late isn\'t' : 'es reached late aren\'t'} counted.` : ''}${c.set_right ? ` ${n(c.set_right)} grade${c.set_right === 1 ? ' was' : 's were'} set right from the Solana read at the second look: the money had already been taken out, and CoinGecko's figure for the pool hadn't moved.` : ''}</p>
+      <p class="fignote"><b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These thresholds were set before anything was graded and haven't changed.${c.left_out?.late_first_looks?.n ? ` ${n(c.left_out.late_first_looks.n)} launch${c.left_out.late_first_looks.n === 1 ? ' reached late isn\'t' : 'es reached late aren\'t'} counted.` : ''}${c.set_right ? ` ${n(c.set_right)} grade${c.set_right === 1 ? ' was' : 's were'} set right from Launch Replay's own Solana reads: the money had already left the pool, and CoinGecko's figure for it hadn't moved.` : ''}</p>
     </section>`;
   }).join('\n');
   const later = hs.filter((h) => !card.horizons[h].all.graded).map((h) => HORIZON_WORDS[h].replace(' later', ''));

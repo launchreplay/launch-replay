@@ -82,7 +82,7 @@ function goneOnChain(pool) {
   const w = watchBy.get(pool);
   if (w?.gone_at) {
     const left = num(w.gone_money) ?? num(w.gone_lp) ?? 0;
-    found.push({ at: w.gone_at, ratio: left, cls: left <= CONFIG.outcomes.emptiedRatio ? 'emptied' : 'pulled', cause: 'pulled', first_remove_min: minsFrom(w.created_at, w.gone_at), by_maker: null, by: 'watch' });
+    found.push({ at: w.gone_at, ratio: left, cls: left <= CONFIG.outcomes.emptiedRatio ? 'emptied' : 'pulled', cause: 'pulled', first_remove_min: null, by_maker: null, by: 'watch' });
   }
   const a = looks.find((l) => l.stage === 't0'), b = [...looks].reverse().find((l) => l.stage === 't30');
   const L0 = a?.facts?.liquidity, L = b?.facts?.liquidity;
@@ -92,8 +92,8 @@ function goneOnChain(pool) {
     const taken = (num(L.removed_share) !== null && L.removed_share >= CONFIG.outcomes.pulledShare) || (L.lp_outstanding === false && L0.lp_outstanding === true) || L.pool_liquidity_zero === true;
     found.push({ at: b.at, ratio: m1 / m0, cls: 'emptied', cause: taken ? 'pulled' : 'unread', first_remove_min: num(L.first_remove_min), by_maker: L.removed_by_maker ?? null, by: 'look' });
   }
-  // the earliest of them is the one a later grade is set against
-  return found.sort((x, y) => (x.at < y.at ? -1 : 1))[0] ?? null;
+  // oldest first: a grade is set against the newest of them that came before it
+  return found.sort((x, y) => (x.at < y.at ? -1 : 1));
 }
 const STILL = new Set(['standing', 'quiet', 'dumped', 'unknown', 'delisted']);
 const setRight = new Map(); // "horizon" -> how many grades were set right from the Solana read
@@ -105,8 +105,11 @@ function graded(pool, o) {
   const c = o.detail?.onchain;
   const here = c && typeof c.lp === 'number' && c.lp <= CONFIG.watch.goneShare && (c.money === null || c.money === undefined || c.money <= CONFIG.watch.goneShare)
     ? { at: o.at, ratio: c.money ?? c.lp, cls: (c.money ?? c.lp) <= CONFIG.outcomes.emptiedRatio ? 'emptied' : 'pulled', cause: 'pulled', first_remove_min: null, by_maker: null, by: 'grade' } : null;
-  const seen = goneFor(pool);
-  const g = seen && o.at >= seen.at ? seen : here;
+  // The read taken with the grade is the most direct, and decides alone when there is one: the money gone, or still
+  // there (or back). Without it, the newest earlier sign decides. A second look's read does not reach past the hour
+  // for a launch graded standing: five trades in the last hour say the pool is alive, whatever it held at minute 30.
+  const earlier = goneFor(pool).filter((f) => f.at <= o.at && !(f.by === 'look' && o.horizon !== 'h1' && o.class === 'standing'));
+  const g = c && typeof c.lp === 'number' ? here : earlier[earlier.length - 1] ?? null;
   if (!g || !STILL.has(o.class)) return o;
   const pulls = o.detail?.pulls ?? (g.first_remove_min !== null ? { removes: null, removed_usd: null, first_remove_min: g.first_remove_min, by_maker: g.by_maker } : undefined);
   return { ...o, class: g.cls, cause: g.cause, money_ratio: g.ratio, fixed: o.class, fixed_by: g.by, detail: { ...o.detail, ...(pulls ? { pulls } : {}) } };
@@ -260,7 +263,7 @@ const board = {
 };
 // A row for the report card says what the first look said. A row for the board also says where the launch sits now.
 const watchGone = (s) => { const v = watchView(s.pool); return v && v.gone_min !== null ? v : null; };
-const row = (s) => ({ ...(!s.outcome && watchGone(s) ? { wg: Math.max(1, Math.round(watchGone(s).gone_min)) } : {}), p: s.pool, n: s.name, d: s.dex, c: s.created_at, i: imageBy.get(s.pool) ?? undefined, q: sparkFor(s.pool, s.created_at, wasPulled(s) ? removedAt(s) : null) ?? undefined, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
+const row = (s) => ({ ...(!s.outcome && watchGone(s) ? { wg: Math.max(1, Math.round(watchGone(s).gone_min)), ...((watchGone(s).money ?? watchGone(s).lp ?? 0) > CONFIG.outcomes.emptiedRatio ? { wh: 1 } : {}) } : {}), p: s.pool, n: s.name, d: s.dex, c: s.created_at, i: imageBy.get(s.pool) ?? undefined, q: sparkFor(s.pool, s.created_at, wasPulled(s) ? removedAt(s) : null) ?? undefined, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
   o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
 const boardRow = (s) => ({ ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30 });
 const SHOWN_FLAGGED = SINGLE ? 120 : 300;
@@ -293,7 +296,7 @@ for (const v of versions) {
   const perHorizon = {};
   for (const h of HORIZONS) {
     const card = buildCard(rightRows(db.cardRows(h, OV, v), h), { horizon: h, screener: v, cfg: CONFIG });
-    card.set_right = [...db.cardRows(h, OV, v)].filter((r) => (outcomesBy.get(r.pool) ?? []).some((x) => x.horizon === h && x.fixed)).length;
+    card.set_right = [...db.cardRows(h, OV, v)].filter((r) => { const age = num(json(r.facts, {})?.age_sec); return age !== null && age <= CONFIG.outcomes.maxFirstLookAgeSec && (outcomesBy.get(r.pool) ?? []).some((x) => x.horizon === h && x.fixed); }).length;
     if (card.all.n > 0) {
       // Like with like. A launch that passes every check has, so far, always come off a launchpad sale, while most
       // flagged launches are pools a wallet made itself. So the same grading is also done on launchpad launches alone.

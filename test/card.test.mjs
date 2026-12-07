@@ -337,6 +337,10 @@ test('a launch the watch saw emptied says so before its first grade, and a late 
   // once it is graded, the grade speaks
   const graded = doc({ ...seen, outcomes: [{ horizon: 'h1', class: 'emptied', cause: 'pulled', money_ratio: 0, pulls: { first_remove_min: 10.4 } }] });
   assert.equal(text(CARD.stamp(graded)), 'Money taken out at minute 10');
+  // half or more gone with some left is said as that
+  const half = doc({ watch: { ...seen.watch, lp: 0.4, money: 0.3 } });
+  assert.equal(text(CARD.stamp(half)), 'Half or more of the money taken out by minute 12');
+  assert.ok(text(CARD.card(half)).includes('One wallet could take all the money out, and half or more of it was taken out by minute 12.'));
   // a late read is of the pool as it is now
   assert.equal(CARD.stamp(doc({ late: true, watch: seen.watch })), '');
 });

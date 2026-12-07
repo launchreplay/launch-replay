@@ -21,7 +21,9 @@ export function lookView(l, createdAt) {
     checks: Object.fromEntries(CHECK_ORDER.map((c) => [c, l.checks[c] ? { state: l.checks[c].state, value: num(l.checks[c].value), limit: num(l.checks[c].limit), note: l.checks[c].note ?? null, reason: l.checks[c].reason ?? null,
       // the copy check names the big coin a token borrows its name from, and the same-amount check carries its share of the buying
       ...(typeof l.checks[c].coin === 'string' ? { coin: l.checks[c].coin.slice(0, 60), top: num(l.checks[c].top) } : {}), ...(num(l.checks[c].share) !== null ? { share: num(l.checks[c].share) } : {}) } : null])),
-    money: num(l.facts?.real_money_usd), held: num(l.facts?.held_onchain), bought: num(l.facts?.first_minute_bought_share),
+    // The pool's money as the look read it on Solana, when it did. CoinGecko's figure only moves when the pool trades,
+    // so after the liquidity is taken out it can still show money that is no longer there.
+    money: num(l.facts?.liquidity?.pool_money_onchain_usd) ?? num(l.facts?.real_money_usd), held: num(l.facts?.held_onchain), bought: num(l.facts?.first_minute_bought_share),
     early_buyers: num(l.facts?.early_buyers), still_holding: num(l.facts?.early_buyers_still_holding) };
 }
 

@@ -104,6 +104,9 @@
   const wasPulled = (d) => (d.outcomes ?? []).some((o) => o && (o.cause === 'pulled' || o.class === 'pulled'));
   // What the watch saw between the looks: the minute by which half or more of the liquidity and the money had gone.
   const watchGone = (d) => (!d.late && d.watch && typeof d.watch.gone_min === 'number' ? Math.max(1, Math.round(d.watch.gone_min)) : null);
+  // The watch looks for half or more gone. "Taken out" on its own is only said when a tenth or less of the money is left.
+  const watchAll = (d) => (typeof d.watch?.money === 'number' ? d.watch.money : d.watch?.lp ?? 0) <= 0.1;
+  const watchWords = (d) => (watchAll(d) ? 'Money taken out' : 'Half or more of the money taken out');
   const pullMinute = (d) => {
     if (d.late) { const m = d.liquidity?.first_remove_min; return typeof m === 'number' && m > 0 ? m : null; }
     // Not graded as taken out, but the watch saw it go: the money left after the pass before the one that found it
@@ -138,7 +141,7 @@
   const AT = { h1: 'an hour', h6: 'six hours', h24: 'a day', d3: 'three days', d7: 'a week' };
   function stamp(d) {
     const o = lastGraded(d);
-    if (!o && watchGone(d) !== null) return `<p class="fstamp dead"><i></i>Money taken out by minute ${watchGone(d)}</p>`;
+    if (!o && watchGone(d) !== null) return `<p class="fstamp dead"><i></i>${watchWords(d)} by minute ${watchGone(d)}</p>`;
     if (!o) return d.late ? '' : '<p class="fstamp"><i></i>Too new to tell</p>';
     const span = AT[o.horizon] ?? null, within = span ? ` within ${span}` : '', after = span ? ` after ${span}` : '', pm = pullMinute(d), left = o.money_ratio;
     if (o.class === 'emptied' || o.class === 'pulled') {
@@ -168,7 +171,7 @@
       : status === 'passed' ? 'No red flags' : 'Couldn\'t check everything';
     const o = lastGraded(d);
     // Not graded yet, but the watch has already seen the money go: that is where the card stands.
-    if (!o && watchGone(d) !== null) return { tone: 'dead', text: `Money taken out by minute ${watchGone(d)}`, call };
+    if (!o && watchGone(d) !== null) return { tone: 'dead', text: `${watchWords(d)} by minute ${watchGone(d)}`, call };
     if (!o) return { tone: status === 'flagged' ? 'warn' : status === 'passed' ? 'ok' : 'unk', text: call, call: null };
     const text = stamp(d).replace(/<[^>]+>/g, '');
     const tone = DEAD.includes(o.class) ? 'dead' : status === 'flagged' ? 'warn' : o.class === 'standing' ? 'alive' : 'unk';
@@ -234,7 +237,7 @@
     const o = late ? null : lastGraded(d), pm = pullMinute(d), dead = !!o && DEAD.includes(o.class);
     const can = late ? 'can' : 'could', span = o ? AT[o.horizon] ?? null : null, within = span ? ` within ${span}` : '';
     // what became of it, as the tail of a sentence
-    const ended = !dead ? (!o && watchGone(d) !== null ? `it was taken out by minute ${watchGone(d)}` : '') : o.class === 'pulled' ? `half or more of it was taken out${within}`
+    const ended = !dead ? (!o && watchGone(d) !== null ? `${watchAll(d) ? 'it was taken out' : 'half or more of it was taken out'} by minute ${watchGone(d)}` : '') : o.class === 'pulled' ? `half or more of it was taken out${within}`
       : o.class === 'dumped' ? `the price fell 80% or more${within}`
       : o.cause === 'pulled' ? `it was taken out${pm !== null ? ` at minute ${Math.max(1, Math.round(pm))}` : within}`
       : o.cause === 'sold-out' ? `it was sold down to ${o.money_ratio !== null && o.money_ratio !== undefined && o.money_ratio >= 0.005 ? `${whole(o.money_ratio)} of its money` : 'nothing'}${within}` : `the pool was emptied${within}`;

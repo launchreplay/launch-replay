@@ -398,6 +398,10 @@
         : /not locked for good/.test(n) ? 'Most of the pool\'s liquidity isn\'t locked, and half of it couldn\'t be tied to one wallet.'
         : /could not be traced/.test(n) ? 'Some of their wallets couldn\'t be traced.'
         : 'It couldn\'t be read, so this doesn\'t count as clean.'; };
+    // The watch: the pool read on Solana between its looks. When it has seen the money go and no grade is in yet, that is the news.
+    const wg = !late && d.watch && typeof d.watch.gone_min === 'number' ? d.watch : null;
+    // Half or more gone is what the watch looks for. "Taken out" is only said when a tenth or less of the money is left.
+    const wgAll = wg && (typeof wg.money === 'number' ? wg.money : wg.lp ?? 0) <= 0.1;
     const stamp = late ? `Late read · ${age(lastLook.min)} after the pool opened` : last ? `Latest reading · ${H_AT[last.horizon]} in` : wg ? `Seen on Solana · minute ${minute(wg.gone_min)}` : `Latest reading · minute ${minute(lastLook.min)}`;
     // Before any grade the headline is what the looks said. A flag at any look stands: a later look that fails nothing
     // does not take it back.
@@ -412,9 +416,7 @@
       return tidy(l.why ?? 'It failed a check').replace(/^This name was launched (once|\d+ times) already in the last day$/, 'This name had launched $1 in the day before');
     };
     const sayLate = lastLook.status === 'flagged' ? `${whyLate(lastLook)}.` : lastLook.status === 'passed' ? 'No red flags in a late read.' : `No check failed, but ${unreadNow || 'some'} of the 9 couldn't be read.`;
-    // The watch: the pool read on Solana between its looks. When it has seen the money go and no grade is in yet, that is the news.
-    const wg = !late && d.watch && typeof d.watch.gone_min === 'number' ? d.watch : null;
-    const sayNow = late ? sayLate : last ? headline(d, last) : wg ? `The money was taken out by minute ${minute(wg.gone_min)}.` : flaggedLook ? `${tidy(flaggedLook.why ?? 'It failed a check')}.` : anyUnread ? 'Not every check could be read.' : 'No red flags so far.';
+    const sayNow = late ? sayLate : last ? headline(d, last) : wg ? `${wgAll ? 'The money was taken out' : 'Half or more of the money was taken out'} by minute ${minute(wg.gone_min)}.` : flaggedLook ? `${tidy(flaggedLook.why ?? 'It failed a check')}.` : anyUnread ? 'Not every check could be read.' : 'No red flags so far.';
     const stampCls = late ? (lastLook.status === 'flagged' ? (lastLook.checks?.liquidity_pullable?.reason === 'liquidity-pulled' ? 'dead' : 'warn') : lastLook.status === 'passed' ? 'alive' : '')
       : last ? (DEAD.includes(last.class) ? 'dead' : last.class === 'standing' ? 'alive' : '') : wg ? 'dead' : flaggedLook ? 'warn' : '';
     const status = late ? lastLook.status : d.status;
@@ -458,7 +460,7 @@
     // What the watch saw, in its place among the readings: after the looks that came before it.
     if (wg) {
       const left = [typeof wg.lp === 'number' ? `${pct(wg.lp)} of the liquidity` : '', typeof wg.money === 'number' ? `${pct(wg.money)} of the money` : ''].filter(Boolean).join(' and ');
-      const seen = { at: `Minute ${minute(wg.gone_min)}`, cls: 'dead', head: 'The money was taken out.', label: 'money taken out',
+      const seen = { at: `Minute ${minute(wg.gone_min)}`, cls: 'dead', head: wgAll ? 'The money was taken out.' : 'Half or more of the money was taken out.', label: 'money taken out',
         body: `Seen on Solana${typeof wg.prev_min === 'number' && wg.prev_min > 0 ? `, between minute ${minute(wg.prev_min)} and minute ${minute(wg.gone_min)}` : ''}.${left ? ` ${left} ${/ and /.test(left) ? 'were' : 'was'} left.` : ''}` };
       const before = readings.findIndex((r, i) => i > 0 && t30 && t30.min !== null && t30.min > wg.gone_min && r.at === `Minute ${minute(t30.min)}`);
       if (before > 0) readings.splice(before, 0, seen); else readings.push(seen);
@@ -468,7 +470,7 @@
       const pull = o.pulls && o.pulls.first_remove_min !== null ? ` First removal at minute ${minute(o.pulls.first_remove_min)}${o.pulls.by_maker === true ? ', by the wallet that created the pool' : ''}.` : '';
       const left = o.money_ratio === null || o.class === 'missed' ? '' : o.money_ratio < 0.0005 ? 'No money left.' : `${pct(Math.min(o.money_ratio, 9.99))} of the money left.`;
       // A grade set right at the build: CoinGecko's figure still showed the money, and the second look's Solana read did not.
-      const right = o.fixed ? ` Read on Solana ${o.fixed_by === 'watch' ? 'by the watch' : o.fixed_by === 'grade' ? 'with this reading' : 'at the second look'}. CoinGecko's figure for the pool hadn't moved, because nobody traded in it again.` : '';
+      const right = o.fixed ? ` Read on Solana ${o.fixed_by === 'watch' ? 'by the watch' : o.fixed_by === 'grade' ? 'with this reading' : 'at the second look'}. CoinGecko's figure for the pool hadn't moved${o.fixed_by === 'look' || o.fixed_by === undefined ? ', because nobody traded in it again' : ''}.` : '';
       readings.push({ at: H_AT[o.horizon], cls: e.cls, head: e.head, body: `${left}${pull}${right}`, label: outcomeLabel(o), graded: true });
     }
     // A look says what the checks found; a graded reading says what happened. The two are different kinds of
@@ -507,7 +509,7 @@
           ${candles ? priceChart(candles.rows, d.created_at, d.looks, pullMin, late) : ''}
           ${money.length && !late ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-pool)">Money in the pool <span class="hint">at each look</span></span><span class="val">${money.length > 1 ? `${money[0].short ?? money[0].say} → ${money[money.length - 1].short ?? money[money.length - 1].say}` : money[0].short ?? money[0].say}</span></div>
             ${looksChart(money, { color: 'var(--s-pool)', label: 'Money in the pool at each look' })}
-            <p class="strip-note">Dotted between looks. Pool data: ${CG}.</p></div>` : ''}
+            <p class="strip-note">Dotted between looks. Read on Solana at each look where it could be. Pool data: ${CG}.</p></div>` : ''}
           ${late ? (heldRead(latest) ? `<div><div class="strip-head"><span class="lab" style="--k: var(--s-early)">What the first-minute buyers hold now <span class="hint">share of all the tokens · limit ${pct(limit)}</span></span><span class="val">${latest.early_buyers !== null && latest.early_buyers !== undefined ? wallets(latest.early_buyers) : ''}</span></div>
             ${ebBar('Now', latest.held, limit)}
             <p class="strip-note">${latest.still_holding !== null && latest.early_buyers ? `${latest.still_holding} of the wallets checked still hold some. ` : ''}Holdings read from Solana. The mark is the ${pct(limit)} limit.</p></div>` : '')
@@ -517,7 +519,7 @@
           ${tapeChart(d.tape ?? [], d.tape_whole)}
         </section>${likePanel(d)}</div>
         <div class="side">
-          <section class="card readings"><h3>Every reading, newest first</h3><p class="lk-lead">${late ? 'A late read is made when someone asks for one. Earlier ones stay as they were.' : 'New readings are added as it goes on. Old ones stay as they were.'}</p><ol class="rail">${proof.map((li, i) => li.replace('<li', `<li style="--i:${i}"`)).join('')}</ol>${!late && d.watch && d.watch.reads > 0 && !wg ? `<p class="strip-note">Watched on Solana between looks: ${d.watch.reads} reading${d.watch.reads === 1 ? '' : 's'} up to minute ${minute(d.watch.last_min)}, and the money was there at each.</p>` : ''}${late ? '' : '<details class="fine"><summary>What "still standing" and "gone quiet" mean</summary><p class="strip-note">Still standing: it kept over a tenth of its money, nobody pulled half, the price is above a fifth of the start, and it had at least five trades in the last hour. Gone quiet: the same, but with under five trades in the last hour.</p></details>'}</section>
+          <section class="card readings"><h3>Every reading, newest first</h3><p class="lk-lead">${late ? 'A late read is made when someone asks for one. Earlier ones stay as they were.' : 'New readings are added as it goes on. Old ones stay as they were.'}</p><ol class="rail">${proof.map((li, i) => li.replace('<li', `<li style="--i:${i}"`)).join('')}</ol>${!late && d.watch && d.watch.reads > 0 && !wg ? `<p class="strip-note">Watched on Solana between looks: ${d.watch.reads} reading${d.watch.reads === 1 ? '' : 's'} up to minute ${minute(d.watch.last_min)}. At each, at least half of the liquidity or of the money was still in.</p>` : ''}${late ? '' : '<details class="fine"><summary>What "still standing" and "gone quiet" mean</summary><p class="strip-note">Still standing: it kept over a tenth of its money, nobody pulled half, the price is above a fifth of the start, and it had at least five trades in the last hour. Gone quiet: the same, but with under five trades in the last hour.</p></details>'}</section>
           <section class="card checks"><h3>The checks${late ? `, read ${when(latest.at)}` : latest !== first ? `, at minute ${minute(latest.min)}` : ''}</h3>${lost && passedSome ? '<p class="lk-lead">A tick is what was read at the time. This launch lost its money all the same.</p>' : ''}<ul class="checklist${lost ? ' after' : ''}">${checks}</ul></section>
         </div>
       </div>

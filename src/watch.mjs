@@ -79,9 +79,10 @@ export function createWatch({ sol, db, cfg, now = Date.now, log = () => {} }) {
       const st = states.get(row.pool);
       const s = st?.ok ? sharesOf(row, st, cfg) : null;
       if (!s) {
-        // A read that fails says nothing about the pool. After a few in a row the watch gives up on it, and says so.
+        // A read that fails says nothing about the pool. When the node itself failed, the pool is simply read again
+        // next pass. When this pool's own account could not be read, a few in a row and the watch gives up on it.
         out.errors++;
-        if (db.watchFail(row.pool) >= w.giveUpAfter) { db.watchEnd(row.pool, at, 'unread'); out.ended++; }
+        if (!st?.node && db.watchFail(row.pool) >= w.giveUpAfter) { db.watchEnd(row.pool, at, 'unread'); out.ended++; }
         continue;
       }
       out.read++;
@@ -101,6 +102,8 @@ export function createWatch({ sol, db, cfg, now = Date.now, log = () => {} }) {
   async function readOne(pool) {
     const row = db.watchFor(pool);
     if (!row) return null;
+    // A pool the watch saw emptied is not read again: what it found stands.
+    if (row.gone_at) return { ok: true, at: row.gone_at, lp: row.gone_lp, money: row.gone_money, seen: 'watch' };
     const st = (await sol.poolStates([row])).get(pool);
     const s = st?.ok ? sharesOf(row, st, cfg) : null;
     return s ? { ok: true, at: iso(), lp: s.lp, money: s.money } : { ok: false, error: st?.error ?? 'unread' };
