@@ -54,9 +54,46 @@ for (const s of q('SELECT pool, stage, at, screener_version, status, reason, che
   if (!looksBy.has(s.pool)) looksBy.set(s.pool, []);
   looksBy.get(s.pool).push({ stage: s.stage, at: s.at, version: s.screener_version, status: s.status, reason: s.reason, checks: json(s.checks, {}), facts: json(s.facts, {}) });
 }
+// ---------- what the pool held on Solana at each look
+// A grade is read from CoinGecko's figure for the money in a pool. That figure moves when the pool trades. When the
+// liquidity is taken out of a pool and nobody trades in it again, the figure stays where it was, and the launch reads
+// as still standing or gone quiet. Each look also reads the pool's money on Solana itself. So: when the second look
+// found a tenth or less of what the first look found there, every later grade that says otherwise is set right here.
+// The stored grade is never changed; the pages say how many were set right this way.
+function goneOnChain(pool) {
+  const looks = looksBy.get(pool) ?? [];
+  const a = looks.find((l) => l.stage === 't0'), b = [...looks].reverse().find((l) => l.stage === 't30');
+  if (!a || !b) return null;
+  const L0 = a.facts?.liquidity, L = b.facts?.liquidity;
+  const m0 = num(L0?.pool_money_onchain_usd), m1 = num(L?.pool_money_onchain_usd);
+  if (m0 === null || m1 === null || !(m0 > 0) || m1 / m0 > CONFIG.outcomes.emptiedRatio) return null;
+  // Taken out as liquidity, by what Solana and the liquidity events say; otherwise how it went is not known.
+  const taken = (num(L.removed_share) !== null && L.removed_share >= CONFIG.outcomes.pulledShare) || (L.lp_outstanding === false && L0.lp_outstanding === true) || L.pool_liquidity_zero === true;
+  return { at: b.at, ratio: m1 / m0, cause: taken ? 'pulled' : 'unread', first_remove_min: num(L.first_remove_min), by_maker: L.removed_by_maker ?? null };
+}
+const STILL = new Set(['standing', 'quiet', 'dumped', 'unknown', 'delisted']);
+const setRight = new Map(); // "horizon" -> how many grades were set right from the Solana read
+const goneCache = new Map();
+const goneFor = (pool) => { if (!goneCache.has(pool)) goneCache.set(pool, goneOnChain(pool)); return goneCache.get(pool); };
+// One grade, set right when the second look had already found the money gone. "fixed" says what the stored grade was.
+function graded(pool, o) {
+  const g = goneFor(pool);
+  if (!g || !STILL.has(o.class) || !(o.at >= g.at)) return o;
+  const pulls = o.detail?.pulls ?? (g.first_remove_min !== null ? { removes: null, removed_usd: null, first_remove_min: g.first_remove_min, by_maker: g.by_maker } : undefined);
+  return { ...o, class: 'emptied', cause: g.cause, money_ratio: g.ratio, fixed: o.class, detail: { ...o.detail, ...(pulls ? { pulls } : {}) } };
+}
 for (const o of q('SELECT * FROM outcomes WHERE version = ?', OV)) {
   if (!outcomesBy.has(o.pool)) outcomesBy.set(o.pool, []);
-  outcomesBy.get(o.pool).push({ horizon: o.horizon, at: o.at, class: o.class, cause: o.cause, money_ratio: num(o.money_ratio), price_ratio: num(o.price_ratio), late: !!o.late, detail: json(o.detail, {}) });
+  const fixed = graded(o.pool, { horizon: o.horizon, at: o.at, class: o.class, cause: o.cause, money_ratio: num(o.money_ratio), price_ratio: num(o.price_ratio), late: !!o.late, detail: json(o.detail, {}) });
+  if (fixed.fixed) setRight.set(o.horizon, (setRight.get(o.horizon) ?? 0) + 1);
+  outcomesBy.get(o.pool).push(fixed);
+}
+// The report card reads its rows from the store. The same grades, set right the same way.
+function* rightRows(rows, horizon) {
+  for (const r of rows) {
+    const o = (outcomesBy.get(r.pool) ?? []).find((x) => x.horizon === horizon);
+    yield o?.fixed ? { ...r, class: o.class, cause: o.cause, money_ratio: o.money_ratio, detail: JSON.stringify(o.detail) } : r;
+  }
 }
 for (const list of outcomesBy.values()) list.sort((a, b) => HORIZONS.indexOf(a.horizon) - HORIZONS.indexOf(b.horizon));
 const hasCandles = q("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'candles'").length > 0;
@@ -225,11 +262,12 @@ const cards = [];
 for (const v of versions) {
   const perHorizon = {};
   for (const h of HORIZONS) {
-    const card = buildCard(db.cardRows(h, OV, v), { horizon: h, screener: v, cfg: CONFIG });
+    const card = buildCard(rightRows(db.cardRows(h, OV, v), h), { horizon: h, screener: v, cfg: CONFIG });
+    card.set_right = [...db.cardRows(h, OV, v)].filter((r) => (outcomesBy.get(r.pool) ?? []).some((x) => x.horizon === h && x.fixed)).length;
     if (card.all.n > 0) {
       // Like with like. A launch that passes every check has, so far, always come off a launchpad sale, while most
       // flagged launches are pools a wallet made itself. So the same grading is also done on launchpad launches alone.
-      const pad = buildCard(onlyRoute(db.cardRows(h, OV, v), 'curve'), { horizon: h, screener: v, cfg: CONFIG });
+      const pad = buildCard(onlyRoute(rightRows(db.cardRows(h, OV, v), h), 'curve'), { horizon: h, screener: v, cfg: CONFIG });
       card.launchpad = { flagged: pad.by_result?.flagged?.standing ?? null, passed: pad.by_result?.passed?.standing ?? null, passed_n: pad.by_result?.passed?.n ?? 0 };
       perHorizon[h] = card;
     }
@@ -335,7 +373,7 @@ function launchFile(s) {
     looks: s.looks.map((l) => lookView(l, p.created_at)),
     born: bornView(s.first.facts),
     liquidity: liquidityView(s.last.facts),
-    outcomes: outs.map((o) => ({ horizon: o.horizon, at: o.at, class: o.class, cause: o.cause, late: o.late, money_ratio: o.money_ratio, price_ratio: o.price_ratio,
+    outcomes: outs.map((o) => ({ horizon: o.horizon, at: o.at, class: o.class, cause: o.cause, late: o.late, money_ratio: o.money_ratio, price_ratio: o.price_ratio, ...(o.fixed ? { fixed: o.fixed } : {}),
       money: o.money_ratio !== null && money0 !== null ? o.money_ratio * money0 : null,
       pulls: o.detail?.pulls ? { removes: num(o.detail.pulls.removes), removed_usd: num(o.detail.pulls.removed_usd), first_remove_min: num(o.detail.pulls.first_remove_min), by_maker: o.detail.pulls.by_maker ?? null } : null })),
     tape, tape_whole: t0?.trades?.first ? !t0.trades.first.truncated && !t0.trades.first.error : null,
@@ -369,7 +407,7 @@ const feed = {
 // ---------- write it all
 rmSync(out, { recursive: true, force: true });
 const heroData = hero ? launchFile(hero) : null;
-const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, versions: cards.map((c) => c.version), current: versions[0] ?? 'not set', api: API };
+const ctx = { cfg: CONFIG, exported_at: lastTick, record_since: firstSeen, set_right: Object.fromEntries(setRight), versions: cards.map((c) => c.version), current: versions[0] ?? 'not set', api: API };
 // The landing page offers three launches to start with. Each is there for a reason that is counted, never chosen by hand.
 const byPoolAll = new Map(all.map((s) => [s.pool, s]));
 // A label is a superlative, so it only ever goes on the launch that is the one: if that launch is already the example

@@ -452,3 +452,43 @@ test('the build reads the store it is given wherever the flags sit, shows a name
     assert.ok(row.includes('<span class="lt">First hour</span><b>1.5x</b>'), row.slice(0, 600));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a grade that CoinGecko\'s stale pool figure got wrong is set right from the second look\'s Solana read, and the page says so', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lr-site-'));
+  try {
+    const held = (p) => { p.lp = { ...p.lp, mint_supply: '1000', holder_balance: '1000' }; return p; };
+    const path = store(dir, (db) => {
+      db.tickPut({ at: '2026-12-03T12:00:00.000Z', pages: 2, seen: 40, fresh: 3, admitted: 3, snapshots: 3, errors: 0, capped: false, note: null });
+      // One wallet held the liquidity. By the second look the liquidity tokens were gone and so was the money (300 SOL
+      // to 1). Nobody traded again, so CoinGecko's figure never moved and the hour's grade came out "standing".
+      launch(db, { pool: 'PoolStaleAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintStaleAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'STALE', createdAt: '2026-12-03T10:00:00Z', sol0: 300, sol30: 1,
+        change: held, change30: (p) => { p.lp = { ...p.lp, mint_supply: '0', holder_balance: '0' }; return p; },
+        outcome: { class: 'standing', cause: null, money_ratio: 1.02, price_ratio: 1 } });
+      // The same grade, where the money really was still there: left alone.
+      launch(db, { pool: 'PoolKeptAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintKeptAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'KEPT', createdAt: '2026-12-03T10:05:00Z', sol0: 300, sol30: 290,
+        change: held, outcome: { class: 'standing', cause: null, money_ratio: 0.97, price_ratio: 1 } });
+      // Sold down to a third: under half, but not a tenth, so the grade stands as it was stored.
+      launch(db, { pool: 'PoolThirdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintThirdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'THIRD', createdAt: '2026-12-03T10:10:00Z', sol0: 300, sol30: 100,
+        change: held, outcome: { class: 'quiet', cause: null, money_ratio: 0.33, price_ratio: 1 } });
+    });
+    const out = join(dir, 'dist');
+    assert.equal(build(path, out).status, 0);
+    const file = (pool) => JSON.parse(readFileSync(join(out, 'data', 'launch', `${pool}.json`), 'utf8'));
+    const stale = file('PoolStaleAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').outcomes[0];
+    assert.deepEqual([stale.class, stale.cause, stale.fixed], ['emptied', 'pulled', 'standing']);
+    assert.ok(stale.money_ratio < 0.01);
+    assert.deepEqual([file('PoolKeptAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').outcomes[0].class, file('PoolKeptAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').outcomes[0].fixed], ['standing', undefined]);
+    assert.deepEqual([file('PoolThirdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').outcomes[0].class, file('PoolThirdAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').outcomes[0].fixed], ['quiet', undefined]);
+    // the report card counts it as it is, and says one grade was set right
+    const card = readFileSync(join(out, 'report-card.html'), 'utf8');
+    assert.match(card, /1 of 3 still standing/);
+    assert.ok(card.includes('1 grade was set right from the Solana read at the second look'));
+    // the list shows what happened, not the stale grade
+    const board = readFileSync(join(out, 'launches.html'), 'utf8');
+    assert.ok(board.split('launch.html?p=PoolStale')[1].split('</a>')[0].includes('Money pulled out'));
+    // the stored grade itself is untouched
+    const db = openDb(path);
+    assert.equal(db.raw.prepare("SELECT class FROM outcomes WHERE pool = 'PoolStaleAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'").get().class, 'standing');
+    db.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

@@ -247,7 +247,7 @@ function claimsSection(c, ctx, { led = false } = {}) {
       <ol class="claims">
 ${items.map(([fig, say, count]) => `        <li><p class="fig">${fig}</p><p class="say">${say}</p><p class="count">${count}</p></li>`).join('\n')}
       </ol>
-      <p class="fignote">Counted from every launch checked since ${when(ctx.record_since)}, dead ones included. <a href="report-card.html">See the report card</a></p>
+      <p class="fignote">Counted from every launch checked since ${when(ctx.record_since)}, dead ones included.${ctx.set_right?.h6 ? ` ${n(ctx.set_right.h6)} six-hour grade${ctx.set_right.h6 === 1 ? ' was' : 's were'} set right from Launch Replay's own Solana read: the money had been taken out, and CoinGecko's figure for the pool hadn't moved because nobody traded in it again.` : ''} <a href="report-card.html">See the report card</a></p>
     </section>`;
 }
 
@@ -459,7 +459,7 @@ export function reportPage({ card, newest, others, recent, ctx }) {
         ${rateBar(CALLS.passed, c.by_result?.passed, 'ok')}
         ${rateBar('All launches', c.all, 'all')}
       </div>
-      <p class="fignote"><b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These thresholds were set before anything was graded and haven't changed.${c.left_out?.late_first_looks?.n ? ` ${n(c.left_out.late_first_looks.n)} launch${c.left_out.late_first_looks.n === 1 ? ' reached late isn\'t' : 'es reached late aren\'t'} counted.` : ''}</p>
+      <p class="fignote"><b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These thresholds were set before anything was graded and haven't changed.${c.left_out?.late_first_looks?.n ? ` ${n(c.left_out.late_first_looks.n)} launch${c.left_out.late_first_looks.n === 1 ? ' reached late isn\'t' : 'es reached late aren\'t'} counted.` : ''}${c.set_right ? ` ${n(c.set_right)} grade${c.set_right === 1 ? ' was' : 's were'} set right from the Solana read at the second look: the money had already been taken out, and CoinGecko's figure for the pool hadn't moved.` : ''}</p>
     </section>`;
   }).join('\n');
   const later = hs.filter((h) => !card.horizons[h].all.graded).map((h) => HORIZON_WORDS[h].replace(' later', ''));

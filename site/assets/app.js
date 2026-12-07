@@ -457,7 +457,9 @@
       const e = ending(o);
       const pull = o.pulls && o.pulls.first_remove_min !== null ? ` First removal at minute ${minute(o.pulls.first_remove_min)}${o.pulls.by_maker === true ? ', by the wallet that created the pool' : ''}.` : '';
       const left = o.money_ratio === null || o.class === 'missed' ? '' : o.money_ratio < 0.0005 ? 'No money left.' : `${pct(Math.min(o.money_ratio, 9.99))} of the money left.`;
-      readings.push({ at: H_AT[o.horizon], cls: e.cls, head: e.head, body: `${left}${pull}`, label: outcomeLabel(o), graded: true });
+      // A grade set right at the build: CoinGecko's figure still showed the money, and the second look's Solana read did not.
+      const right = o.fixed ? ' Read on Solana at the second look. CoinGecko\'s figure for the pool hadn\'t moved, because nobody traded in it again.' : '';
+      readings.push({ at: H_AT[o.horizon], cls: e.cls, head: e.head, body: `${left}${pull}${right}`, label: outcomeLabel(o), graded: true });
     }
     // A look says what the checks found; a graded reading says what happened. The two are different kinds of
     // statement, so a change is only named inside one kind.
