@@ -1,33 +1,35 @@
 // The Claude API, for the judge. Plain HTTPS with fetch: this project has no dependencies, and nothing is installed
 // where it runs. One kind of request is made: a system text, one user message, and a JSON shape for the answer.
 //
-// Spend. Every call is priced before it is sent, at the most it could cost, and refused if that would take the total
-// past the cap. That worst case is written to the ledger before the call goes out, and replaced by what the call
+// Spend. Each model has a cap of its own, in dollars, and spends against that cap only. Every call is priced before
+// it is sent, at the most it could cost, and refused if that would take its model's total past its cap. That worst case is written to the ledger before the call goes out, and replaced by what the call
 // did cost (from the answer's own token counts) before anything else is done with the answer. A call whose cost is
 // never learned (no answer, or one that cannot be read) stays in the ledger at its worst case: it may have been
-// charged. Only an answer that says the request was not run takes its row back out. The cap is a number of dollars
-// given when the judge is run; there is no default.
-// When what is left of the cap falls under `keepForLast`, every model but the last (the cheapest) steps aside.
+// charged. Only an answer that says the request was not run takes its row back out. The caps are
+// given when the judge is run; there is no default, and a model with no cap is never called. A model with no room
+// left steps aside for the next; when none has room, the run is told to stop.
 //
 // The key is read from the environment by the caller and sent in one header. It is never logged or stored.
 
-export function createAnthropic({ apiKey, ledger, cfg, capUsd, fetchImpl = globalThis.fetch, now = Date.now, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), timeoutMs = 120_000 }) {
+export function createAnthropic({ apiKey, ledger, cfg, caps = {}, fetchImpl = globalThis.fetch, now = Date.now, log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), timeoutMs = 120_000 }) {
   const j = cfg.judge;
   const priceOf = (model) => j.models.find((m) => m.id === model) ?? null;
   const cost = (p, usage) => ((usage?.input_tokens ?? 0) * p.in + ((usage?.cache_creation_input_tokens ?? 0) + (usage?.cache_read_input_tokens ?? 0)) * p.in + (usage?.output_tokens ?? 0) * p.out) / 1e6;
   // The most one call could cost: every character of what is sent counted as a token (far more than it is), and the
   // whole answer allowance used.
   const worst = (p, system, user) => ((system.length + user.length + 2000) * p.in + j.maxTokens * p.out) / 1e6;
-  const isLast = (model) => j.models[j.models.length - 1]?.id === model;
+  // A cap is a positive number of dollars for that model. Anything else is no cap, and no cap is no spending.
+  const capOf = (model) => { const c = caps && Object.hasOwn(caps, model) ? Number(caps[model]) : 0; return Number.isFinite(c) && c > 0 ? c : 0; };
+  const room = (m, system, user) => capOf(m.id) - ledger.spent(m.id) >= worst(m, system, user);
 
   async function message({ model, system, user, schema }) {
     const p = priceOf(model);
     if (!p) return { ok: false, error: `no price on file for ${model}`, cost_usd: 0 };
     if (!apiKey) return { ok: false, error: 'no API key', fatal: true, cost_usd: 0 };
-    if (!(capUsd > 0)) return { ok: false, error: 'cap', fatal: true, cost_usd: 0 };
-    const left = capUsd - ledger.spent(), most = worst(p, system, user), none = { ok: false, error: isLast(model) ? 'cap' : 'not enough of the cap left for this model', fatal: isLast(model), cost_usd: 0 };
-    if (most > left) return none;
-    if (!isLast(model) && left < (j.keepForLast ?? 0) * capUsd) return { ok: false, error: 'the rest of the cap is kept for the cheaper model', cost_usd: 0 };
+    const cap = capOf(model), most = worst(p, system, user);
+    // No room under this model's cap. If no model has room for this request, nothing after it could be sent either.
+    const none = () => { const all = !j.models.some((m) => room(m, system, user)); return { ok: false, error: all ? 'cap' : 'not enough of the cap left for this model', fatal: all, cost_usd: 0 }; };
+    if (!room(p, system, user)) return none();
 
     const body = JSON.stringify({ model, max_tokens: j.maxTokens, system, messages: [{ role: 'user', content: user }],
       output_config: { effort: j.effort, format: { type: 'json_schema', schema } } });
@@ -35,8 +37,8 @@ export function createAnthropic({ apiKey, ledger, cfg, capUsd, fetchImpl = globa
     let res = null, data = null, lastError = 'network', held = null, lost = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
       // Each try is a request of its own, and holds its own worst case.
-      held = ledger.reserve({ at: new Date(now()).toISOString(), model, usd: most }, capUsd);
-      if (held === null) return { ...none, cost_usd: lost * most };
+      held = ledger.reserve({ at: new Date(now()).toISOString(), model, usd: most }, cap);
+      if (held === null) return { ...none(), cost_usd: lost * most };
       try {
         res = await fetchImpl('https://api.anthropic.com/v1/messages', { method: 'POST', body, signal: AbortSignal.timeout(timeoutMs),
           headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': j.apiVersion } });

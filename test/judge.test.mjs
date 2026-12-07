@@ -207,7 +207,9 @@ test('a run skips launches that have a card, stops at the cap, and counts what i
 // ---- the API client: what is sent, what it may spend
 const reply = (over = {}) => ({ status: 200, headers: { get: () => null }, json: async () => ({ model: 'claude-sonnet-5-5', stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: '{"call":"weak"}' }],
   usage: { input_tokens: 3000, output_tokens: 500 }, ...over }) });
-const client = (fetchImpl, { cap = 5, key = 'sk-test-not-a-real-key', cards = openCards(':memory:') } = {}) => ({ cards, api: createAnthropic({ apiKey: key, ledger: cards, cfg, capUsd: cap, fetchImpl, sleep: async () => {}, now: () => Date.parse('2026-12-07T11:00:00Z') }) });
+// `cap` gives every model the same cap; `caps` names each model's own.
+const SONNET = cfg.judge.models[0].id, HAIKU = cfg.judge.models[1].id;
+const client = (fetchImpl, { cap = 5, caps = null, key = 'sk-test-not-a-real-key', cards = openCards(':memory:') } = {}) => ({ cards, api: createAnthropic({ apiKey: key, ledger: cards, cfg, caps: caps ?? Object.fromEntries(cfg.judge.models.map((m) => [m.id, cap])), fetchImpl, sleep: async () => {}, now: () => Date.parse('2026-12-07T11:00:00Z') }) });
 const most = (m) => ((SYSTEM.length + '{"a":1}'.length + 2000) * m.in + cfg.judge.maxTokens * m.out) / 1e6;
 const near = (a, b) => Math.abs(a - b) < 1e-9;
 const ask = (api, model = cfg.judge.models[0].id) => api.message({ model, system: SYSTEM, user: '{"a":1}', schema: SCHEMA });
@@ -248,12 +250,43 @@ test('nothing is sent without a key or a cap, or when the most a call could cost
   // with too little left even for the cheapest, that is the end
   const spentUp = client(f, { cap: 0.002 });
   assert.deepEqual(await ask(spentUp.api, 'claude-haiku-5-5'), { ok: false, error: 'cap', fatal: true, cost_usd: 0 });
-  // When under the kept share of the cap is left, the dearer model steps aside for the cheaper one.
-  const low = client(f, { cap: 1 });
-  low.cards.add({ at: 'x', model: 'm', usd: 0.9 });
-  assert.deepEqual(await ask(low.api), { ok: false, error: 'the rest of the cap is kept for the cheaper model', cost_usd: 0 });
-  assert.equal((await ask(low.api, 'claude-haiku-5-5')).ok, true);
-  assert.equal((await ask(low.api, 'some-other-model')).error, 'no price on file for some-other-model');
+  assert.equal((await ask(client(f).api, 'some-other-model')).error, 'no price on file for some-other-model');
+});
+
+test('each model spends against its own cap, and a model given no cap is never called', async () => {
+  let sent = 0;
+  const f = async () => { sent++; return reply(); };
+  // What Sonnet has spent takes nothing from Haiku's cap, and the other way round.
+  const split = client(f, { caps: { [SONNET]: 1, [HAIKU]: 0.5 } });
+  split.cards.add({ at: 'x', model: SONNET, usd: 0.99 });
+  assert.deepEqual(await ask(split.api), { ok: false, error: 'not enough of the cap left for this model', fatal: false, cost_usd: 0 });
+  assert.equal((await ask(split.api, HAIKU)).ok, true);
+  assert.ok(near(split.cards.spent(HAIKU), 0.00055) && near(split.cards.spent(SONNET), 0.99) && near(split.cards.spent(), 0.99055));
+  // Haiku out of room while Sonnet still has some: Haiku steps aside, and the run is not told to stop
+  const other = client(f, { caps: { [SONNET]: 1, [HAIKU]: 0.5 } });
+  other.cards.add({ at: 'x', model: HAIKU, usd: 0.4999 });
+  assert.deepEqual(await ask(other.api, HAIKU), { ok: false, error: 'not enough of the cap left for this model', fatal: false, cost_usd: 0 });
+  assert.equal((await ask(other.api)).ok, true);
+  // both out of room: that is the end
+  other.cards.add({ at: 'x', model: SONNET, usd: 0.95 });
+  assert.deepEqual(await ask(other.api), { ok: false, error: 'cap', fatal: true, cost_usd: 0 });
+  assert.deepEqual(await ask(other.api, HAIKU), { ok: false, error: 'cap', fatal: true, cost_usd: 0 });
+  // A model with no cap, a zero, a negative or a word for a cap is not called. With only Haiku capped, Sonnet steps aside.
+  sent = 0;
+  for (const caps of [{ [HAIKU]: 1 }, { [SONNET]: 0, [HAIKU]: 1 }, { [SONNET]: -5, [HAIKU]: 1 }, { [SONNET]: 'lots', [HAIKU]: 1 }, { [SONNET]: Infinity, [HAIKU]: 1 }]) {
+    const only = client(f, { caps });
+    assert.deepEqual(await ask(only.api), { ok: false, error: 'not enough of the cap left for this model', fatal: false, cost_usd: 0 }, JSON.stringify(caps));
+    assert.equal(only.cards.calls(), 0);
+  }
+  assert.equal(sent, 0);
+  // no caps at all: nothing is sent and the run stops
+  for (const caps of [{}, null, undefined, { 'some-other-model': 100 }]) assert.deepEqual(await ask(createAnthropic({ apiKey: 'sk-test-not-a-real-key', ledger: openCards(':memory:'), cfg, caps, fetchImpl: f })), { ok: false, error: 'cap', fatal: true, cost_usd: 0 });
+  assert.equal(sent, 0);
+  // a cap is the most that model may ever have cost: it is never passed, however many calls are made
+  const many = client(f, { caps: { [SONNET]: 0.2 } });
+  let ok = 0;
+  for (let i = 0; i < 40; i++) if ((await ask(many.api)).ok) ok++;
+  assert.ok(ok > 0 && ok < 40 && many.cards.spent(SONNET) <= 0.2, `${ok} sent, $${many.cards.spent(SONNET)}`);
 });
 
 test('a busy answer is tried once more; a refused key, a spend limit and a bad request are not', async () => {
@@ -314,12 +347,55 @@ test('a busy answer is tried once more; a refused key, a spend limit and a bad r
   assert.ok(near(silent.cards.spent(), most(cfg.judge.models[0])));
 });
 
+test('the judge on the real client: a model out of room hands the card on, a model with no cap is never called, and a run of failures stops', async () => {
+  const good = () => reply({ content: [{ type: 'text', text: JSON.stringify({ call: 'weak', confidence: 'low', reasons: ['The pool holds less than half.'] }) }] });
+  const rows = ['A', 'B', 'C', 'D', 'E'].map((x) => row({ pool: `Pool${x}`.padEnd(44, 'A') }));
+  const user = JSON.stringify(judgePacket(rows[0], cfg));
+  const worstOf = (m) => ((SYSTEM.length + user.length + 2000) * m.in + cfg.judge.maxTokens * m.out) / 1e6;
+  // Sonnet's cap has room for five calls (each costs $0.011) and not a sixth: one card and two reads of the next.
+  const sonnetCap = 0.05 + worstOf(cfg.judge.models[0]);
+  const setup = (caps, fetchImpl) => { const cards = openCards(':memory:'), models = [];
+    const api = createAnthropic({ apiKey: 'sk-test-not-a-real-key', ledger: cards, cfg, caps, sleep: async () => {}, now: NOW, fetchImpl: async (url, init) => { models.push(JSON.parse(init.body).model); return fetchImpl(); } });
+    return { cards, models, judge: createJudge({ now: NOW, cards, cfg, llm: api.message }) }; };
+  const both = setup({ [SONNET]: sonnetCap, [HAIKU]: 1 }, good);
+  const out = await both.judge.run(rows.slice(0, 2));
+  assert.deepEqual([out.cards, out.failed, out.stopped], [2, 0, null]);
+  assert.deepEqual(both.models, [SONNET, SONNET, SONNET, SONNET, SONNET, HAIKU, HAIKU, HAIKU]);
+  const [first, second] = both.cards.all();
+  assert.deepEqual([first.model, second.model, second.reads], [SONNET, HAIKU, ['weak', 'weak', 'weak']]);
+  // the second card's cost counts Sonnet's two dropped reads as well as Haiku's three, and each ledger has its own
+  assert.ok(near(second.cost_usd, 2 * 0.011 + 3 * 0.00055), String(second.cost_usd));
+  assert.ok(near(both.cards.spent(SONNET), 0.055) && near(both.cards.spent(HAIKU), 0.00165));
+  assert.ok(both.cards.spent(SONNET) <= sonnetCap);
+  // The same with no cap for Haiku: when Sonnet runs out, nothing is sent to Haiku and the run stops.
+  const alone = setup({ [SONNET]: sonnetCap }, good);
+  const stopped = await alone.judge.run(rows);
+  assert.deepEqual([stopped.cards, stopped.failed, stopped.stopped], [1, 1, 'cap']);
+  assert.ok(!alone.models.includes(HAIKU) && alone.models.length === 5 && near(alone.cards.spent(HAIKU), 0));
+  // A model that answers but never readably is paid for each time. Three launches in a row with no card end the run.
+  const junk = setup({ [SONNET]: 5 }, () => reply({ content: [{ type: 'text', text: 'It looks fine to me.' }] }));
+  const gave = await junk.judge.run(rows);
+  assert.deepEqual([gave.cards, gave.failed, junk.models.length], [0, 3, 3]);
+  assert.match(gave.stopped, /^3 launches in a row could not be read/);
+  assert.ok(near(junk.cards.spent(SONNET), 3 * 0.011));
+  // a card in between starts the count again
+  let n = 0;
+  const mixed = setup({ [SONNET]: 5 }, () => (++n <= 2 || n > 5 ? reply({ content: [{ type: 'text', text: 'no' }] }) : good()));
+  const m = await mixed.judge.run(rows);
+  assert.deepEqual([m.cards, m.failed, m.stopped], [1, 4, null]);
+});
+
 test('the ledger takes a call\'s worst case only while the total stays within the cap, and keeps what was spent', () => {
   const cards = openCards(':memory:');
   const a = cards.reserve({ at: 'x', model: 'm', usd: 0.6 }, 1);
   assert.equal(typeof a, 'number');
   // a second call that would pass the cap gets no room, even though the first has not answered yet
   assert.equal(cards.reserve({ at: 'x', model: 'm', usd: 0.6 }, 1), null);
+  // another model has its own room, and no cap is no room
+  const other = cards.reserve({ at: 'x', model: 'n', usd: 0.6 }, 1);
+  assert.equal(typeof other, 'number');
+  cards.release(other);
+  for (const none of [0, -1, NaN, undefined]) assert.equal(cards.reserve({ at: 'x', model: 'n', usd: 0.01 }, none), null);
   assert.deepEqual([cards.spent(), cards.calls(), cards.held()], [0.6, 1, 1]);
   cards.settle(a, { input_tokens: 10, output_tokens: 5, usd: 0.01 });
   assert.deepEqual([cards.spent(), cards.held()], [0.01, 0]);

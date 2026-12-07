@@ -194,17 +194,24 @@ export function createJudge({ llm, cards, cfg, now = Date.now, log = () => {} })
 
   // Every launch with a day-three look and no card yet, in the order given, up to `max`. Stops at the first fatal
   // failure (the cap, no key, a key that is refused, no network): nothing after it could do better. A launch past its
-  // day-seven mark is skipped and counted.
+  // day-seven mark is skipped and counted. A run also stops after a few launches in a row with no card: every failed
+  // read is paid for, and a model that fails on each launch would spend its whole cap for nothing.
   async function run(rows, { max = Infinity } = {}) {
     const out = { cards: 0, failed: 0, skipped: 0, cost_usd: 0, calls: { weak: 0, unclear: 0, holding_up: 0 }, stopped: null };
+    let streak = 0;
     for (const row of rows) {
       if (out.cards + out.failed >= max) break;
       if (cards.has(row.pool, j.reading, j.version)) continue;
       const c = await read(row);
       out.cost_usd += c.cost_usd ?? 0;
       if (c.skipped) { out.skipped++; continue; }
-      if (c.failed) { out.failed++; if (c.fatal) { out.stopped = c.failed; break; } continue; }
-      out.cards++; out.calls[c.call]++;
+      if (c.failed) {
+        out.failed++; streak++;
+        if (c.fatal) { out.stopped = c.failed; break; }
+        if (streak >= (j.stopAfterFailed ?? 3)) { out.stopped = `${streak} launches in a row could not be read (the last: ${c.failed})`; break; }
+        continue;
+      }
+      streak = 0; out.cards++; out.calls[c.call]++;
     }
     out.cost_usd = Number(out.cost_usd.toFixed(4));
     return out;

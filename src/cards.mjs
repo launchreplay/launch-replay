@@ -27,6 +27,8 @@ export function openCards(path) {
     put: db.prepare('INSERT OR IGNORE INTO cards(pool, reading, version, at, model, call, plain_rule, confidence, reasons, reads, packet_hash, prompt_hash, usage, cost_usd, packet) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
     all: db.prepare('SELECT pool, reading, version, at, model, call, plain_rule, confidence, reasons, reads, packet_hash, prompt_hash, cost_usd FROM cards ORDER BY at'),
     spent: db.prepare("SELECT COALESCE(SUM(usd), 0) AS usd, COUNT(*) AS n, COALESCE(SUM(state = 'held'), 0) AS held FROM spend"),
+    spentOf: db.prepare('SELECT COALESCE(SUM(usd), 0) AS usd FROM spend WHERE model = ?'),
+    byModel: db.prepare("SELECT model, COALESCE(SUM(usd), 0) AS usd, COUNT(*) AS n, COALESCE(SUM(state = 'held'), 0) AS held FROM spend GROUP BY model"),
     add: db.prepare('INSERT INTO spend(at, model, input_tokens, output_tokens, usd, state) VALUES(?, ?, ?, ?, ?, ?)'),
     settle: db.prepare('UPDATE spend SET input_tokens = ?, output_tokens = ?, usd = ?, state = ? WHERE id = ?'),
     drop: db.prepare('DELETE FROM spend WHERE id = ?'),
@@ -37,18 +39,21 @@ export function openCards(path) {
     put: (c, packet) => q.put.run(c.pool, c.reading, c.version, c.at, c.model, c.call, c.plain_rule ?? null, c.confidence ?? null, JSON.stringify(c.reasons), JSON.stringify(c.reads),
       c.packet_hash, c.prompt_hash, JSON.stringify(c.usage ?? null), c.cost_usd ?? null, JSON.stringify(packet)).changes === 1,
     all: () => q.all.all().map(row),
-    spent: () => q.spent.get().usd,
+    // what has been spent: on one model, or (with no model named) in all
+    spent: (model) => (model ? q.spentOf.get(model).usd : q.spent.get().usd),
+    byModel: () => q.byModel.all(),
     calls: () => q.spent.get().n,
     // calls whose cost was never learned (no answer came back, or one that could not be read): counted at their worst
     held: () => q.spent.get().held,
     add: (s) => { q.add.run(s.at, s.model, s.input_tokens ?? 0, s.output_tokens ?? 0, s.usd, s.state ?? 'paid'); },
-    // Before a call is sent, the most it could cost is written down, and only if the total stays within `limit`.
+    // Before a call is sent, the most it could cost is written down, and only if what that model has spent stays
+    // within `limit`, the model's own cap.
     // Checked and written in one step, so two runs at once cannot both take the same room. Returns the row's id, or
     // null when there is no room. The row stands at that worst case until the call's real cost is known.
     reserve: (s, limit) => {
       db.exec('BEGIN IMMEDIATE');
       try {
-        if (q.spent.get().usd + s.usd > limit) { db.exec('ROLLBACK'); return null; }
+        if (!(limit > 0) || q.spentOf.get(s.model).usd + s.usd > limit) { db.exec('ROLLBACK'); return null; }
         const id = Number(q.add.run(s.at, s.model, 0, 0, s.usd, 'held').lastInsertRowid);
         db.exec('COMMIT');
         return id;

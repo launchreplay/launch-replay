@@ -7,8 +7,9 @@
 //   report           what is in the local store. No network
 //   card [--horizon h1] [--version v0.6] [--json]   each check against what happened to the launches. No network
 //   late <address> [--json]   one late read of a token or pool that never had a look (see late.mjs)
-//   judge --cap <dollars> [--cards data/judge.db] [--max N] [--dry]   the judge's card for each launch with a day-three look and no card yet
-//                    --dry shows what would be read and sends nothing. Without --cap nothing is sent: there is no default.
+//   judge --cap-sonnet <dollars> [--cap-haiku <dollars>] [--cards data/judge.db] [--max N] [--dry]   the judge's card for each launch with a day-three look and no card yet
+//                    Each model spends against its own cap, counted over every run. A model given no cap is not used.
+//                    --dry shows what would be read and sends nothing. With no cap nothing is sent: there is no default.
 //   serve [--dir site/dist] [--port 8787] [--host 127.0.0.1] [--caller-header x-forwarded-for]   the built site, answering late reads for pasted addresses
 import { fileURLToPath } from 'node:url';
 import { CONFIG, VERSION } from './config.mjs';
@@ -160,18 +161,23 @@ try {
     const lastReading = CONFIG.outcomes.horizons[CONFIG.outcomes.horizons.length - 1];
     const tooLate = (r) => r.outcomes.some((o) => o.horizon === lastReading.id) || !(Date.now() < Date.parse(r.created_at) + lastReading.min * 60_000);
     const open = rows.filter((r) => !cards.has(r.pool, CONFIG.judge.reading, CONFIG.judge.version)), todo = open.filter((r) => !tooLate(r));
-    console.log(`${rows.length} launches with a day-three look, ${rows.length - open.length} already have a card, ${open.length - todo.length} past day seven with none. Spent so far: $${cards.spent().toFixed(4)} over ${cards.calls()} calls${cards.held() ? `, ${cards.held()} of them counted at their worst because no cost came back` : ''}.`);
+    const spentLine = () => CONFIG.judge.models.map((m) => { const r = cards.byModel().find((x) => x.model === m.id); return `${m.name} $${(r?.usd ?? 0).toFixed(4)} over ${r?.n ?? 0} calls`; }).join(', ');
+    console.log(`${rows.length} launches with a day-three look, ${rows.length - open.length} already have a card, ${open.length - todo.length} past day seven with none. Spent so far: ${spentLine()}${cards.held() ? `; ${cards.held()} calls counted at their worst because no cost came back` : ''}.`);
     if (args.includes('--dry')) {
       for (const r of todo.slice(0, Number(flag('--max', 5)))) { const p = judgePacket(r, CONFIG); console.log(r.pool, '| plain rule:', plainRule(p), '| characters shown to the model:', JSON.stringify(p).length); if (args.includes('--show')) console.log(JSON.stringify(p, null, 1)); }
     } else {
-      const cap = Number(flag('--cap', NaN));
-      if (!(cap > 0)) { console.error('judge needs --cap <dollars>: the most it may have spent in all, this run and every run before it'); process.exitCode = 2; }
+      // A cap for each model, in dollars: the most that model may have cost in all, this run and every run before it.
+      const caps = Object.fromEntries(CONFIG.judge.models.map((m) => [m.id, Number(flag(`--cap-${m.name}`, NaN))]).filter(([, c]) => Number.isFinite(c) && c > 0));
+      const badCap = CONFIG.judge.models.find((m) => args.includes(`--cap-${m.name}`) && !(Number.isFinite(Number(flag(`--cap-${m.name}`, NaN))) && Number(flag(`--cap-${m.name}`, NaN)) > 0));
+      if (badCap) { console.error(`--cap-${badCap.name} needs a number of dollars above zero after it. Nothing was sent.`); process.exitCode = 2; }
+      else if (args.includes('--cap')) { console.error(`--cap is gone: give each model its own, ${CONFIG.judge.models.map((m) => `--cap-${m.name} <dollars>`).join(' ')}`); process.exitCode = 2; }
+      else if (!Object.keys(caps).length) { console.error(`judge needs a cap for at least one model: ${CONFIG.judge.models.map((m) => `--cap-${m.name} <dollars>`).join(' ')}. It is the most that model may have cost in all, this run and every run before it.`); process.exitCode = 2; }
       else {
-        const llm = createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY, ledger: cards, cfg: CONFIG, capUsd: cap, log });
+        const llm = createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY, ledger: cards, cfg: CONFIG, caps, log });
         const judge = createJudge({ llm: llm.message, cards, cfg: CONFIG, log });
         const out = await judge.run(todo, { max: Number(flag('--max', Infinity)) });
         console.log(JSON.stringify(out));
-        console.log(`Spent in all: $${cards.spent().toFixed(4)} of a $${cap} cap.`);
+        console.log(`Spent in all: ${CONFIG.judge.models.map((m) => `${m.name} $${cards.spent(m.id).toFixed(4)} of ${caps[m.id] ? `a $${caps[m.id]} cap` : 'no cap (not used)'}`).join(', ')}.`);
       }
     }
     cards.close();

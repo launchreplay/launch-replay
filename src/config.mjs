@@ -107,10 +107,12 @@ export const CONFIG = {
   quoteDecimals: { SOL: 9, USDC: 6, USDT: 6 },
   // The judge (judge.mjs): a language model that reads a launch's day-three look and says how it is likely to stand
   // at day seven. Three reads make a card. The models are tried in this order; the last is the cheapest, and takes
-  // over when a model fails or when under `keepForLast` of the spend cap is left. Prices are dollars per million
-  // tokens, in and out, from Anthropic's price list on 2026-12-07. The cap itself is given when the judge is run.
-  judge: { version: 'j2', reading: 'd3', runs: 3, maxTokens: 6000, effort: 'medium', apiVersion: '2026-10-21', keepForLast: 0.15,
-    models: [{ id: 'claude-sonnet-5-5', in: 2, out: 10 }, { id: 'claude-haiku-5-5', in: 0.1, out: 0.5 }] },
+  // over when a model fails or has no room left under its own spend cap. Prices are dollars per million tokens, in
+  // and out, from Anthropic's price list on 2026-12-07. Each model has a cap of its own, given when the judge is run
+  // (--cap-<name>); a model given no cap is not used. A run stops after `stopAfterFailed` launches in a row that no
+  // model could write a card for: each of them was paid for, and the next is unlikely to go better.
+  judge: { version: 'j2', reading: 'd3', runs: 3, maxTokens: 6000, effort: 'medium', apiVersion: '2026-10-21', stopAfterFailed: 3,
+    models: [{ id: 'claude-sonnet-5-5', name: 'sonnet', in: 2, out: 10 }, { id: 'claude-haiku-5-5', name: 'haiku', in: 0.1, out: 0.5 }] },
   // The day-three look. A launch still standing at its day-three reading is read again in full, with its price hour by
   // hour since it opened. This is what the judge reads (the judge itself is not called here). It has to be taken on
   // the day: holders, balances and the pool as they stood then cannot be read back later.
