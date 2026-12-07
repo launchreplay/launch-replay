@@ -61,6 +61,25 @@ Once a launch's first hour is over, its price for that hour is read once, minute
 
 Every number on it is a count of launches, a share of such a count with a 95% interval, or the minutes to a first removal across those launches. Launches with no outcome yet are shown as waiting. Each version of the checks is graded on its own.
 
+## The judge: one more read at day three
+
+Most launches are gone within hours. A launch still standing at its day-three reading gets one more full look: holders, the first buyers' balances now, who can take the money out, and its price by the hour since it opened. A language model then reads that record and says how the launch is likely to stand at day seven: **Weak**, **Unclear** or **Holding up**, with up to three reasons.
+
+```
+node src/cli.mjs judge --dry              # what would be read, and a plain rule's call on each. Sends nothing.
+node src/cli.mjs judge --cap 5 --max 5    # read five launches, never spending past $5 in total
+```
+
+- **What the model is shown.** Numbers, true/false and fixed words from our own lists. No token name, no address and no free text from the chain: a token's name is written by whoever launched it, and it never reaches the model.
+- **Three reads, one call.** Each launch is read three separate times. "Holding up" needs two of the three and no "Weak" among them. "Weak" needs two. Anything else is "Unclear".
+- **Which model.** Claude Sonnet 5.5. If it fails on a launch, the whole card is done again by Claude Haiku 5.5, and Haiku takes over when the cap runs low. A card's three reads are always one model's, and the card names it.
+- **Nothing from later.** The record stops at the day-three look. No grade or price from after it is shown, and the day-seven grade never is.
+- **One card per launch.** A card is written once and never replaced. It keeps the record it was made from. Once a launch's day-seven reading is due, no card is written for it, and a card dated after that mark is never shown or counted.
+- **Graded like everything else.** At day seven the launch is graded by the same rules as every other reading, and the report card counts how each call turned out. Beside it sits a plain rule that looks only at the money in the pool. If the judge can't beat that, the report card will show it.
+- **Spend.** The command does nothing without `--cap`. Every call is priced at its worst before it is sent and refused if it could pass the cap. That worst case is written down before the call goes out and replaced by the real cost when the answer comes back. A call that never answers stays counted at its worst. What was spent is kept beside the cards, so the cap holds across runs.
+
+The judge needs `ANTHROPIC_API_KEY` in `.env`. Nothing else in the project uses it. Its cards are kept in `data/judge.db`, apart from the logger's store.
+
 ## A late read: paste any token
 
 Most new pools never get a first look. About half are too small at the start, and anything that launched before the logger was running was never seen. So the site's paste box takes any Solana token or pool address. If there's no page for it, the same nine checks are run on it right then, and the result gets a page of its own, marked as a late read.

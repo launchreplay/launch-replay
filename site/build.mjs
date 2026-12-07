@@ -8,6 +8,7 @@ import { mkdirSync, writeFileSync, copyFileSync, rmSync, existsSync, readFileSyn
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
+import { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../src/db.mjs';
 import { CONFIG } from '../src/config.mjs';
 import { buildCard, wilson } from '../src/card.mjs';
@@ -20,7 +21,7 @@ import { layout, landingPage, boardPage, reportPage, launchShell, aboutChecks, a
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const flag = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : dflt; };
-const TAKES_VALUE = new Set(['--out', '--api']);
+const TAKES_VALUE = new Set(['--out', '--api', '--cards']);
 const storePath = resolve(args.find((a, i) => !a.startsWith('--') && !(i > 0 && TAKES_VALUE.has(args[i - 1]))) ?? 'data/longtail.db');
 // --single: one self-contained page plus one data file, for a preview where links between files do not work.
 const SINGLE = args.includes('--single');
@@ -58,6 +59,25 @@ for (const s of q('SELECT pool, stage, at, screener_version, status, reason, che
   if (!looksBy.has(s.pool)) looksBy.set(s.pool, []);
   looksBy.get(s.pool).push({ stage: s.stage, at: s.at, version: s.screener_version, status: s.status, reason: s.reason, checks: json(s.checks, {}), facts: json(s.facts, {}) });
 }
+// A card is a forecast of the last reading (day seven). One written at or after that reading was due is not a
+// forecast, and is never shown or counted.
+const LAST = CONFIG.outcomes.horizons[CONFIG.outcomes.horizons.length - 1];
+// Nor is one for a launch the site does not grade standing at the judge's own reading (a grade set right says the
+// money had already gone): the judge reads launches that lasted, and that one had not.
+const cardFor = (s) => { const c = judgeBy.get(s.pool) ?? null;
+  return c && Date.parse(c.at) < Date.parse(s.created_at) + LAST.min * 60_000 && (outcomesBy.get(s.pool) ?? []).some((x) => x.horizon === CONFIG.judge.reading && x.class === 'standing') ? c : null; };
+// ---------- the judge's cards (src/judge.mjs), from their own small store. --cards names it; with none there are no cards.
+// A card is the judge's call on a launch still standing at day three, made by a language model from the day-three look.
+const cardsPath = flag('--cards', existsSync('data/judge.db') ? 'data/judge.db' : null);
+const judgeBy = new Map();
+if (cardsPath && existsSync(cardsPath)) {
+  const cdb = new DatabaseSync(resolve(cardsPath), { readOnly: true });
+  for (const c of cdb.prepare('SELECT pool, reading, version, at, model, call, plain_rule, confidence, reasons, reads FROM cards WHERE version = ? AND reading = ? ORDER BY at').all(CONFIG.judge.version, CONFIG.judge.reading)) {
+    judgeBy.set(c.pool, { reading: c.reading, version: c.version, at: c.at, model: c.model, call: c.call, plain_rule: c.plain_rule, confidence: c.confidence, reasons: json(c.reasons, []), reads: json(c.reads, []) });
+  }
+  cdb.close();
+}
+
 // ---------- the watch: pools read on Solana between their looks (src/watch.mjs). An older store has none.
 const hasWatch = q("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'watch'").length > 0;
 const watchBy = new Map(hasWatch ? q('SELECT * FROM watch').map((w) => [w.pool, w]) : []);
@@ -426,6 +446,8 @@ function launchFile(s) {
     same_name: sameName(s),
     // what the watch saw of this pool between its looks, if it was watched
     watch: watchView(s.pool),
+    // the judge's card, for a launch that was still standing at day three and has been read
+    judge: cardFor(s),
   };
 }
 
@@ -479,7 +501,16 @@ const goneBy = (kind) => { const g = cohortRows.filter((r) => r.kind === kind &&
 claims.kinds = { pullable: goneBy('pullable'), launchpad: goneBy('launchpad') };
 const home = landingPage({ board, picks, hero: heroData, tail, checks: aboutChecks(CONFIG, { bigCoin }), claims, gap, read: readBy, ctx });
 const boardHtml = boardPage({ board, rows: boardRows, shownFlagged: SHOWN_FLAGGED, ctx });
-const cardBody = (c) => reportPage({ card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
+// The judge so far: its calls, and how each kind stood at day seven once that reading is in. Launches on the site only.
+// Counted: a launch that was standing at the judge's own reading (as the site grades it, set right where it was),
+// with a card written before its day-seven mark. Graded: against a day-seven reading made after the card.
+const judged = all.filter((s) => cardFor(s)).map((s) => {
+  const c = cardFor(s), o = (outcomesBy.get(s.pool) ?? []).find((x) => x.horizon === LAST.id && !['missed', 'unknown'].includes(x.class) && x.at > c.at) ?? null;
+  return { call: c.call, rule: c.plain_rule, model: c.model, at: c.at, later: o ? o.class : null }; });
+const tallyBy = (key) => Object.fromEntries(['weak', 'unclear', 'holding_up'].map((k) => { const g = judged.filter((x) => x[key] === k), graded = g.filter((x) => x.later !== null);
+  return [k, { n: g.length, graded: graded.length, standing: graded.filter((x) => x.later === 'standing').length }]; }));
+const judgeTally = judged.length ? { n: judged.length, first: judged.map((x) => x.at).sort()[0], models: [...new Set(judged.map((x) => x.model))], judge: tallyBy('call'), rule: tallyBy('rule') } : null;
+const cardBody = (c) => reportPage({ judge: c === mainCard ? judgeTally : null, card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
 // The mark, the tab icon and the hero art.
 function copyImages() {
   const from = join(here, 'assets', 'img');

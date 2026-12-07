@@ -567,3 +567,69 @@ test('a grade that CoinGecko\'s stale pool figure got wrong is set right from th
     db.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a judge card shows on its launch and on the report card, with the model\'s words as text and nothing graded early', async () => {
+  const { openCards } = await import('../src/cards.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'lr-site-'));
+  try {
+    const A = 'PoolJudgedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', B = 'PoolJudgedBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', C = 'PoolJudgedCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC', D = 'PoolJudgedDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD';
+    const grade = (db, pool, horizon, at, cls) => db.outcomePut({ pool, horizon, version: cfg.outcomes.version, at, age_min: 1, late: false, class: cls, cause: null, money_ratio: 0.9, price_ratio: 0.8, detail: {} });
+    const path = store(dir, (db) => {
+      db.tickPut({ at: '2026-12-03T12:00:00.000Z', pages: 2, seen: 40, fresh: 2, admitted: 2, snapshots: 2, errors: 0, capped: false, note: null });
+      launch(db, { pool: A, mint: 'MintJudgedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'JUDGED', createdAt: '2026-12-03T10:00:00Z', outcome: { class: 'standing', cause: null, money_ratio: 1.1, price_ratio: 1.2 } });
+      launch(db, { pool: B, mint: 'MintJudgedBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', name: 'LASTED', createdAt: '2026-12-03T10:05:00Z', outcome: { class: 'standing', cause: null, money_ratio: 1, price_ratio: 1 } });
+      launch(db, { pool: C, mint: 'MintJudgedCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC', name: 'HINDSIGHT', createdAt: '2026-11-25T10:00:00Z', outcome: { class: 'standing', cause: null, money_ratio: 1, price_ratio: 1 } });
+      launch(db, { pool: D, mint: 'MintJudgedDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD', name: 'UNREAD', createdAt: '2026-12-03T10:07:00Z', outcome: { class: 'standing', cause: null, money_ratio: 1, price_ratio: 1 } });
+      for (const [pool, at] of [[A, '2026-12-06T10:01:00.000Z'], [B, '2026-12-06T10:06:00.000Z'], [C, '2026-11-28T10:01:00.000Z'], [D, '2026-12-06T10:08:00.000Z']]) grade(db, pool, 'd3', at, 'standing');
+      // B has reached day seven and is still standing; A has not. C reached it long ago. D's day-seven reading could not be made.
+      grade(db, B, 'd7', '2026-12-10T10:06:00.000Z', 'standing');
+      grade(db, C, 'd7', '2026-12-02T10:01:00.000Z', 'emptied');
+      grade(db, D, 'd7', '2026-12-10T10:08:00.000Z', 'unknown');
+    });
+    const cardsPath = join(dir, 'judge.db'), cards = openCards(cardsPath);
+    const card = (pool, call, rule, reasons) => cards.put({ pool, reading: 'd3', version: CONFIG.judge.version, at: '2026-12-06T10:10:00.000Z', model: 'claude-sonnet-5-5', call, plain_rule: rule, confidence: 'medium',
+      reasons, reads: [call, call, 'unclear'], packet_hash: 'p', prompt_hash: 'q', usage: null, cost_usd: 0.03 }, { reading: 'd3' });
+    card(A, 'weak', 'holding_up', [`The pool holds 40% of what it held at the first look. ${HOSTILE}`, 'Second reason.', 'Third reason.', 'A fourth that is never shown.']);
+    card(B, 'holding_up', 'unclear', ['The pool holds more than at the first look.']);
+    // C's card was written days after its day-seven reading: made knowing the answer, so it is no forecast
+    card(C, 'weak', 'weak', ['Written with the answer in hand.']);
+    // D's three reads split, so its card has no reasons
+    card(D, 'unclear', 'unclear', []);
+    // a card from another judge version is not this judge's card
+    cards.put({ pool: A, reading: 'd3', version: 'j0', at: '2026-12-05T10:10:00.000Z', model: 'claude-haiku-5-5', call: 'holding_up', plain_rule: 'weak', confidence: 'low', reasons: ['Old.'], reads: [], packet_hash: 'p', prompt_hash: 'q' }, {});
+    cards.close();
+    const out = join(dir, 'dist');
+    const r = spawnSync(process.execPath, [BUILD, path, '--out', out, '--cards', cardsPath], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const file = (pool) => JSON.parse(readFileSync(join(out, 'data', 'launch', `${pool}.json`), 'utf8'));
+    const a = file(A);
+    assert.deepEqual([a.judge.call, a.judge.plain_rule, a.judge.model, a.judge.version, a.judge.reads], ['weak', 'holding_up', 'claude-sonnet-5-5', CONFIG.judge.version, ['weak', 'weak', 'unclear']]);
+    assert.ok(!('packet' in a.judge) && !('cost_usd' in a.judge));
+    const page = await drawLaunch(a);
+    assert.equal(page.failed, '');
+    assert.ok(page.text.includes("The judge's read at day three") && page.text.includes('Weak'), page.text.slice(0, 800));
+    // the model's sentence is shown as text: its markup is spelled out, never run
+    assert.ok(page.text.includes('&lt;img src=x onerror=alert(1)&gt;'));
+    assert.ok(page.text.includes('Third reason.') && !page.text.includes('A fourth that is never shown.'));
+    assert.ok(page.text.includes('by Claude Sonnet 5.5, three separate times: weak, weak, unclear. A plain rule on the money alone says holding up. Graded at day seven. Not financial advice.'));
+    const b = await drawLaunch(file(B));
+    assert.ok(b.text.includes('Holding up') && b.text.includes('At day seven:') && !b.text.includes('Graded at day seven.'));
+    // a card written after day seven is on no page and in no count
+    assert.equal(file(C).judge, null);
+    assert.ok(!(await drawLaunch(file(C))).text.includes("The judge's read"));
+    // a split card says so; a day-seven reading that could not be made is not a grade
+    const dPage = await drawLaunch(file(D));
+    assert.ok(dPage.text.includes("The three reads didn't agree, so there are no reasons to show.") && dPage.text.includes('Graded at day seven.') && !dPage.text.includes('At day seven:'), dPage.text.slice(0, 600));
+    // the report card counts the calls, grades only what has reached day seven, and sets the plain rule beside the judge
+    const report = readFileSync(join(out, 'report-card.html'), 'utf8').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    assert.ok(report.includes('The judge, at day three') && report.includes('3 read so far, by Claude Sonnet 5.5.'));
+    assert.match(report, /The judge Calls Standing at day 7 Weak 1 none graded Unclear 1 none graded Holding up 1 1 of 1/);
+    assert.match(report, /A plain rule: the money alone Calls Standing at day 7 Weak 0 none graded Unclear 2 1 of 1 Holding up 1 none graded/);
+    assert.ok(report.includes('1 of 3 have reached day seven.'));
+    // without a cards store the site says nothing about a judge
+    const bare = join(dir, 'bare');
+    assert.equal(spawnSync(process.execPath, [BUILD, path, '--out', bare, '--cards', join(dir, 'none.db')], { encoding: 'utf8' }).status, 0);
+    assert.ok(!readFileSync(join(bare, 'report-card.html'), 'utf8').includes('The judge'));
+    assert.equal(JSON.parse(readFileSync(join(bare, 'data', 'launch', `${A}.json`), 'utf8')).judge, null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

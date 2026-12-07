@@ -161,7 +161,7 @@ export function openDb(file) {
         AND EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = p.pool AND s.stage = 't0')
         AND NOT EXISTS (SELECT 1 FROM outcomes o WHERE o.pool = p.pool AND o.horizon = ?2 AND o.version = ?3)
       ORDER BY p.created_at LIMIT ?4`),
-    outcomesFor: db.prepare('SELECT horizon, class, cause, money_ratio, price_ratio, detail FROM outcomes WHERE pool = ? AND version = ? ORDER BY at'),
+    outcomesFor: db.prepare('SELECT horizon, at, class, cause, money_ratio, price_ratio, detail FROM outcomes WHERE pool = ? AND version = ? ORDER BY at'),
     candlePut: db.prepare('INSERT OR IGNORE INTO candles(pool, series, at, rows, note) VALUES(?, ?, ?, ?, ?)'),
     candlesGet: db.prepare('SELECT series, at, rows, note FROM candles WHERE pool = ?'),
     candlesDue: db.prepare(`SELECT p.pool, p.created_at FROM pools p

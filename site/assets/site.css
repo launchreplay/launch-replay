@@ -436,5 +436,12 @@ body:has(#home:not([hidden])) .mast .search { display: none; }
   .mast .search { order: 3; }
 }
 .pull + .fignote { margin-top: 8px; }
+/* the judge: two small tables side by side, and its card on a launch's page */
+.std-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 760px) { .std-grid.two { grid-template-columns: minmax(0, 1fr); } }
+.jcall { display: inline-block; font-family: var(--display); font-weight: 700; font-size: 26px; line-height: 1.1; letter-spacing: -0.02em; }
+.jreasons { margin: 10px 0 0; display: grid; gap: 8px; }
+.jreasons li { padding-left: 14px; position: relative; font-size: 15px; }
+.jreasons li::before { content: ""; position: absolute; left: 0; top: 9px; width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
 /* a graded launch whose page is no longer kept: a row, not a link */
 .lrow.nolink { cursor: default; }

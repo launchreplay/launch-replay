@@ -7,6 +7,8 @@
 //   report           what is in the local store. No network
 //   card [--horizon h1] [--version v0.6] [--json]   each check against what happened to the launches. No network
 //   late <address> [--json]   one late read of a token or pool that never had a look (see late.mjs)
+//   judge --cap <dollars> [--cards data/judge.db] [--max N] [--dry]   the judge's card for each launch with a day-three look and no card yet
+//                    --dry shows what would be read and sends nothing. Without --cap nothing is sent: there is no default.
 //   serve [--dir site/dist] [--port 8787] [--host 127.0.0.1] [--caller-header x-forwarded-for]   the built site, answering late reads for pasted addresses
 import { fileURLToPath } from 'node:url';
 import { CONFIG, VERSION } from './config.mjs';
@@ -20,6 +22,9 @@ import { buildCard, cardText } from './card.mjs';
 import { createLate } from './late.mjs';
 import { createSite } from './serve.mjs';
 import { createWatch } from './watch.mjs';
+import { createJudge, judgePacket, plainRule } from './judge.mjs';
+import { createAnthropic } from './anthropic.mjs';
+import { openCards } from './cards.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 try { process.loadEnvFile(root + '.env'); } catch { /* no .env: the environment must already hold the settings */ }
@@ -142,6 +147,34 @@ try {
       }
       console.log('CoinGecko calls so far:', cg.calls());
     }
+  } else if (cmd === 'judge') {
+    // Every launch with a day-three look, oldest look first, with the looks and grades the judge is shown. A launch
+    // whose day-seven reading is due or in gets no card: it would not be a forecast.
+    const rows = db.raw.prepare("SELECT p.pool, p.dex, p.created_at FROM snapshots s JOIN pools p ON p.pool = s.pool WHERE s.stage = ? ORDER BY s.at").all(CONFIG.judge.reading).map((p) => ({
+      ...p,
+      looks: db.raw.prepare('SELECT stage, at, status, checks, facts FROM screens WHERE pool = ? ORDER BY at').all(p.pool).map((l) => ({ ...l, checks: JSON.parse(l.checks), facts: JSON.parse(l.facts) })),
+      outcomes: db.outcomesFor(p.pool, CONFIG.outcomes.version),
+      hourly: db.snapshotGet(p.pool, CONFIG.judge.reading)?.packet?.hourly?.rows ?? null,
+    }));
+    const cards = openCards(flag('--cards', root + 'data/judge.db'));
+    const lastReading = CONFIG.outcomes.horizons[CONFIG.outcomes.horizons.length - 1];
+    const tooLate = (r) => r.outcomes.some((o) => o.horizon === lastReading.id) || !(Date.now() < Date.parse(r.created_at) + lastReading.min * 60_000);
+    const open = rows.filter((r) => !cards.has(r.pool, CONFIG.judge.reading, CONFIG.judge.version)), todo = open.filter((r) => !tooLate(r));
+    console.log(`${rows.length} launches with a day-three look, ${rows.length - open.length} already have a card, ${open.length - todo.length} past day seven with none. Spent so far: $${cards.spent().toFixed(4)} over ${cards.calls()} calls${cards.held() ? `, ${cards.held()} of them counted at their worst because no cost came back` : ''}.`);
+    if (args.includes('--dry')) {
+      for (const r of todo.slice(0, Number(flag('--max', 5)))) { const p = judgePacket(r, CONFIG); console.log(r.pool, '| plain rule:', plainRule(p), '| characters shown to the model:', JSON.stringify(p).length); if (args.includes('--show')) console.log(JSON.stringify(p, null, 1)); }
+    } else {
+      const cap = Number(flag('--cap', NaN));
+      if (!(cap > 0)) { console.error('judge needs --cap <dollars>: the most it may have spent in all, this run and every run before it'); process.exitCode = 2; }
+      else {
+        const llm = createAnthropic({ apiKey: process.env.ANTHROPIC_API_KEY, ledger: cards, cfg: CONFIG, capUsd: cap, log });
+        const judge = createJudge({ llm: llm.message, cards, cfg: CONFIG, log });
+        const out = await judge.run(todo, { max: Number(flag('--max', Infinity)) });
+        console.log(JSON.stringify(out));
+        console.log(`Spent in all: $${cards.spent().toFixed(4)} of a $${cap} cap.`);
+      }
+    }
+    cards.close();
   } else if (cmd === 'serve') {
     const dir = flag('--dir', root + 'site/dist'), port = Number(flag('--port', 8787)), host = flag('--host', '127.0.0.1');
     const { cg, late } = lateReader();

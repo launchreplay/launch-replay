@@ -369,6 +369,23 @@
 
   const ebBar = (label, v, limit = 0.3) => (v === null || v === undefined ? '' : `<div class="ebrow"><span>${label}</span><span class="eb"><span class="track"><span class="fill" style="width:${Math.min(100, (v / (limit * 2)) * 100).toFixed(1)}%"></span><span class="limit"></span></span><span class="pc">${pct(v)}</span></span></div>`);
 
+  // The judge's card: a language model's read of a launch that was still standing at day three. Its reasons are the
+  // model's own words, so they are shown as text and never as markup.
+  const JUDGE_WORDS = { weak: 'Weak', unclear: 'Unclear', holding_up: 'Holding up' };
+  const MODEL_NAMES = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-haiku-5-5': 'Claude Haiku 5.5', 'claude-opus-5-5': 'Claude Opus 5.5' };
+  function judgeCard(d) {
+    const j = d.judge;
+    if (!j || !JUDGE_WORDS[j.call]) return '';
+    const reads = (Array.isArray(j.reads) ? j.reads : []).map((c) => (JUDGE_WORDS[c] ?? '').toLowerCase()).filter(Boolean);
+    const d7 = (d.outcomes ?? []).find((o) => o.horizon === 'd7' && o.class !== 'missed' && o.class !== 'unknown') ?? null;
+    const why = (Array.isArray(j.reasons) ? j.reasons : []).slice(0, 3);
+    return `<section class="card judge"><h3>The judge's read at day three</h3>
+      <p class="lk-lead">How it's likely to stand at day seven, from what was read at day three.</p>
+      <p class="jcall">${JUDGE_WORDS[j.call]}</p>
+      ${why.length ? `<ul class="jreasons">${why.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : '<p class="lk-lead">The three reads didn\'t agree, so there are no reasons to show.</p>'}
+      <p class="strip-note">Read ${when(j.at)} by ${esc(MODEL_NAMES[j.model] ?? j.model)}, three separate times${reads.length ? `: ${reads.join(', ')}` : ''}. A plain rule on the money alone says ${(JUDGE_WORDS[j.plain_rule] ?? 'nothing').toLowerCase()}. ${d7 ? `At day seven: ${esc(ending(d7).head)}` : 'Graded at day seven.'} Not financial advice.</p></section>`;
+  }
+
   function render(d) {
     const graded = d.outcomes.filter((o) => o.class !== 'missed');
     const last = graded[graded.length - 1] ?? null;
@@ -520,6 +537,7 @@
         </section>${likePanel(d)}</div>
         <div class="side">
           <section class="card readings"><h3>Every reading, newest first</h3><p class="lk-lead">${late ? 'A late read is made when someone asks for one. Earlier ones stay as they were.' : 'New readings are added as it goes on. Old ones stay as they were.'}</p><ol class="rail">${proof.map((li, i) => li.replace('<li', `<li style="--i:${i}"`)).join('')}</ol>${!late && d.watch && d.watch.reads > 0 && !wg ? `<p class="strip-note">Watched on Solana between looks: ${d.watch.reads} reading${d.watch.reads === 1 ? '' : 's'} up to minute ${minute(d.watch.last_min)}. At each, at least half of the liquidity or of the money was still in.</p>` : ''}${late ? '' : '<details class="fine"><summary>What "still standing" and "gone quiet" mean</summary><p class="strip-note">Still standing: it kept over a tenth of its money, nobody pulled half, the price is above a fifth of the start, and it had at least five trades in the last hour. Gone quiet: the same, but with under five trades in the last hour.</p></details>'}</section>
+          ${judgeCard(d)}
           <section class="card checks"><h3>The checks${late ? `, read ${when(latest.at)}` : latest !== first ? `, at minute ${minute(latest.min)}` : ''}</h3>${lost && passedSome ? '<p class="lk-lead">A tick is what was read at the time. This launch lost its money all the same.</p>' : ''}<ul class="checklist${lost ? ' after' : ''}">${checks}</ul></section>
         </div>
       </div>

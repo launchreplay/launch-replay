@@ -444,7 +444,25 @@ function standardRows(card) {
   }).join('');
   return blocks ? `<section class="figure"><h3>Numbers other tools show</h3><p class="fsub">The same grading, for figures you'll see elsewhere.</p><div class="std-grid">${blocks}</div><p class="fignote">Scores and holder figures: ${CG}. Grading by Launch Replay.</p></section>` : '';
 }
-export function reportPage({ card, newest, others, recent, ctx }) {
+// The judge: a language model's call on launches still standing at day three, set beside a plain rule on the money,
+// and graded at day seven. Until a day-seven reading is in, it says so and claims nothing.
+const JUDGE_WORDS = { weak: 'Weak', unclear: 'Unclear', holding_up: 'Holding up' };
+const MODEL_NAMES = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-haiku-5-5': 'Claude Haiku 5.5', 'claude-opus-5-5': 'Claude Opus 5.5' };
+function judgeSection(t) {
+  if (!t) return '';
+  const line = (g) => ['weak', 'unclear', 'holding_up'].map((k) => `<div class="std-row"><span>${JUDGE_WORDS[k]}</span><span class="r">${n(g[k].n)}</span><span class="r">${g[k].graded ? `${n(g[k].standing)} of ${n(g[k].graded)}` : 'none graded'}</span></div>`).join('');
+  const graded = ['weak', 'unclear', 'holding_up'].reduce((s, k) => s + t.judge[k].graded, 0);
+  return `<section class="figure" id="judge">
+      <h3>The judge, at day three</h3>
+      <p class="fsub">A launch still standing at day three is read once more in full. A language model reads that record, three separate times, and says how it is likely to stand at day seven. ${n(t.n)} read so far, by ${t.models.map((m) => esc(MODEL_NAMES[m] ?? m)).join(' and ')}.</p>
+      <div class="std-grid two">
+        <div class="std"><h4>The judge</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${line(t.judge)}</div>
+        <div class="std"><h4>A plain rule: the money alone</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${line(t.rule)}</div>
+      </div>
+      <p class="fignote">${graded ? `${n(graded)} of ${n(t.n)} have reached day seven. Read the counts before the shares.` : `None has reached day seven yet, so nothing here is graded. The first call was made ${when(t.first)}.`} The plain rule calls a launch holding up when the pool holds at least what it held at the first look, and weak when it holds under half. The judge has to beat it to be worth anything. "Holding up" needs two of the three reads and no "weak" among them. Not financial advice.</p>
+    </section>`;
+}
+export function reportPage({ card, newest, others, recent, ctx, judge = null }) {
   if (!card) return `  <main class="view"><div class="sec-head"><h2>Report card</h2><p class="what">Nothing graded yet. The first grades come an hour after a launch.</p></div></main>`;
   const limit = ctx.cfg.screener.earlyBuyersMaxShare;
   const hs = Object.keys(card.horizons);
@@ -504,6 +522,7 @@ ${checkRows(main)}
       <p class="fignote">A launch can fail several checks. Where counts are small, read the counts first.</p>
     </section>
     ${endings(main)}
+    ${judgeSection(judge)}
     ${standardRows(main)}
     ${recent.length ? `<section class="figure">
       <h3>Latest graded launches</h3>
