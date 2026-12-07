@@ -723,13 +723,19 @@ export function createLogger({ cg, sol, db, cfg, version, now = Date.now, log = 
     if (!r.ok) return { done, errors: 1 };
     const readAt = iso(), byAddr = byAddress(r.body);
     for (const ref of due) {
+      // Left out of CoinGecko's answer on this pass: nothing to look at yet. It is asked for again on the next one.
+      if (!byAddr.get(ref.pool)) continue;
       deepTries.set(ref.pool, (deepTries.get(ref.pool) ?? 0) + 1);
       try {
         const packet = await snapshot(ref, d.stage, byAddr.get(ref.pool) ?? null, readAt);
         // Price by the hour since the pool opened. Kept as it came: the hour, open, high, low, close and dollars traded.
         let hourly = { ok: false, error: 'not read' };
         if (typeof cg.ohlcv === 'function') {
-          const h = await cg.ohlcv(network, ref.pool, 'hour', { aggregate: 1, limit: d.hourlyLimit, currency: 'usd', token: 'base' });
+          // Out of calls for the price by the hour: the look itself is kept, and says the price was not read.
+          let h, spent = null;
+          try { h = await cg.ohlcv(network, ref.pool, 'hour', { aggregate: 1, limit: d.hourlyLimit, currency: 'usd', token: 'base' }); }
+          catch (e) { if (!(e instanceof BudgetError)) throw e; spent = e; h = { ok: false, status: 'budget' }; }
+          if (spent) { judge(ref, { ...packet, hourly: { ok: false, error: 'budget' } }); done++; throw spent; }
           const list = h.ok ? h.body?.data?.attributes?.ohlcv_list : null;
           hourly = Array.isArray(list) ? { ok: true, rows: list.filter((x) => Array.isArray(x) && x.length >= 6 && x.every((v) => typeof v === 'number' && Number.isFinite(v))).sort((a, b) => a[0] - b[0]) }
             : { ok: false, error: h.ok ? 'malformed' : (h.status || 'network') };

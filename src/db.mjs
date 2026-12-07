@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS outcomes (
   class TEXT NOT NULL, cause TEXT, money_ratio REAL, price_ratio REAL, detail TEXT NOT NULL,
   PRIMARY KEY(pool, horizon, version)
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS outcomes_horizon_at ON outcomes(horizon, version, at);
 CREATE TABLE IF NOT EXISTS candles (
   pool TEXT NOT NULL, series TEXT NOT NULL, at TEXT NOT NULL, rows TEXT NOT NULL, note TEXT, PRIMARY KEY(pool, series)
 ) WITHOUT ROWID;
@@ -94,7 +95,7 @@ export function openDb(file) {
     // launches graded standing at one reading, with no look of the given stage yet
     deepDue: db.prepare(`SELECT p.pool, p.mint, p.quote_mint, p.dex, p.name, p.created_at FROM outcomes o JOIN pools p ON p.pool = o.pool
       WHERE o.horizon = ?1 AND o.version = ?2 AND o.class = 'standing' AND o.at >= ?3
-        AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = o.pool AND s.stage = ?4) ORDER BY o.at LIMIT ?5`),
+        AND NOT EXISTS (SELECT 1 FROM snapshots s WHERE s.pool = o.pool AND s.stage = ?4) ORDER BY o.at DESC LIMIT ?5`),
     watchFor: db.prepare('SELECT * FROM watch WHERE pool = ?'),
     // a reading that is not the end: the one before it is kept, so the moment the money left lies between the two
     watchRead: db.prepare('UPDATE watch SET reads = reads + 1, fails = 0, prev_at = last_at, last_at = ?2, last_lp = ?3, last_money = ?4 WHERE pool = ?1'),

@@ -137,7 +137,7 @@ export function createLate({ cg, sol, db, cfg, version, logger, now = Date.now, 
   // A launch that had a look of its own, in a few fields: for a pool whose page is no longer kept.
   function brief(pool) {
     const p = db.poolGet(pool);
-    const looks = db.raw.prepare('SELECT stage, at, status, reason, checks FROM screens WHERE pool = ? ORDER BY at').all(pool)
+    const looks = db.raw.prepare("SELECT stage, at, status, reason, checks FROM screens WHERE pool = ? AND stage IN ('t0', 't30') ORDER BY at").all(pool)
       .map((l) => { let checks = {}; try { checks = JSON.parse(l.checks); } catch { /* shown without its reason */ } return { ...l, checks }; });
     if (!p || !looks.length) return null;
     const said = looks.find((l) => l.status === 'flagged') ?? looks.find((l) => l.stage === 't0') ?? looks[0];
