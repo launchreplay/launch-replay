@@ -118,7 +118,7 @@ Answer with one of three calls:
 - "holding_up": nothing in the record points that way, and several things point the other way.
 - "unclear": the signs are mixed, or too much could not be read.
 
-Give up to three reasons. Each reason is one short plain sentence that states something the record shows, with its figure. Do not give advice. Do not use the words buy, sell, invest, safe, risky, scam or rug. Do not guess at anything the record does not hold.`;
+Give up to three reasons. Each reason is one short sentence that states something the record shows, with its figure. Write each one for a reader who has never seen this record and does not know its field names. Say a share as a percentage ("87% of the money it started with", never "0.869" or "share 1"). Write dollar amounts with a $ sign and round them ("$20,700", "$1.2 million"). Say "the first look" and "day three" for the readings, and "the first hour's price" for what the price multiples are measured against. Do not put a bare figure in brackets, and do not mention how confident you are. Do not give advice. Do not use the words buy, sell, invest, safe, risky, scam or rug. Do not guess at anything the record does not hold.`;
 
 export const SCHEMA = {
   type: 'object', additionalProperties: false, required: ['call', 'confidence', 'reasons'],
