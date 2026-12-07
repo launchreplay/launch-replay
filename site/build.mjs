@@ -506,10 +506,13 @@ const boardHtml = boardPage({ board, rows: boardRows, shownFlagged: SHOWN_FLAGGE
 // with a card written before its day-seven mark. Graded: against a day-seven reading made after the card.
 const judged = all.filter((s) => cardFor(s)).map((s) => {
   const c = cardFor(s), o = (outcomesBy.get(s.pool) ?? []).find((x) => x.horizon === LAST.id && !['missed', 'unknown'].includes(x.class) && x.at > c.at) ?? null;
-  return { call: c.call, rule: c.plain_rule, model: c.model, at: c.at, later: o ? o.class : null }; });
+  return { p: s.pool, n: s.name, i: imageBy.get(s.pool) ?? null, c: s.created_at, call: c.call, rule: c.plain_rule, model: c.model, at: c.at, later: o ? o.class : null, d7: o ? [o.horizon, o.class, o.cause ?? null, o.money_ratio ?? null] : null }; });
+// The calls themselves, newest first, each with a page to open. The list is capped; the counts above it are not.
+const JUDGE_ROWS = 60;
+const judgeRows = [...judged].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.c < b.c ? 1 : -1)).slice(0, JUDGE_ROWS).map(({ p, n, i, call, rule, d7 }) => ({ p, n, i, call, rule, d7 }));
 const tallyBy = (key) => Object.fromEntries(['weak', 'unclear', 'holding_up'].map((k) => { const g = judged.filter((x) => x[key] === k), graded = g.filter((x) => x.later !== null);
   return [k, { n: g.length, graded: graded.length, standing: graded.filter((x) => x.later === 'standing').length }]; }));
-const judgeTally = judged.length ? { n: judged.length, first: judged.map((x) => x.at).sort()[0], models: [...new Set(judged.map((x) => x.model))], judge: tallyBy('call'), rule: tallyBy('rule') } : null;
+const judgeTally = judged.length ? { n: judged.length, first: judged.map((x) => x.at).sort()[0], models: [...new Set(judged.map((x) => x.model))], judge: tallyBy('call'), rule: tallyBy('rule'), rows: judgeRows } : null;
 const cardBody = (c) => reportPage({ judge: c === mainCard ? judgeTally : null, card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
 // The mark, the tab icon and the hero art.
 function copyImages() {
@@ -522,7 +525,7 @@ if (SINGLE) {
   // Every view in one page. Only launches that have a row on it get their data, in one file beside the page.
   mkdirSync(out, { recursive: true });
   copyImages();
-  const shown = new Set([...boardRows.map((r) => r.p), ...(mainCard ? gradedRecent(mainCard.version).map((r) => r.p) : []), ...(hero ? [hero.pool] : []), ...picks.map((p) => p.doc.pool)]);
+  const shown = new Set([...boardRows.map((r) => r.p), ...(mainCard ? gradedRecent(mainCard.version).map((r) => r.p) : []), ...(hero ? [hero.pool] : []), ...picks.map((p) => p.doc.pool), ...judgeRows.map((r) => r.p)]);
   const byPool = new Map(all.map((s) => [s.pool, s]));
   const launches = {}, index = {};
   for (const pool of shown) { const s = byPool.get(pool); if (!s) continue; launches[pool] = launchFile(s); index[pool] = pool; if (s.mint) index[s.mint] = pool; }

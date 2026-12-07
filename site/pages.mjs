@@ -452,6 +452,7 @@ function judgeSection(t) {
   if (!t) return '';
   const line = (g) => ['weak', 'unclear', 'holding_up'].map((k) => `<div class="std-row"><span>${JUDGE_WORDS[k]}</span><span class="r">${n(g[k].n)}</span><span class="r">${g[k].graded ? `${n(g[k].standing)} of ${n(g[k].graded)}` : 'none graded'}</span></div>`).join('');
   const graded = ['weak', 'unclear', 'holding_up'].reduce((s, k) => s + t.judge[k].graded, 0);
+  const rows = Array.isArray(t.rows) ? t.rows : [];
   return `<section class="figure" id="judge">
       <h3>The judge, at day three</h3>
       <p class="fsub">A launch still standing at day three is read once more in full. A language model reads that record, three separate times, and says how it is likely to stand at day seven. ${n(t.n)} read so far, by ${t.models.map((m) => esc(MODEL_NAMES[m] ?? m)).join(' and ')}.</p>
@@ -459,6 +460,11 @@ function judgeSection(t) {
         <div class="std"><h4>The judge</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${line(t.judge)}</div>
         <div class="std"><h4>A plain rule: the money alone</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${line(t.rule)}</div>
       </div>
+      ${rows.length ? `<h4 class="jlist-h">${rows.length < t.n ? `The latest ${n(rows.length)} calls` : 'Every call so far'}</h4>
+      <div class="jlist">
+        <div class="jrow hd"><span>Launch</span><span>The judge</span><span>Plain rule</span><span>At day 7</span></div>
+${rows.map((r) => `        <a class="jrow" href="launch.html?p=${esc(r.p)}"><span class="tok">${avatar(r.n, r.i)}<span class="nm"><bdi>${esc(r.n)}</bdi></span></span><span><small class="lbl">The judge</small>${JUDGE_WORDS[r.call] ?? ''}</span><span><small class="lbl">Plain rule</small>${JUDGE_WORDS[r.rule] ?? 'Not read'}</span><span><small class="lbl">At day 7</small>${r.d7 ? esc(outcomeWords(r.d7).text) : 'Not yet'}</span></a>`).join('\n')}
+      </div>` : ''}
       <p class="fignote">${graded ? `${n(graded)} of ${n(t.n)} have reached day seven. Read the counts before the shares.` : `None has reached day seven yet, so nothing here is graded. The first call was made ${when(t.first)}.`} The plain rule calls a launch holding up when the pool holds at least what it held at the first look, and weak when it holds under half. The judge has to beat it to be worth anything. "Holding up" needs two of the three reads and no "weak" among them. Not financial advice.</p>
     </section>`;
 }

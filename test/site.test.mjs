@@ -626,6 +626,14 @@ test('a judge card shows on its launch and on the report card, with the model\'s
     assert.match(report, /The judge Calls Standing at day 7 Weak 1 none graded Unclear 1 none graded Holding up 1 1 of 1/);
     assert.match(report, /A plain rule: the money alone Calls Standing at day 7 Weak 0 none graded Unclear 2 1 of 1 Holding up 1 none graded/);
     assert.ok(report.includes('1 of 3 have reached day seven.'));
+    // each call is listed with its launch, the plain rule beside it, and the day-seven reading once there is one
+    assert.ok(report.includes('Every call so far'));
+    const rawReport = readFileSync(join(out, 'report-card.html'), 'utf8');
+    const jrow = (pool) => rawReport.split(`<a class="jrow" href="launch.html?p=${pool}">`)[1].split('</a>')[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    assert.match(jrow(A), /JUDGED The judge Weak Plain rule Holding up At day 7 Not yet/);
+    assert.match(jrow(B), /LASTED The judge Holding up Plain rule Unclear At day 7 90% of its money left/);
+    assert.match(jrow(D), /UNREAD The judge Unclear Plain rule Unclear At day 7 Not yet/);
+    assert.ok(!rawReport.includes(`launch.html?p=${C}"><span class="tok"><span class="av">H</span><span class="nm"><bdi>HINDSIGHT`) && !rawReport.split('class="jlist"')[1].split('</section>')[0].includes('HINDSIGHT'));
     // without a cards store the site says nothing about a judge
     const bare = join(dir, 'bare');
     assert.equal(spawnSync(process.execPath, [BUILD, path, '--out', bare, '--cards', join(dir, 'none.db')], { encoding: 'utf8' }).status, 0);
