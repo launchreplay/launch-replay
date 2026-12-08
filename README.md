@@ -1,6 +1,6 @@
 # Launch Replay
 
-Who bought a new Solana token first, and are they still holding?
+Checks on new Solana tokens, minutes after their pool opens.
 
 Launch Replay watches new Solana pools from about two minutes after they open. It sees the pools CoinGecko lists on six venues once they hold about $5k; in one 15-minute sample on 3 December 2026 that was 22 of the 58 new pools there, and the rest were smaller. Of those, every PumpSwap pool that came off a bonding curve, and every other pool with at least $10k of real money in it, gets nine checks. If a check fails, the launch is flagged. Every result is stored, and later compared with what actually happened to the pool, including the pools that died.
 
