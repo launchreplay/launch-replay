@@ -27,15 +27,7 @@
   const H_AT = { h1: '1 hour', h6: '6 hours', h24: '1 day', d3: '3 days', d7: '7 days' };
   const H_AFTER = { h1: 'an hour in', h6: 'six hours in', h24: 'a day in', d3: 'three days in', d7: 'a week in' };
 
-  // ---- the opening sequence. It only starts once the page is really being drawn, and it is switched off again
-  // afterwards, so a page loaded in a background tab or a slow one never sits there half drawn.
-  const home = $('#home');
-  if (home && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    requestAnimationFrame(() => {
-      home.classList.add('go'); $('#frame')?.classList.add('play');
-      setTimeout(() => home.classList.add('done'), 6500);
-    });
-  }
+
 
   // ---- things that grow in as they scroll into view: the report card's bars and dots.
   // The script hides them first, so with no script, or with motion turned off, they are simply there.
@@ -99,6 +91,20 @@
   });
   lookUp($('#search'), $('#searchinput'), $('#searchnote'));
   lookUp($('#lookup'), $('#lookupinput'), $('#lookup-note'));
+  lookUp($('#lookup2'), $('#lookup2input'), $('#lookup2-note'));
+
+  // ---- the landing's story: each scene moves once, as it comes into view. Without this script, or with motion
+  // turned off, every scene simply shows in full.
+  const story = document.querySelector('#home.story');
+  if (story && 'IntersectionObserver' in window && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const scenes = [...story.querySelectorAll('.scene')];
+    const countUp = (el) => { const to = Number(el.dataset.count); if (!Number.isFinite(to) || to <= 0) return; const t0 = performance.now(), dur = 1400;
+      const step = (t) => { const p = Math.min(1, Math.max(0, (t - t0) / dur)), v = Math.round(to * (1 - Math.pow(1 - p, 3))); el.textContent = v.toLocaleString('en'); if (p < 1) requestAnimationFrame(step); };
+      requestAnimationFrame(step); setTimeout(() => { el.textContent = to.toLocaleString('en'); }, dur + 300); };
+    story.classList.add('anim');
+    const io = new IntersectionObserver((seen) => { for (const e of seen) if (e.isIntersecting) { e.target.classList.add('in'); e.target.querySelectorAll('[data-count]').forEach(countUp); io.unobserve(e.target); } }, { threshold: 0.3 });
+    for (const sc of scenes) io.observe(sc);
+  }
 
   // ---- the board's filters
   const filters = $('#filters');
@@ -126,10 +132,10 @@
     loadLaunch(pool).then(render).catch(() => fail(SINGLE ? 'This preview has no page for that launch.' : 'No page for this launch. Pages stay up for two days, or longer if the launch wasn\'t flagged.'));
   }
   if (SINGLE) {
-    const views = { home: $('#home'), board: $('#board-page'), report: $('#report'), agents: $('#agents'), launch: root };
+    const views = { home: $('#home'), board: $('#board-page'), report: $('#report'), judge: $('#judge-page'), agents: $('#agents'), launch: root };
     const show = (name) => {
       for (const [k, el] of Object.entries(views)) if (el) el.hidden = k !== name;
-      const NAV = { 'launches.html': 'board', 'report-card.html': 'report', 'agents.html': 'agents' };
+      const NAV = { 'launches.html': 'board', 'report-card.html': 'report', 'judge.html': 'judge', 'agents.html': 'agents' };
       for (const a of document.querySelectorAll('.nav a')) { if (NAV[a.getAttribute('href')] === name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
     };
     const route = () => {
@@ -137,6 +143,7 @@
       if (h.startsWith('launch-')) { show('launch'); openLaunch(h.slice(7)); window.scrollTo(0, 0); }
       else if (h === 'report-card') { show('report'); window.scrollTo(0, 0); }
       else if (h === 'for-agents') { show('agents'); window.scrollTo(0, 0); }
+      else if (h === 'the-judge') { show('judge'); window.scrollTo(0, 0); }
       else if (h === 'all-launches') { show('board'); window.scrollTo(0, 0); }
       else { show('home'); if (h && h !== 'home') document.getElementById(h)?.scrollIntoView(); else window.scrollTo(0, 0); }
     };
@@ -146,7 +153,7 @@
       if (!a) return;
       const href = a.getAttribute('href');
       const m = /^launch\.html\?p=([1-9A-HJ-NP-Za-km-z]{20,60})$/.exec(href);
-      const to = m ? `launch-${m[1]}` : href === 'index.html' ? 'home' : href === 'launches.html' ? 'all-launches' : /^report-card.*\.html$/.test(href) ? 'report-card' : href === 'agents.html' ? 'for-agents' : null;
+      const to = m ? `launch-${m[1]}` : href === 'index.html' ? 'home' : href === 'launches.html' ? 'all-launches' : /^report-card.*\.html$/.test(href) ? 'report-card' : href === 'agents.html' ? 'for-agents' : href === 'judge.html' ? 'the-judge' : null;
       if (to === null) return;
       e.preventDefault();
       if (location.hash.slice(1) === to) route(); else location.hash = to;

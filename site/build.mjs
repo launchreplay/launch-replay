@@ -16,7 +16,7 @@ import { CHECK_ORDER } from '../src/screener.mjs';
 import { lateDoc } from '../src/late.mjs';
 import { kindOf, firstHour, cohortStats } from './cohort.mjs';
 import { lookView, bornView, liquidityView, makerView, buyersView, tapeOf, whyOf, safeTokenImage, tokenName, minutesIn as minutesBetween } from '../src/view.mjs';
-import { layout, landingPage, boardPage, reportPage, launchShell, aboutChecks, agentsPage } from './pages.mjs';
+import { layout, landingPage, boardPage, reportPage, judgePage, launchShell, aboutChecks, agentsPage } from './pages.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -500,7 +500,6 @@ const readBy = firstVersions.length ? `The launches here were first read by chec
 // that came off a launchpad sale. Counted over every launch on record that was graded then.
 const goneBy = (kind) => { const g = cohortRows.filter((r) => r.kind === kind && ['gone', 'dumped', 'kept'].includes(r.six)); return wilson(g.filter((r) => r.six === 'gone').length, g.length); };
 claims.kinds = { pullable: goneBy('pullable'), launchpad: goneBy('launchpad') };
-const home = landingPage({ board, hero: heroData, claims, ctx });
 const boardHtml = boardPage({ board, rows: boardRows, ctx });
 // The judge so far: its calls, and how each kind stood at day seven once that reading is in. Launches on the site only.
 // Counted: a launch that was standing at the judge's own reading (as the site grades it, set right where it was),
@@ -515,7 +514,11 @@ const tallyBy = (key) => Object.fromEntries(['weak', 'unclear', 'holding_up'].ma
   return [k, { n: g.length, graded: graded.length, standing: graded.filter((x) => x.later === 'standing').length }]; }));
 const judgeTally = judged.length ? { n: judged.length, first: judged.map((x) => x.at).sort()[0], models: [...new Set(judged.map((x) => x.model))], judge: tallyBy('call'), rule: tallyBy('rule'), rows: judgeRows,
   // when the first of them reaches its day-seven reading
-  due: new Date(Math.min(...judged.map((x) => Date.parse(x.c))) + LAST.min * 60_000).toISOString() } : null;
+  due: new Date(Math.min(...judged.map((x) => Date.parse(x.c))) + LAST.min * 60_000).toISOString(),
+  // every launch on the site standing at the judge's reading, read or not
+  standing: all.filter((s) => (outcomesBy.get(s.pool) ?? []).some((o) => o.horizon === CONFIG.judge.reading && o.class === 'standing')).length } : null;
+const home = landingPage({ board, hero: heroData, claims, gap, judge: judgeTally, ctx });
+const judgeHtml = judgePage({ judge: judgeTally, ctx });
 const cardBody = (c) => reportPage({ claims: c === mainCard ? claims : null, gap: c === mainCard ? gap : null, checks: aboutChecks(CONFIG, { bigCoin }), judge: c === mainCard ? judgeTally : null, card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
 // The mark, the tab icon and the hero art.
 function copyImages() {
@@ -538,7 +541,7 @@ if (SINGLE) {
   const css = ['style.css', 'site.css'].map((f) => readFileSync(join(here, 'assets', f), 'utf8')).join('\n');
   const js = ['card.js', 'app.js'].map((f) => readFileSync(join(here, 'assets', f), 'utf8')).join('\n').replace(/<\/script/gi, '<\\/script');
   const hide = (html, id) => html.replace('<main class="view"', `<main class="view" id="${id}" hidden`);
-  const body = [home, boardHtml.replace('<main class="view" id="board-page"', '<main class="view" id="board-page" hidden'), hide(mainCard ? cardBody(mainCard) : reportPage({ card: null, others: [], recent: [], ctx }), 'report'), launchShell().replace('<main class="view" id="launch"', '<main class="view" id="launch" hidden'), agentsPage({ feed, ctx }).replace('<main class="view" id="agents"', '<main class="view" id="agents" hidden')].join('\n');
+  const body = [home, boardHtml.replace('<main class="view" id="board-page"', '<main class="view" id="board-page" hidden'), hide(mainCard ? cardBody(mainCard) : reportPage({ card: null, others: [], recent: [], ctx }), 'report'), launchShell().replace('<main class="view" id="launch"', '<main class="view" id="launch" hidden'), judgeHtml.replace('<main class="view" id="judge-page"', '<main class="view" id="judge-page" hidden'), agentsPage({ feed, ctx }).replace('<main class="view" id="agents"', '<main class="view" id="agents" hidden')].join('\n');
   writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: the record on new Solana tokens', ctx, body, single: { css, js } }));
   console.log(`  one-page preview: ${Object.keys(launches).length} launches carried in launches.json`);
 } else {
@@ -560,6 +563,7 @@ if (SINGLE) {
   writeFileSync(join(out, 'launches.html'), layout({ page: 'launches', title: 'Launches | Launch Replay', ctx, body: boardHtml }));
   writeFileSync(join(out, 'launch.html'), layout({ page: 'launch', title: 'One launch | Launch Replay', ctx, body: launchShell() }));
   writeFileSync(join(out, 'feed.json'), JSON.stringify(feed));
+  writeFileSync(join(out, 'judge.html'), layout({ page: 'judge', title: 'The AI judge | Launch Replay', ctx, body: judgeHtml }));
   writeFileSync(join(out, 'agents.html'), layout({ page: 'agents', title: 'For agents | Launch Replay', ctx, body: agentsPage({ feed, ctx }) }));
   for (const c of cards) writeFileSync(join(out, cardFile(c)), layout({ page: 'report', title: `Report card ${c.version} | Launch Replay`, ctx, body: cardBody(c) }));
   if (!cards.length) writeFileSync(join(out, 'report-card.html'), layout({ page: 'report', title: 'Report card | Launch Replay', ctx, body: reportPage({ card: null, others: [], recent: [], ctx }) }));

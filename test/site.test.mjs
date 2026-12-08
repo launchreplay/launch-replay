@@ -121,15 +121,18 @@ test('the site builds from a store, counts what is there, and never prints a hol
     const feed = JSON.parse(readFileSync(join(out, 'feed.json'), 'utf8')).calls;
     const callOf = (pool) => feed.find((c) => c.pool.startsWith(pool));
 
-    // The landing page is the plainest page: one line, the paste box, two ways in and one example. Eight launches are
-    // far too few to make a counted claim, so the opening makes none and says what the site does instead.
-    assert.match(index, /<h1>What happens to new Solana tokens\.<\/h1>/);
-    assert.ok(index.includes('<p class="sub fade" style="--d: 0.2s">Launch Replay checks new pools with real money in them two minutes after they open, then follows the money.</p>'));
+    // The landing page is a story told scene by scene. Eight launches are far too few for a counted claim, so the story
+    // keeps only the scenes that need no record: how many opened, try it, and the way into each page.
+    assert.ok(index.includes('<h1><b class="count" data-count="8">8</b> new Solana launches checked in the last 24 hours.</h1>'));
+    assert.ok(/Only pools with real money in them are checked, (about \d+ minutes?|a few minutes) after they open\./.test(index));
+    assert.deepEqual([...index.matchAll(/<section class="scene[^"]*" id="([^"]+)"/g)].map((m) => m[1]), ['s-count', 's-look', 's-end']);
     assert.ok(!index.includes('lost their money within six hours') && !index.includes('had lost their money</b>'));
     assert.ok(!/Every (new )?pool|Each new pool/.test(index));
-    assert.ok(index.includes('<input id="lookupinput" type="text" aria-label="Token or pool address"') && index.includes('placeholder="Paste a token address"') && index.includes('<button class="btn" type="submit">Look it up</button>'));
-    assert.ok(index.includes('See who made it, who bought first, and how it ended. Not a buy signal.'));
-    assert.ok(index.includes('<a class="btn quiet" href="launches.html">Today\'s launches</a>') && index.includes('<a class="btn quiet" href="report-card.html">How the flags score</a>'));
+    // the paste box is in the story and again at its end, each with the same note
+    for (const id of ['lookup', 'lookup2']) assert.ok(index.includes(`<input id="${id}input" type="text" aria-label="Token or pool address"`) && index.includes(`<p class="lookup-note" id="${id}-note" role="status">Not a buy signal. Most new tokens lose their money, flagged or not.</p>`), id);
+    assert.equal(index.split('<button class="btn" type="submit">Look it up</button>').length - 1, 2);
+    // a way into each page; with no judge on record, no way to a judge page
+    assert.deepEqual([...index.matchAll(/<a class="way" href="([^"]+)"><b>([^<]+)<\/b>/g)].map((m) => [m[1], m[2]]), [['launches.html', 'Launches'], ['report-card.html', 'Report card'], ['agents.html', 'For agents']]);
     // what used to sit on the landing page now lives on Launches and the report card, and is not said twice
     for (const gone of ['id="picks"', 'id="latest"', 'id="record"', 'What the record shows', 'When the money', 'class="gbar', 'id="tailfig"', 'class="waffle"', 'class="how"', 'class="steps"', 'Pools that open with', 'class="lrow"', 'listed as not flagged']) assert.ok(!index.includes(gone), gone);
     // Which pools are read, as the rule is: the smaller floor is for PumpSwap pools a launchpad sale made. The rule sits
@@ -313,8 +316,10 @@ test('with enough launches on record, the landing page leads with the record\'s 
     const text = said(card);
     // 37 of 40 had lost their money at six hours; 34 of those 37 had it taken out.
     // The landing page opens with the first claim and its count, and nothing else from the record.
-    assert.ok(index.includes('<h1>9 in 10 new Solana tokens lost their money within six hours.</h1>'));
-    assert.ok(said(index).includes("That's 37 of the 40 launches old enough to grade since Dec 3."));
+    assert.ok(index.includes('<h2>In 9 of every 10, the money was gone within six hours.</h2>'));
+    assert.ok(said(index).includes('37 of the 40 launches old enough to grade since Dec 3.'));
+    assert.equal(index.split('class="lost"').length - 1, 93); // 37 of 40, as dots out of 100
+    assert.ok(said(index).includes('Usually, someone took it out. In 92% of them the money was pulled out of the pool.'));
     for (const gone of ['id="record"', 'class="claims"', '<p class="fig">', 'When the money', 'class="gbar', 'id="latest"', 'id="picks"', 'id="tailfig"']) assert.ok(!index.includes(gone), gone);
     // The record is said in full on the report card, folded under "All the numbers", before the latest graded launches.
     const numbersAt = card.indexOf('id="numbers"'), recordAt = card.indexOf('id="record"'), gapAt = card.indexOf('class="gap-sec"'), gradedAt = card.indexOf('id="graded"');
@@ -674,15 +679,17 @@ test('a judge card shows on its launch and on the report card, with the model\'s
     // a split card says so; a day-seven reading that could not be made is not a grade
     const dPage = await drawLaunch(file(D));
     assert.ok(dPage.text.includes("The three reads didn't agree, so there are no reasons to show.") && dPage.text.includes('Graded at day seven.') && !dPage.text.includes('At day seven:'), dPage.text.slice(0, 600));
-    // the report card counts the calls, grades only what has reached day seven, and sets the plain rule beside the judge
-    const report = readFileSync(join(out, 'report-card.html'), 'utf8').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-    assert.ok(report.includes('The AI judge Claude Sonnet 5.5 read 3 launches that lasted 3 days and said how each will stand at day 7. 1 has reached day 7.'));
+    // the judge's own page counts the calls, grades only what has reached day seven, and sets the plain rule beside the judge
+    const report = readFileSync(join(out, 'judge.html'), 'utf8').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    assert.ok(report.includes('The AI judge Claude Sonnet 5.5 reads launches still standing at day 3 and says how each will stand at day 7.') && report.includes('3 calls so far 1 has reached day 7.'), report.slice(0, 600));
+    // the report card leaves the judge to its page
+    assert.ok(!readFileSync(join(out, 'report-card.html'), 'utf8').includes('id="judge"'));
     assert.match(report, /The judge Calls Standing at day 7 Weak 1 none yet Unclear 1 none yet Holding up 1 1 of 1/);
     assert.match(report, /Money alone Calls Standing at day 7 Weak 0 none yet Unclear 2 1 of 1 Holding up 1 none yet/);
     assert.ok(!report.includes('have reached day 7') && !report.includes('Nothing is graded yet'));
     // each call is listed with its launch, the plain rule beside it, and the day-seven reading once there is one
-    assert.ok(report.includes('Every call so far'));
-    const rawReport = readFileSync(join(out, 'report-card.html'), 'utf8');
+    assert.ok(report.includes('Every call Newest first.'));
+    const rawReport = readFileSync(join(out, 'judge.html'), 'utf8');
     const jrow = (pool) => rawReport.split(`<a class="jrow" href="launch.html?p=${pool}">`)[1].split('</a>')[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
     assert.match(jrow(A), /JUDGED The judge Weak Money alone Holding up At day 7 Not yet/);
     assert.match(jrow(B), /LASTED The judge Holding up Money alone Unclear At day 7 90% of its money left/);
@@ -692,6 +699,7 @@ test('a judge card shows on its launch and on the report card, with the model\'s
     const bare = join(dir, 'bare');
     assert.equal(spawnSync(process.execPath, [BUILD, path, '--out', bare, '--cards', join(dir, 'none.db')], { encoding: 'utf8' }).status, 0);
     assert.ok(!readFileSync(join(bare, 'report-card.html'), 'utf8').includes('The judge'));
+    assert.ok(readFileSync(join(bare, 'judge.html'), 'utf8').includes('No calls yet.') && !readFileSync(join(bare, 'index.html'), 'utf8').includes('href="judge.html"><b>'));
     assert.equal(JSON.parse(readFileSync(join(bare, 'data', 'launch', `${A}.json`), 'utf8')).judge, null);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
