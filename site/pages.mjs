@@ -281,91 +281,56 @@ function gapSection(g) {
     </section>`;
 }
 
-// The landing page: what this is, one launch's file, what the record shows, and a few launches to start with.
-export function landingPage({ board, picks = [], hero = null, tail, checks, claims = null, gap = null, read = null, ctx }) {
+// The landing page: the plainest page on the site. One fact, how it was counted, the paste box, two ways in, and one
+// launch as an example. Everything else is on its own page: today's launches on Launches, the evidence on the report card.
+export function landingPage({ board, hero = null, claims = null, ctx }) {
   // The opening line is a count from the record, and it is only made on 30 graded launches or more.
   const tenths = claims && claims.six_n >= 30 ? Math.round((claims.six_gone / claims.six_n) * 10) : null;
   const lead = tenths === null ? null : tenths >= 1 && tenths <= 9 ? `${tenths} in 10` : pct(claims.six_gone / claims.six_n);
-  const floors = `Pools that open with ${usd(ctx.cfg.floorUsd)} or more are checked, and so are PumpSwap pools that come from a launchpad sale with ${usd(ctx.cfg.graduateFloorUsd ?? 1000).replace('.0k', 'k')} or more.`;
   return `  <main class="view" id="home">
     <section class="hero${hero ? '' : ' solo'}">
       <div class="hero-art" aria-hidden="true"><img class="art-d" src="assets/img/hero-dark.webp" alt="" loading="lazy" decoding="async"><img class="art-l" src="assets/img/hero-light.webp" alt="" loading="lazy" decoding="async"></div>
       <div>
-        <h1><span class="rl"><span>The record on</span></span><span class="rl"><span>new Solana tokens.</span></span></h1>
-        ${lead ? `<p class="sub fade" style="--d: 0.3s"><b>${lead} had lost their money</b> six hours after the pool opened. That's ${n(claims.six_gone)} of the ${n(claims.six_n)} launches old enough to grade.</p>` : '<p class="sub fade" style="--d: 0.3s">Pools that open with real money in them are read two minutes in, kept, and checked again.</p>'}
-        <p class="ask fade" style="--d: 0.36s">Paste a token to see who made it, what that wallet made before, who bought first, and how it ended.</p>
-        <form class="lookup fade" id="lookup" style="--d: 0.42s"><input id="lookupinput" type="text" aria-label="Token or pool address" autocomplete="off" spellcheck="false" placeholder="Paste a token address"><button class="btn" type="submit">Look it up</button></form>
-        <p class="lookup-note fade" id="lookup-note" role="status" style="--d: 0.5s">Not a buy signal. Most new tokens lose their money, flagged or not.</p>
-        <p class="or fade" style="--d: 0.56s">Or start with <a href="#latest">a launch from the last 24 hours</a>.</p>
+        <h1>${lead ? `${lead} new Solana tokens lost their money within six hours.` : 'What happens to new Solana tokens.'}</h1>
+        <p class="sub fade" style="--d: 0.2s">${lead ? `That's ${n(claims.six_gone)} of the ${n(claims.six_n)} launches old enough to grade since ${day(ctx.record_since)}. ` : ''}Launch Replay checks new pools with real money in them two minutes after they open, then follows the money.</p>
+        <form class="lookup fade" id="lookup" style="--d: 0.3s"><input id="lookupinput" type="text" aria-label="Token or pool address" autocomplete="off" spellcheck="false" placeholder="Paste a token address"><button class="btn" type="submit">Look it up</button></form>
+        <p class="lookup-note fade" id="lookup-note" role="status" style="--d: 0.36s">See who made it, who bought first, and how it ended. Not a buy signal.</p>
+        <p class="go fade" style="--d: 0.42s"><a class="btn quiet" href="launches.html">Today's launches</a><a class="btn quiet" href="report-card.html">How the flags score</a></p>
       </div>
-      ${hero ? `<div class="hero-file fade" style="--d: 0.5s">${CARD.card(hero, { href: `launch.html?p=${hero.pool}`, tag: 'h2', why: 'A clear case, picked as an example', eager: true })}</div>` : ''}
+      ${hero ? `<div class="hero-file fade" style="--d: 0.5s">${CARD.card(hero, { href: `launch.html?p=${hero.pool}`, tag: 'h2', why: 'Flagged before the money left', eager: true })}</div>` : ''}
     </section>
-
-    ${claimsSection(claims, ctx, { led: !!lead })}
-
-    <section id="latest">
-      <div class="picks-head">
-        <h2>Start with one of these</h2>
-      </div>
-${picks.length ? `      <p class="what">${picks.length === 1 ? 'One launch' : `${NUM_WORDS[picks.length]?.replace(/^./, (c) => c.toUpperCase()) ?? picks.length} launches`} from the last 24 hours. Each card says why it was picked.${picks.length > 1 ? '<span class="swipe"> Swipe sideways for the next.</span>' : ''}</p>` : ''}
-      ${picks.length ? `<div class="files" id="picks">
-${picks.map((p) => CARD.card(p.doc, { href: `launch.html?p=${p.doc.pool}`, why: p.why })).join('\n')}
-      </div>` : '<p class="empty">No launches in the last 24 hours.</p>'}
-      <p class="more"><a class="btn quiet" href="launches.html">See all ${n(board.checked)} launches</a></p>
-      <p class="what small"><b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches from the last 24 hours are listed as not flagged: no check failed, and at least half the money was still there at the second look. That isn't a pass.</p>
-    </section>
-
-    ${gapSection(gap)}
-
-    <details class="how">
-      <summary>The nine checks <span>at minute 2, and again 30 to 60 minutes later</span></summary>
-      <div class="inner">
-        <ol class="steps">
-${checks.map(([q, a, src]) => `          <li><span class="dotk">?</span><span><b class="whatk">${esc(q)}</b><br>${esc(a)}<br><code>${esc(src)}</code></span></li>`).join('\n')}
-        </ol>
-        <p class="credit">A check that can't be read never counts as clean. ${floors}${read ? ` ${read}` : ''} Market data: ${CG}.</p>
-      </div>
-    </details>
-
-    ${tailFigure(tail, ctx.cfg)}
   </main>`;
 }
 
-// The full list, with its filters.
-export function boardPage({ board, rows, shownFlagged, ctx }) {
-  const limit = ctx.cfg.screener.earlyBuyersMaxShare;
-  const notChecked = board.seen - board.checked;
-  const share = (v) => (board.checked ? Math.max(v ? 0.6 : 0, (v / board.checked) * 100).toFixed(2) : '0');
-  // The day in one bar: every checked launch is in exactly one of these.
-  const groups = [['flagged', CALLS.flagged, 'var(--stop)', board.flagged], ['gone', 'Lost its money', 'var(--s-pool)', board.gone], ['unjudged', 'Second look missed', 'var(--muted)', board.unjudged],
-    ['wait', 'Too new', 'var(--neutral-bar)', board.wait], ['through', 'Not flagged', 'var(--s-price)', board.through]].filter((g) => g[3] > 0);
-  const skipped = [board.too_small ? `${n(board.too_small)} too small` : '', board.on_curve ? `${n(board.on_curve)} still in a launchpad sale` : '', board.not_checked_other ? `${n(board.not_checked_other)} on a token or exchange that isn't covered` : '', board.no_look ? `${n(board.no_look)} not reached in time` : ''].filter(Boolean).join(', ');
+// Launches: the last 24 hours, only the launches no check flagged. Flagged ones are a count: there are hundreds a day,
+// and their own pages and the report card say what happened to them.
+const ago = (iso, nowIso) => { const m = (Date.parse(nowIso) - Date.parse(iso)) / 60_000; return !Number.isFinite(m) ? '' : m < 90 ? `${Math.max(1, Math.round(m))} min ago` : `${Math.round(m / 60)} h ago`; };
+const STATUS = { through: null, wait: 'Second look soon', gone: 'Lost its money by minute 30', unjudged: 'Second look missed' };
+const shortRow = (r, nowIso) => {
+  const o = r.o ? outcomeWords(r.o) : null;
+  const say = o ? o.text : STATUS[r.g] ?? 'Too new to tell';
+  const cls = o ? o.cls : r.g === 'gone' ? 'dead' : 'wait';
+  return `<a class="lr" href="launch.html?p=${esc(r.p)}"><span class="tok">${avatar(r.n, r.i)}<span><span class="nm"><bdi>${esc(r.n)}</bdi></span><br><span class="meta">${ago(r.c, nowIso)}, pool ${usd(r.m)}</span></span></span><span class="lr-o ${cls}">${esc(say)}${o?.small ? `<small>${esc(o.small.split(' · ')[0])}</small>` : ''}</span></a>`;
+};
+export function boardPage({ board, rows, ctx }) {
+  const FIRST = 12;
+  const list = rows.filter((r) => r.g !== 'flagged');
+  const later = board.later?.n >= 30 ? `Before today, ${n(board.later.standing)} of ${n(board.later.n)} launches listed here were still trading six hours in.` : '';
   return `  <main class="view" id="board-page">
     <section id="board">
       <div class="sec-head">
         <h2>Launches</h2>
-        <p class="what"><b>${n(board.through)}</b> of <b>${n(board.checked)}</b> launches from the last 24 hours are listed as not flagged.</p>
-        <div class="funnel" role="img" aria-label="${groups.map((g) => `${g[1]}: ${g[3]}`).join(', ')}">${groups.map((g) => `<i style="flex: ${share(g[3])}; background: ${g[2]}"></i>`).join('')}</div>
-        <div class="funnel-key">${groups.map((g) => `<span><i style="background: ${g[2]}"></i>${g[1]} <b>${n(g[3])}</b></span>`).join('')}</div>
-        <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span>${board.record_since ? `<span>Watching since ${when(board.record_since)}</span>` : ''}</p>
+        <p class="what">${list.length ? `<b>${n(list.length)}</b> of the ${n(board.checked)} launches checked in the last 24 hours ${list.length === 1 ? "wasn't" : "weren't"} flagged. ${list.length === 1 ? 'Here it is.' : 'Here they are, newest first.'}` : `Every one of the ${n(board.checked)} launches checked in the last 24 hours was flagged.`}</p>
+        <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span></p>
       </div>
-      <div class="filters" id="filters">
-        <button class="chip" type="button" data-f="through" aria-pressed="true">Not flagged<span>${n(board.through)}</span></button>
-        <button class="chip" type="button" data-f="wait" aria-pressed="false">Too new<span>${n(board.wait)}</span></button>
-        <button class="chip" type="button" data-f="gone" aria-pressed="false">Lost its money<span>${n(board.gone)}</span></button>${board.unjudged ? `
-        <button class="chip" type="button" data-f="unjudged" aria-pressed="false">Second look missed<span>${n(board.unjudged)}</span></button>` : ''}
-        <button class="chip" type="button" data-f="flagged" aria-pressed="false">${CALLS.flagged}<span>${n(board.flagged)}</span></button>
+      ${list.length ? `<div class="lrs">
+${list.slice(0, FIRST).map((r) => `        ${shortRow(r, board.exported_at)}`).join('\n')}
       </div>
-      <p class="keynote"><b>Not flagged</b> here means no check failed, and at least ${pct(board.keep)} of the money was left at the second look. A launch that failed nothing but kept less is under Lost its money.${board.through ? ` ${n(board.through_passed)} had no red flags. ${n(board.through_unknown)} couldn't be fully checked.` : ''}${board.later?.n >= 30 ? ` It isn't a pass: of the ${n(board.later.n)} on record listed this way and graded at six hours, ${n(board.later.standing)} ${board.later.standing === 1 ? 'was' : 'were'} still trading, ${n(board.later.lost)} had lost their money or 80% of their price, and ${n(board.later.quiet)} had gone quiet.` : ''}</p>
-      ${callKey()}
-      <div class="board">
-        <div id="rows">
-${rows.map((r) => launchRow(r, limit, r.g !== 'through')).join('\n')}
-        </div>
-        <p class="empty" id="empty" role="status"${board.through ? ' hidden' : ''}>Nothing from the last 24 hours is listed as not flagged.</p>
-      </div>
-      <p class="boardnote" id="boardnote" data-shown="${shownFlagged}" data-flagged="${board.flagged}" hidden>Showing the newest ${n(shownFlagged)} of ${n(board.flagged)}.</p>
-      <p class="boardnote">${n(board.seen)} new pools with about $5k or more in them, ${n(board.checked)} checked.${notChecked > 0 && skipped ? ` Not checked: ${skipped}.` : ''} Pool data: ${CG}.</p>
+      ${list.length > FIRST ? `<details class="more-rows"><summary>Show ${n(list.length - FIRST)} more</summary><div class="lrs">
+${list.slice(FIRST).map((r) => `        ${shortRow(r, board.exported_at)}`).join('\n')}
+      </div></details>` : ''}` : '<p class="empty">No launch in the last 24 hours got through without a flag.</p>'}
+      <p class="caveat">Not flagged isn't a pass. ${later || 'Most new tokens lose their money, flagged or not.'}</p>
+      <p class="boardnote">${board.flagged ? `${n(board.flagged)} flagged launch${board.flagged === 1 ? " isn't" : "es aren't"} listed. ` : ''}Paste any token at the top to look one up. Pool data: ${CG}.</p>
     </section>
   </main>`;
 }
@@ -468,7 +433,7 @@ function standardRows(card) {
 const JUDGE_WORDS = { weak: 'Weak', unclear: 'Unclear', holding_up: 'Holding up' };
 const MODEL_NAMES = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-haiku-5-5': 'Claude Haiku 5.5', 'claude-opus-5-5': 'Claude Opus 5.5' };
 const KINDS = ['weak', 'unclear', 'holding_up'];
-export function reportPage({ card, newest, others, recent, ctx, judge = null }) {
+export function reportPage({ card, newest, others, recent, ctx, judge = null, claims = null, gap = null, checks = [] }) {
   if (!card) return `  <main class="view"><div class="sec-head"><h2>Report card</h2><p class="what">Nothing graded yet. The first grades come an hour after a launch.</p></div></main>`;
   const limit = ctx.cfg.screener.earlyBuyersMaxShare;
   const hs = Object.keys(card.horizons), graded = hs.filter((h) => card.horizons[h].all.graded);
@@ -489,7 +454,7 @@ export function reportPage({ card, newest, others, recent, ctx, judge = null }) 
   const tiles = [
     fl?.n ? tile(`Flagged launches that died ${within}`, pct(died(fl).rate), `${n(died(fl).k)} of ${n(fl.n)}`, 'stop') : '',
     ps?.n ? tile(`Launches with no red flags that died ${within}`, pct(died(ps).rate), `${n(died(ps).k)} of ${n(ps.n)}${firm(ps) ? '' : ', too few to go on yet'}`, 'ok') : '',
-    pulls?.n && med !== null && pulls.timed ? tile('Half of all money pulls came within', `${Math.ceil(med)} min`, `of the pool opening, across ${n(pulls.timed)} timed pulls`) : '',
+    claims?.flagged_first >= 30 && claims.lead_median !== null ? tile('How far ahead of a money pull the flag came', `${Math.max(1, Math.round(claims.lead_median))} min`, `median, over the ${n(claims.flagged_first)} pulls where the flag came first`) : '',
   ].filter(Boolean);
 
   // ---- each flag: how many of the launches it caught died. Only flags with 30 or more caught and graded.
@@ -570,8 +535,15 @@ ${standardRows(main)}`;
     <p class="define"><b>Flagged:</b> a check failed at launch. <b>Died:</b> most of the money left, the price fell 80% or more, or trading slowed to under five trades an hour.</p>` : '<p class="lede">Nothing these checks looked at is old enough to grade yet. The first grades come an hour after a launch.</p>'}
     ${flags}
     ${judgeCard}
-    ${fold('How this is graded', how, 'how', 'Read')}
-    ${numbers ? fold('All the numbers', numbers, 'numbers', 'Show') : ''}
+    ${fold('How this is graded', how + (checks.length ? `
+      <h4 class="fold-h">The nine checks</h4>
+      <ol class="steps">
+${checks.map(([q, a, src]) => `        <li><span class="dotk">?</span><span><b class="whatk">${esc(q)}</b><br>${esc(a)}<br><code>${esc(src)}</code></span></li>`).join('\n')}
+      </ol>
+      <p>A check that can't be read never counts as clean. Pools that open with ${usd(ctx.cfg.floorUsd)} or more are checked, and so are PumpSwap pools that come from a launchpad sale with ${usd(ctx.cfg.graduateFloorUsd ?? 1000).replace('.0k', 'k')} or more.</p>` : ''), 'how', 'Read')}
+    ${numbers ? fold('All the numbers', numbers + (claims ? `
+${claimsSection(claims, ctx)}` : '') + (gap ? `
+${gapSection(gap)}` : ''), 'numbers', 'Show') : ''}
     ${recent.length ? fold('Latest graded launches', `      <div class="board flat"><div id="graded-rows">
 ${recent.map((r) => launchRow(r, limit)).join('\n')}
       </div></div>`, 'graded', `Show ${n(recent.length)}`) : ''}

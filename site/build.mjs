@@ -291,7 +291,8 @@ const row = (s) => ({ ...(!s.outcome && watchGone(s) ? { wg: Math.max(1, Math.ro
   o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
 const boardRow = (s) => ({ ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30 });
 const SHOWN_FLAGGED = SINGLE ? 120 : 300;
-const boardRows = [...day.filter((s) => s.place !== 'flagged'), ...day.filter((s) => s.place === 'flagged').slice(0, SHOWN_FLAGGED)].map(boardRow);
+// Launches lists only what no check flagged: flagged launches are a count there.
+const boardRows = day.filter((s) => s.place !== 'flagged').map(boardRow);
 
 // ---------- one launch to open the page with: the biggest pool we flagged in that day that then lost its money
 const emptied = day.filter((s) => s.status === 'flagged' && s.outcome?.class === 'emptied' && s.money !== null && s.flagged_min !== null && s.flagged_min < 15);
@@ -499,8 +500,8 @@ const readBy = firstVersions.length ? `The launches here were first read by chec
 // that came off a launchpad sale. Counted over every launch on record that was graded then.
 const goneBy = (kind) => { const g = cohortRows.filter((r) => r.kind === kind && ['gone', 'dumped', 'kept'].includes(r.six)); return wilson(g.filter((r) => r.six === 'gone').length, g.length); };
 claims.kinds = { pullable: goneBy('pullable'), launchpad: goneBy('launchpad') };
-const home = landingPage({ board, picks, hero: heroData, tail, checks: aboutChecks(CONFIG, { bigCoin }), claims, gap, read: readBy, ctx });
-const boardHtml = boardPage({ board, rows: boardRows, shownFlagged: SHOWN_FLAGGED, ctx });
+const home = landingPage({ board, hero: heroData, claims, ctx });
+const boardHtml = boardPage({ board, rows: boardRows, ctx });
 // The judge so far: its calls, and how each kind stood at day seven once that reading is in. Launches on the site only.
 // Counted: a launch that was standing at the judge's own reading (as the site grades it, set right where it was),
 // with a card written before its day-seven mark. Graded: against a day-seven reading made after the card.
@@ -515,7 +516,7 @@ const tallyBy = (key) => Object.fromEntries(['weak', 'unclear', 'holding_up'].ma
 const judgeTally = judged.length ? { n: judged.length, first: judged.map((x) => x.at).sort()[0], models: [...new Set(judged.map((x) => x.model))], judge: tallyBy('call'), rule: tallyBy('rule'), rows: judgeRows,
   // when the first of them reaches its day-seven reading
   due: new Date(Math.min(...judged.map((x) => Date.parse(x.c))) + LAST.min * 60_000).toISOString() } : null;
-const cardBody = (c) => reportPage({ judge: c === mainCard ? judgeTally : null, card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
+const cardBody = (c) => reportPage({ claims: c === mainCard ? claims : null, gap: c === mainCard ? gap : null, checks: aboutChecks(CONFIG, { bigCoin }), judge: c === mainCard ? judgeTally : null, card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
 // The mark, the tab icon and the hero art.
 function copyImages() {
   const from = join(here, 'assets', 'img');
@@ -527,7 +528,7 @@ if (SINGLE) {
   // Every view in one page. Only launches that have a row on it get their data, in one file beside the page.
   mkdirSync(out, { recursive: true });
   copyImages();
-  const shown = new Set([...boardRows.map((r) => r.p), ...(mainCard ? gradedRecent(mainCard.version).map((r) => r.p) : []), ...(hero ? [hero.pool] : []), ...picks.map((p) => p.doc.pool), ...judgeRows.map((r) => r.p)]);
+  const shown = new Set([...boardRows.map((r) => r.p), ...(mainCard ? gradedRecent(mainCard.version).map((r) => r.p) : []), ...(hero ? [hero.pool] : []), ...picks.map((p) => p.doc.pool), ...judgeRows.map((r) => r.p), ...feed.calls.slice(0, 15).map((c) => c.pool), ...feed.calls.filter((c) => c.call === 'flagged' && c.outcome).slice(0, 1).map((c) => c.pool)]);
   const byPool = new Map(all.map((s) => [s.pool, s]));
   const launches = {}, index = {};
   for (const pool of shown) { const s = byPool.get(pool); if (!s) continue; launches[pool] = launchFile(s); index[pool] = pool; if (s.mint) index[s.mint] = pool; }

@@ -69,7 +69,13 @@ const plain = (html) => html.replace(/<span class="vh">[^<]*<\/span>/g, ' ').rep
 const build = (path, out) => spawnSync(process.execPath, [BUILD, path, '--out', out], { encoding: 'utf8' });
 const pages = (out) => readdirSync(out).filter((f) => f.endsWith('.html')).map((f) => [f, readFileSync(join(out, f), 'utf8')]);
 
-test('the site builds from a store, counts what is there, and never prints a hole as a number', () => {
+// The feed says each launch's call and where it sits on the list, as the build worked them out. These turn its words
+// back into the fields a row is drawn from.
+const CALL_S = { no_red_flags: 'passed', could_not_check_everything: 'unknown', flagged: 'flagged' };
+const PLACE_G = { got_through: 'through', lost_its_money: 'gone', too_new: 'wait', second_look_missed: 'unjudged', flagged: 'flagged' };
+
+test('the site builds from a store, counts what is there, and never prints a hole as a number', async () => {
+  const { launchRow } = await import('../site/pages.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'lr-site-'));
   try {
     const statuses = [];
@@ -110,100 +116,91 @@ test('the site builds from a store, counts what is there, and never prints a hol
 
     const index = readFileSync(join(out, 'index.html'), 'utf8');
     const board = readFileSync(join(out, 'launches.html'), 'utf8');
+    const card = readFileSync(join(out, 'report-card.html'), 'utf8');
     const rowOf = (html, pool) => html.split(`launch.html?p=${pool}`)[1]?.split('</a>')[0] ?? null;
-    const placeOf = (pool) => new RegExp(`class="lrow" href="launch\\.html\\?p=${pool}[A]+" data-s="(\\w+)"( hidden)?>`).exec(board)?.slice(1) ?? null;
+    const feed = JSON.parse(readFileSync(join(out, 'feed.json'), 'utf8')).calls;
+    const callOf = (pool) => feed.find((c) => c.pool.startsWith(pool));
 
-    // the landing page opens with what the site is, and shows the files of launches that got through, and says how many there were
-    assert.match(index, /<h1>.*The record on.*new Solana tokens\..*<\/h1>/);
-    // Which pools are read, as the rule is: the smaller floor is for PumpSwap pools a launchpad sale made, and no "every".
-    // The rule sits with the checks; the opening says it in a few words, and makes no counted claim on eight launches.
-    assert.ok(index.includes('Pools that open with $10k or more are checked, and so are PumpSwap pools that come from a launchpad sale with $1k or more.'));
-    assert.ok(index.includes('Pools that open with real money in them are read two minutes in, kept, and checked again.') && !index.includes('had lost their money</b>'));
+    // The landing page is the plainest page: one line, the paste box, two ways in and one example. Eight launches are
+    // far too few to make a counted claim, so the opening makes none and says what the site does instead.
+    assert.match(index, /<h1>What happens to new Solana tokens\.<\/h1>/);
+    assert.ok(index.includes('<p class="sub fade" style="--d: 0.2s">Launch Replay checks new pools with real money in them two minutes after they open, then follows the money.</p>'));
+    assert.ok(!index.includes('lost their money within six hours') && !index.includes('had lost their money</b>'));
     assert.ok(!/Every (new )?pool|Each new pool/.test(index));
-    assert.ok(index.includes('Paste a token to see who made it, what that wallet made before, who bought first, and how it ended.'));
-    // the checks are said as the code applies them, and the launches here were read before the big-coin rule
-    assert.ok(index.includes('Also fails if the wallet that made the pool has already taken some out, or if 50% or more is already gone.'));
-    assert.ok(index.includes('Fails if five or more wallets bought the same amount, to three figures, and those buys were 30% or more of the first minute&#39;s buying.'));
-    assert.ok(!index.includes('exact same amount'));
+    assert.ok(index.includes('<input id="lookupinput" type="text" aria-label="Token or pool address"') && index.includes('placeholder="Paste a token address"') && index.includes('<button class="btn" type="submit">Look it up</button>'));
+    assert.ok(index.includes('See who made it, who bought first, and how it ended. Not a buy signal.'));
+    assert.ok(index.includes('<a class="btn quiet" href="launches.html">Today\'s launches</a>') && index.includes('<a class="btn quiet" href="report-card.html">How the flags score</a>'));
+    // what used to sit on the landing page now lives on Launches and the report card, and is not said twice
+    for (const gone of ['id="picks"', 'id="latest"', 'id="record"', 'What the record shows', 'When the money', 'class="gbar', 'id="tailfig"', 'class="waffle"', 'class="how"', 'class="steps"', 'Pools that open with', 'class="lrow"', 'listed as not flagged']) assert.ok(!index.includes(gone), gone);
+    // Which pools are read, as the rule is: the smaller floor is for PumpSwap pools a launchpad sale made. The rule sits
+    // with the checks, in the report card's "How this is graded" fold.
+    const how = card.split('id="how"')[1].split('id="numbers"')[0];
+    assert.ok(how.includes('Pools that open with $10k or more are checked, and so are PumpSwap pools that come from a launchpad sale with $1k or more.'));
+    assert.ok(how.includes('A check that can\'t be read never counts as clean.'));
+    // the nine checks are said as the code applies them
+    assert.equal(how.split('<li><span class="dotk">?</span>').length - 1, 9);
+    assert.ok(how.includes('Also fails if the wallet that made the pool has already taken some out, or if 50% or more is already gone.'));
+    assert.ok(how.includes('Fails if five or more wallets bought the same amount, to three figures, and those buys were 30% or more of the first minute&#39;s buying.'));
+    assert.ok(!card.includes('exact same amount') && !index.includes('exact same amount'));
     // the report card's note says the same rule, with the same two floors the checks run on
     const appjs = readFileSync(new URL('../site/assets/app.js', import.meta.url), 'utf8');
     assert.equal(CONFIG.floorUsd, 10_000); assert.equal(CONFIG.graduateFloorUsd, 1_000);
     assert.ok(appjs.includes('Launches checked are pools that opened with $10k or more, and PumpSwap pools that came from a launchpad sale with $1k or more.'));
-    assert.ok(!appjs.includes('or came off a launchpad sale') && !index.includes('$1.0k'));
+    assert.ok(!appjs.includes('or came off a launchpad sale') && !card.includes('$1.0k') && !index.includes('$1.0k'));
     // the lines behind the page are on every page, hidden from screen readers, and carry no text
-    for (const html of [index, board]) {
+    for (const html of [index, board, card]) {
       const flow = html.split('<div class="flow" aria-hidden="true">')[1]?.split('</div>')[0] ?? '';
       assert.equal(flow.split('<svg class="fl ').length - 1, 3);
       assert.ok(!/>[^<\s]/.test(flow) && html.indexOf('class="flow"') < html.indexOf('class="page"'));
     }
-    assert.match(index, /<b>2<\/b> of <b>8<\/b> launches from the last 24 hours are listed as not flagged: no check failed, and at least half the money was still there at the second look\. That isn't a pass\./);
-    // Up to three launches to start with, each a card that is one link, each there for a counted reason. The flagged one
-    // is the example beside the opening, so it is not offered twice. With no other pool emptied and no maker with a
-    // record, the places go to the one still trading and to launches that got through both looks.
-    const picks = index.split('id="picks"')[1].split('</section>')[0];
-    assert.equal(picks.split('<article class="file ').length - 1, 2); // only two launches qualify in this small store
-    assert.equal(picks.split('<p class="fgo"><a ').length - 1, 2); // each card has one link,
-    assert.equal(picks.split('<a ').length - 1, 3); // and the way on to the full list sits under the cards
-    assert.ok(picks.includes('launch.html?p=PoolPassed') && picks.includes('Still trading at its latest reading'));
-    // The only pool that was emptied is the example beside the opening. Its label is a superlative, so it is not
-    // handed to some other launch.
-    assert.ok(!picks.includes('The biggest pool that was emptied') && !picks.includes('Its maker had the most earlier pools'));
-    assert.ok(index.includes('Two launches from the last 24 hours. Each card says why it was picked.<span class="swipe"> Swipe sideways for the next.</span>'));
-    assert.ok(picks.includes('launch.html?p=PoolHalf') && picks.includes('Not flagged at either look'));
-    for (const pool of ['PoolFlagged', 'PoolDrained', 'PoolUnknown', 'PoolMissed', 'PoolLateFlag', 'PoolMixed']) assert.ok(!picks.includes(`launch.html?p=${pool}`), pool);
-    // each card carries a sentence and the same three figures, from what the first look read
-    for (const q of ['In the pool', 'First-hour peak', 'One wallet can take out']) assert.equal(picks.split(`<dt>${q}</dt>`).length - 1, 2, q);
-    assert.equal(picks.split('<p class="fsay">').length - 1, 2);
-    assert.equal(picks.split('<div class="ft').length - 1, 6);
-    // the starting launches come before the checks
-    assert.ok(index.indexOf('id="picks"') < index.indexOf('class="how"'));
-    assert.match(index, /href="launches\.html">See all 8 launches</);
-    // eight launches are far too few to make a statement about the record, so none is made
-    assert.ok(!index.includes('What the record shows') && !index.includes('When the money'));
-    // the last three hours as one square per pool: a launch that failed nothing but lost its money is not counted as
-    // clean, one whose second look is missing is clean only "so far", and the pool that was never checked is still a square
-    const fig = index.split('id="tailfig"')[1].split('</section>')[0];
-    assert.match(fig, /<h3>9 new pools in the last three hours\. 2 have no red flags so far\.<\/h3>/);
-    const squares = fig.split('class="waffle"')[1].split('</div>')[0];
-    assert.equal(squares.split('<i class="').length - 1, 9);
-    for (const [cls, k] of [['ok', 2], ['unk', 2], ['gone', 2], ['stop', 2], ['skip', 1]]) {
-      assert.equal(squares.split(`<i class="${cls}"></i>`).length - 1, k, cls);
-      assert.ok(fig.includes(`<li><b>${k}</b><i class="${cls}"></i>`), cls);
-    }
-    assert.ok(fig.includes('aria-label="9 new pools: 2 with no red flags, 2 that couldn\'t be fully checked, 2 that lost their money, 2 flagged and 1 not checked."'));
-    assert.ok(fig.includes('Failed a check. For 2 of them, one wallet could take out 50% or more of the pool\'s money.'));
-    assert.ok(fig.includes('All nine checks clean so far. A launch under an hour old has had one look. Not a buy signal.'));
-    assert.ok(fig.includes('<small>Under $10k in the pool.</small>'));
-    assert.ok(fig.includes('New pools CoinGecko listed at about $5k or more, counting both sides of the pool. On the money side alone (SOL or a dollar coin), half had about $15k or less and the biggest had $15k.'));
-    assert.ok(fig.includes('Powered by CoinGecko API') && !fig.includes('<svg'));
+    // eight launches are far too few to make a statement about the record, so none is made on the report card either
+    assert.ok(!card.includes('id="record"') && !card.includes('class="claims"') && !card.includes('When the money') && !card.includes('class="gbar'));
+    assert.ok(!card.includes('How far ahead of a money pull'));
 
-    // the full list puts every checked launch in exactly one group
-    assert.match(board, /<b>2<\/b> of <b>8<\/b> launches from the last 24 hours are listed as not flagged./);
-    for (const part of ['Flagged <b>2</b>', 'Lost its money <b>2</b>', 'Second look missed <b>1</b>', 'Too new <b>1</b>', 'Not flagged <b>2</b>']) assert.ok(board.includes(part), part);
-    assert.match(board, /9 new pools with about \$5k or more in them, 8 checked\. Not checked: 1 too small\./);
-    assert.match(board, / 1 had no red flags\. 1 couldn't be fully checked\./);
-    assert.equal(board.split('class="lrow"').length - 1, 8);
-    // only launches that got through both looks are shown to begin with; each of the others sits behind its own chip
-    assert.deepEqual(placeOf('PoolPassed'), ['through', undefined]);
-    assert.deepEqual(placeOf('PoolDrained'), ['gone', ' hidden']);
-    assert.deepEqual(placeOf('PoolUnknown'), ['wait', ' hidden']);
-    assert.deepEqual(placeOf('PoolFlagged'), ['flagged', ' hidden']);
-    // two looks by different versions of the checks are still compared: a hair under half is gone, and reads "49%", never "50%"
-    assert.deepEqual(placeOf('PoolMixed'), ['gone', ' hidden']);
-    assert.ok(rowOf(board, 'PoolMixedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('>49% left'));
-    assert.ok(rowOf(board, 'PoolDrainedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('>33% left'));
-    // exactly half is through, and the unread check at its second look shows on its row
-    assert.deepEqual(placeOf('PoolHalf'), ['through', undefined]);
-    assert.ok(rowOf(board, 'PoolHalfAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('pill fence'));
-    // flagged only at the second look: flagged, with the minute of that look
-    assert.deepEqual(placeOf('PoolLateFlag'), ['flagged', ' hidden']);
-    assert.ok(rowOf(board, 'PoolLateFlagAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('at minute 31'));
-    // a second look that never came is its own group: not through, and not waiting
-    assert.deepEqual(placeOf('PoolMissed'), ['unjudged', ' hidden']);
+    // Launches lists only the launches no check flagged, one short row each, and every checked launch is in exactly
+    // one place: the feed says where, the list shows the ones not flagged, and the flagged ones are a count.
+    const places = {};
+    for (const c of feed) places[c.place] = (places[c.place] ?? 0) + 1;
+    assert.deepEqual(places, { flagged: 2, lost_its_money: 2, second_look_missed: 1, too_new: 1, got_through: 2 });
+    assert.equal(feed.length, 8);
+    const listed = [...board.matchAll(/<a class="lr" href="launch\.html\?p=([A-Za-z0-9]+)"/g)].map((m) => m[1]);
+    assert.deepEqual([...listed].sort(), feed.filter((c) => c.place !== 'flagged').map((c) => c.pool).sort());
+    assert.equal(listed.length, 6);
+    for (const pool of ['PoolFlagged', 'PoolLateFlag']) assert.ok(!board.includes(`launch.html?p=${pool}`), pool);
+    assert.ok(!board.includes('class="lrow"') && !board.includes('id="filters"') && !board.includes('class="funnel"'));
+    assert.ok(board.includes('<p class="what"><b>6</b> of the 8 launches checked in the last 24 hours weren\'t flagged.'));
+    assert.ok(board.includes('<p class="boardnote">2 flagged launches aren\'t listed.'));
+    // not flagged is never said as a pass
+    assert.ok(board.includes('<p class="caveat">Not flagged isn\'t a pass. Most new tokens lose their money, flagged or not.</p>'));
+    // of the two listed as through, one had no red flags and one couldn't be fully checked (an unread check at its second look)
+    assert.deepEqual(feed.filter((c) => c.place === 'got_through').map((c) => c.call).sort(), ['could_not_check_everything', 'no_red_flags']);
+    // each row says where its launch sits
+    assert.ok(rowOf(board, 'PoolPassed').includes('1.1x the money it started with<small>after 1 hour</small>'));
+    assert.ok(rowOf(board, 'PoolPassed').includes('pool $15k'));
+    assert.ok(rowOf(board, 'PoolHalf').includes('Too new to tell'));
+    // two looks by different versions of the checks are still compared: a hair under half is gone
+    assert.ok(rowOf(board, 'PoolMixed').includes('Lost its money by minute 30') && callOf('PoolMixed').place === 'lost_its_money');
+    assert.ok(rowOf(board, 'PoolDrained').includes('Lost its money by minute 30') && callOf('PoolDrained').place === 'lost_its_money');
+    // a second look that never came is its own place: not through, and not waiting
+    assert.ok(rowOf(board, 'PoolMissed').includes('Second look missed') && callOf('PoolMissed').place === 'second_look_missed');
+    assert.ok(rowOf(board, 'PoolUnknown').includes('Second look soon') && callOf('PoolUnknown').place === 'too_new');
     // a launch that could not be fully read is never shown with the clean call
-    assert.ok(!rowOf(board, 'PoolUnknownAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('pill solid'));
-    // every number on a row carries its own label
-    assert.ok(rowOf(board, 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('<small class="lbl">In the pool</small>$15k'));
+    assert.ok(!rowOf(board, 'PoolUnknown').includes('No red flags') && callOf('PoolUnknown').call === 'could_not_check_everything');
+    // The full row, as the build would fill it from what the feed says, keeps its wording. Rows no longer on any page
+    // (the board's flagged and lost-its-money rows) are drawn here from the same fields.
+    const limit = CONFIG.screener.earlyBuyersMaxShare;
+    const rowFor = (pool, more = {}) => { const c = callOf(pool); return launchRow({ p: c.pool, n: c.name, c: c.launched_at, m: 15000, h: null, s: CALL_S[c.call], g: PLACE_G[c.place], fm: c.at_minute, u: [], x: 1, o: null, ...more }, limit); };
+    // a hair under half reads "49%", never "50%"
+    assert.ok(rowFor('PoolMixed', { k: 149.9 / 300 }).includes('>49% left'));
+    assert.ok(rowFor('PoolDrained', { k: 100 / 300 }).includes('>33% left'));
+    // exactly half is through, and the unread check at its second look shows on its row
+    assert.ok(rowFor('PoolHalf').includes('pill fence') && !rowFor('PoolHalf').includes('pill solid'));
+    // flagged only at the second look: flagged, with the minute of that look
+    assert.ok(rowFor('PoolLateFlag').includes('at minute 31'));
+    assert.ok(!rowFor('PoolUnknown').includes('pill solid'));
+    // every number on a graded row carries its own label
+    const graded = card.split('id="graded-rows"')[1];
+    assert.ok(rowOf(graded, 'PoolPassed').includes('<small class="lbl">In the pool</small>$15k'));
 
     // the example file is the flagged launch: one wallet could take all the money out, and at minute 12 it did
     const example = index.split('class="hero-file')[1].split('</a>')[0];
@@ -227,15 +224,20 @@ test('the site builds from a store, counts what is there, and never prints a hol
       assert.ok(!html.includes('<img src=x'), `${file} carries the name as markup`);
       assert.ok(!/\bundefined\b|\bNaN\b|>null</.test(html), `${file} prints a hole`);
     }
-    assert.ok(index.includes('&lt;img src=x onerror=alert(1)&gt;'));
+    assert.ok(rowOf(board, 'PoolPassed').includes('<bdi>&lt;img src=x onerror=alert(1)&gt;</bdi>'));
+    assert.ok(rowOf(graded, 'PoolPassed').includes('<bdi>&lt;img src=x onerror=alert(1)&gt;</bdi>'));
+    assert.ok(!rowFor('PoolPassed').includes('<img src=x'));
 
-    // The one-page preview carries the data of every launch a card on it links to, the picks and the example included.
+    // The one-page preview carries the data of every launch a link on it goes to, the example and the old picks included.
     const one1 = join(dir, 'single');
     assert.equal(spawnSync(process.execPath, [BUILD, path, '--out', one1, '--single'], { encoding: 'utf8' }).status, 0);
     const page = readFileSync(join(one1, 'index.html'), 'utf8'), carried = JSON.parse(readFileSync(join(one1, 'launches.json'), 'utf8')).launches;
-    const linked = [...page.matchAll(/<p class="fgo"><a href="launch\.html\?p=([A-Za-z0-9]+)"/g)].map((m) => m[1]);
-    assert.ok(linked.length >= 3);
-    for (const pool of linked) assert.ok(Object.hasOwn(carried, pool), `${pool} has a card and no data`);
+    // (the landing page, Launches and the report card; the agents view is left out here)
+    const views = page.split('<main class="view" id="agents"')[0];
+    const linked = [...new Set([...views.matchAll(/href="launch\.html\?p=([A-Za-z0-9]+)"/g)].map((m) => m[1]))];
+    assert.ok(linked.length >= 7 && linked.includes('PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'), linked.join(' '));
+    for (const pool of linked) assert.ok(Object.hasOwn(carried, pool), `${pool} has a link and no data`);
+    for (const pool of ['PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'PoolHalfAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA']) assert.ok(Object.hasOwn(carried, pool), `${pool} is not carried`);
 
     // the site speaks about the product, never as "we": no page and no script text says we, our or us
     const said = (html) => html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'");
@@ -249,7 +251,6 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.ok(!index.includes('Test it against the record.'));
 
     // the report card counts the two graded launches and leaves the third as waiting
-    const card = readFileSync(join(out, 'report-card.html'), 'utf8');
     // the full table, folded under "All the numbers": every group at every reading, with its count and likely range
     const standing = plain(card.split('id="standing"')[1].split('</table>')[0]);
     assert.match(standing, /Flagged 0% 0 of 1 likely 0–\d+%/); // screened out
@@ -278,7 +279,7 @@ test('the site builds from a store, counts what is there, and never prints a hol
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('with enough launches on record, the landing page says what the record shows, counts and misses included', () => {
+test('with enough launches on record, the landing page leads with the record\'s count and the report card says what the record shows, counts and misses included', () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-site-'));
   try {
     const A = (tag, i) => `${tag}${String(i).padStart(2, 'A')}`.padEnd(44, 'A');
@@ -307,28 +308,36 @@ test('with enough launches on record, the landing page says what the record show
     const r = build(path, out);
     assert.equal(r.status, 0, r.stderr);
     const index = readFileSync(join(out, 'index.html'), 'utf8');
-    const text = index.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
-    // 37 of 40 had lost their money at six hours; 34 of those 37 had it taken out
-    // The opening says it, with its count, so the list under it does not say it again. The list ends with the ones
-    // still trading.
-    assert.ok(index.includes('<b>9 in 10 had lost their money</b> six hours after the pool opened.'));
-    assert.ok(!index.includes('<p class="fig">9<small>in 10</small></p>'));
-    assert.ok(index.includes('<p class="fig">3</p><p class="say">were still trading six hours after the pool opened.</p><p class="count">3 of 40.</p>'));
+    const card = readFileSync(join(out, 'report-card.html'), 'utf8');
+    const said = (html) => html.replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
+    const text = said(card);
+    // 37 of 40 had lost their money at six hours; 34 of those 37 had it taken out.
+    // The landing page opens with the first claim and its count, and nothing else from the record.
+    assert.ok(index.includes('<h1>9 in 10 new Solana tokens lost their money within six hours.</h1>'));
+    assert.ok(said(index).includes("That's 37 of the 40 launches old enough to grade since Dec 3."));
+    for (const gone of ['id="record"', 'class="claims"', '<p class="fig">', 'When the money', 'class="gbar', 'id="latest"', 'id="picks"', 'id="tailfig"']) assert.ok(!index.includes(gone), gone);
+    // The record is said in full on the report card, folded under "All the numbers", before the latest graded launches.
+    const numbersAt = card.indexOf('id="numbers"'), recordAt = card.indexOf('id="record"'), gapAt = card.indexOf('class="gap-sec"'), gradedAt = card.indexOf('id="graded"');
+    assert.ok(numbersAt > 0 && numbersAt < recordAt && recordAt < gapAt && gapAt < gradedAt, [numbersAt, recordAt, gapAt, gradedAt].join(' '));
+    // the first claim with its count; the ones still trading are counted beside it
+    const nineAt = card.indexOf('<p class="fig">9<small>in 10</small></p><p class="say">had lost their money six hours after the pool opened.</p>');
+    assert.ok(nineAt > recordAt);
+    assert.ok(text.includes('37 of the 40 launches old enough to grade. 3 were still trading.'));
     assert.ok(text.includes("34 of 37. 2 were sold down, and for 1 the record can't tell which."));
     assert.ok(!text.includes('The rest were sold down'));
     // the flag came at minute 3 and the first money left at minute 10: seven minutes. The one that had a removal
     // before the look is not timed, and is said so.
-    assert.ok(index.includes('<p class="fig">7<small>minutes</small></p>'));
+    assert.ok(card.includes('<p class="fig">7<small>minutes</small></p>'));
     assert.ok(text.includes("A flag came first in 33 of 33. 0 weren't flagged in time. In 1 more, money had started leaving before the first look, so it isn't timed."));
+    // the same lead is the report card's third number, with what it is counted over
+    assert.ok(text.includes('How far ahead of a money pull the flag came 7 min median, over the 33 pulls where the flag came first'));
     // 34 of 40 were flagged: most, and the page says a flag alone says little
     assert.ok(text.includes("Most launches get flagged (34 of 40), so read what a flag says: each launch's page gives the reason."));
-    // the second claim is a share, so it isn't read as the first one again
-    assert.ok(index.includes('<p class="fig">92<small>%</small></p><p class="say">of the launches that lost their money had it taken out by someone.</p>'));
-    // the opening leads with the first claim and its count, and the record comes before the launches to start with
-    assert.ok(text.includes("9 in 10 had lost their money six hours after the pool opened. That's 37 of the 40 launches old enough to grade."));
-    assert.ok(index.indexOf('id="record"') > 0 && index.indexOf('id="record"') < index.indexOf('id="latest"'));
+    // the second claim is a share of the first one's launches, so it comes right after it and isn't read as the first one again
+    const shareAt = card.indexOf('<p class="fig">92<small>%</small></p><p class="say">of those had the money taken out by someone.</p>');
+    assert.ok(shareAt > nineAt && card.slice(nineAt, shareAt).split('<li>').length === 2);
     // six clean launches are far too few to set against the flagged ones, so that comparison is not made
-    assert.ok(!text.includes('of flagged launches were still trading'));
+    assert.ok(!text.includes('of flagged launches were still trading') && !said(index).includes('of flagged launches were still trading'));
     // when the money was taken out, with the first look marked; no claim about the price without the trades to count
     assert.ok(text.includes('When the money starts to leave'));
     assert.ok(!text.includes("The price doesn't warn you"));
@@ -336,9 +345,9 @@ test('with enough launches on record, the landing page says what the record show
     assert.ok(text.includes('In half of the launches where it was taken out, the first of it left within 10 minutes.'));
     // only launches whose money was taken out are on the chart: the sold-down pool's small removal at minute 5 is not
     assert.ok(text.includes('34 launches whose money was taken out; in 34 the first of it left inside the first hour.'));
-    assert.equal(index.split('class="gbar').length - 1, 61);
-    assert.ok(index.includes('<title>Minute 10: 33 pools</title>') && index.includes('<title>Minute 2: 1 pool</title>') && index.includes('<title>Minute 5: 0 pools</title>'));
-    assert.ok(!/\bundefined\b|\bNaN\b|>null</.test(index));
+    assert.equal(card.split('class="gbar').length - 1, 61);
+    assert.ok(card.includes('<title>Minute 10: 33 pools</title>') && card.includes('<title>Minute 2: 1 pool</title>') && card.includes('<title>Minute 5: 0 pools</title>'));
+    for (const html of [index, card]) assert.ok(!/\bundefined\b|\bNaN\b|>null</.test(html));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -367,7 +376,7 @@ test('a store with no looks in it does not build a site of zeros', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a trace the first look ran out of time for, finished at the second look, counts as read on the board; nothing else does', () => {
+test('a trace the first look ran out of time for, finished at the second look, counts as read on the board; nothing else does', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'lr-site-'));
   try {
     const untraced = (p) => { p.funding.wallets[3] = { w: p.funding.wallets[3].w, error: 'out of time', roles: ['early-buyer'] }; return p; };
@@ -389,13 +398,20 @@ test('a trace the first look ran out of time for, finished at the second look, c
     const out = join(dir, 'dist');
     const r = build(path, out);
     assert.equal(r.status, 0, r.stderr);
+    // All three got through both looks, so all three are on the list. What the board's call is for each, the feed says,
+    // and a full row drawn from that call says it in words.
+    const { launchRow } = await import('../site/pages.mjs');
     const board = readFileSync(join(out, 'launches.html'), 'utf8');
-    const rowOf = (pool) => board.split(`launch.html?p=${pool}`)[1]?.split('</a>')[0] ?? '';
+    const feed = JSON.parse(readFileSync(join(out, 'feed.json'), 'utf8')).calls;
+    const callOf = (pool) => feed.find((c) => c.pool.startsWith(pool));
+    for (const pool of ['PoolLate', 'PoolBlind', 'PoolName']) assert.ok(board.includes(`<a class="lr" href="launch.html?p=${pool}`) && callOf(pool).place === 'got_through', pool);
+    const rowOf = (pool) => { const c = callOf(pool); return launchRow({ p: c.pool, n: c.name, c: c.launched_at, m: 15000, h: null, s: CALL_S[c.call], g: PLACE_G[c.place], fm: c.at_minute, u: [], x: 1, o: null }, CONFIG.screener.earlyBuyersMaxShare); };
     assert.match(rowOf('PoolLate'), /No red flags/);
     assert.ok(!/Couldn't check everything/.test(rowOf('PoolLate')));
     assert.match(rowOf('PoolBlind'), /Couldn't check everything/);
     assert.match(rowOf('PoolName'), /Couldn't check everything/);
-    assert.match(board, / 1 had no red flags\. 2 couldn't be fully checked\./);
+    // of the three listed as through, 1 had no red flags and 2 couldn't be fully checked
+    assert.deepEqual(feed.filter((c) => c.place === 'got_through').map((c) => c.call).sort(), ['could_not_check_everything', 'could_not_check_everything', 'no_red_flags']);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -464,7 +480,9 @@ test('the build reads the store it is given wherever the flags sit, shows a name
     const path = store(dir, (db) => {
       db.tickPut({ at: '2026-12-03T12:00:00.000Z', pages: 2, seen: 40, fresh: 3, admitted: 3, snapshots: 3, errors: 0, capped: false, note: null });
       // two tokens under one name, both through both looks, and a third under its own
-      launch(db, { pool: 'PoolTwinAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintTwinAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'TWIN', createdAt: '2026-12-03T10:00:00Z', sol30: 100 });
+      // (the first is graded, so its row is on the report card's list of graded launches)
+      launch(db, { pool: 'PoolTwinAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintTwinAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'TWIN', createdAt: '2026-12-03T10:00:00Z', sol30: 100,
+        outcome: { class: 'standing', cause: null, money_ratio: 1, price_ratio: 1.5 } });
       launch(db, { pool: 'PoolTwinBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', mint: 'MintTwinBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', name: 'TWIN', createdAt: '2026-12-03T10:05:00Z', sol30: 100 });
       launch(db, { pool: 'PoolSoloAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', mint: 'MintSoloAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', name: 'SOLO', createdAt: '2026-12-03T10:10:00Z', sol30: 100 });
       // The first pool opened far below its price: its first minute went from 0.001 to 1, then to 1.5.
@@ -480,13 +498,18 @@ test('the build reads the store it is given wherever the flags sit, shows a name
     const full = join(dir, 'dist');
     assert.equal(build(path, full).status, 0);
     const index = readFileSync(join(full, 'index.html'), 'utf8'), board = readFileSync(join(full, 'launches.html'), 'utf8');
-    // the name TWIN is on one card among the launches to start with, never two
-    const picks = index.split('id="picks"')[1].split('</section>')[0];
-    assert.equal(picks.split('<bdi>TWIN</bdi>').length - 1, 1);
-    assert.ok(picks.includes('<bdi>SOLO</bdi>'));
+    const card = readFileSync(join(full, 'report-card.html'), 'utf8');
+    // The landing page no longer offers launches to start with, so neither name is shown there, let alone twice. On
+    // the list every launch is its own row, and each launch's file says how many share its name.
+    assert.ok(!index.includes('<bdi>TWIN</bdi>') && !index.includes('<bdi>SOLO</bdi>'));
+    assert.equal(board.split('<bdi>TWIN</bdi>').length - 1, 2);
+    assert.equal(board.split('<bdi>SOLO</bdi>').length - 1, 1);
+    const sameName = (pool) => JSON.parse(readFileSync(join(full, 'data', 'launch', `${pool}.json`), 'utf8')).same_name;
+    assert.deepEqual([sameName('PoolTwinAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'), sameName('PoolTwinBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'), sameName('PoolSoloAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA')], [2, 2, 1]);
     // 1x on the row is the price after the first minute, as on the card: 1.5x, never 1,500x
-    const row = board.split('launch.html?p=PoolTwinAAAA')[1].split('</a>')[0];
+    const row = card.split('id="graded-rows"')[1].split('launch.html?p=PoolTwinAAAA')[1].split('</a>')[0];
     assert.ok(row.includes('<span class="lt">First hour</span><b>1.5x</b>'), row.slice(0, 600));
+    assert.ok(row.includes(' · 1 of 2 with this name'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -550,14 +573,28 @@ test('a grade that CoinGecko\'s stale pool figure got wrong is set right from th
     const feed = JSON.parse(readFileSync(join(out, 'feed.json'), 'utf8')).calls;
     const call = (name) => feed.find((c) => c.name === name);
     assert.deepEqual([call('FRESH').money_taken_out_by_minute, call('HOLDS').money_taken_out_by_minute, 'money_taken_out_by_minute' in call('KEPT')], [9, null, false]);
-    // the list shows what happened, not the stale grade
+    // All six were flagged, so Launches lists none of them and counts them instead.
     const board = readFileSync(join(out, 'launches.html'), 'utf8');
-    assert.ok(board.split('launch.html?p=PoolStale')[1].split('</a>')[0].includes('Money pulled out'));
-    // a launch with no grade yet that the watch saw emptied says so, where it would have said "too new to tell"
-    const freshRow = board.split('launch.html?p=PoolFresh')[1].split('</a>')[0];
+    assert.ok(!board.includes('<a class="lr"') && board.includes('<p class="boardnote">6 flagged launches aren\'t listed.'));
+    // the report card's list of graded launches shows what happened, not the stale grade
+    const graded = card.split('id="graded-rows"')[1];
+    const gradedRow = (pool) => graded.split(`launch.html?p=${pool}`)[1]?.split('</a>')[0] ?? '';
+    assert.ok(gradedRow('PoolStale').includes('Money pulled out'));
+    assert.ok(gradedRow('PoolWatch').includes('Money pulled out'));
+    assert.ok(gradedRow('PoolKept').includes('97% of its money left'));
+    // The two with no grade yet are on no list. Their rows are drawn here from the fields the build gives a row,
+    // read off each launch's file: a launch the watch saw emptied says so, where it would have said "too new to tell".
+    assert.ok(!graded.includes('PoolFresh') && !graded.includes('PoolHolds'));
+    const { launchRow } = await import('../site/pages.mjs');
+    const rowFor = (pool) => {
+      const d = file(pool), w = d.watch, gone = !d.outcomes.length && w && w.gone_min !== null;
+      return launchRow({ ...(gone ? { wg: Math.max(1, Math.round(w.gone_min)), ...((w.money ?? w.lp ?? 0) > CONFIG.outcomes.emptiedRatio ? { wh: 1 } : {}) } : {}),
+        p: d.pool, n: d.name, c: d.created_at, m: 45000, h: null, s: d.status, w: d.why, u: [], fm: d.flagged_min, x: d.same_name, o: null }, CONFIG.screener.earlyBuyersMaxShare);
+    };
+    const freshRow = rowFor('PoolFreshAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
     // (30% of its money was left: half or more taken out, not all of it)
     assert.ok(freshRow.includes('Half the money taken out<small>by minute 9 · seen on Solana</small>') && !freshRow.includes('Too new to tell'));
-    assert.ok(board.split('launch.html?p=PoolHolds')[1].split('</a>')[0].includes('Too new to tell'));
+    assert.ok(rowFor('PoolHoldsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').includes('Too new to tell'));
     // Each launch's own page draws, whatever its file holds: no grade yet, a grade set right, a watch reading or none.
     const drawn = {};
     for (const name of ['Stale', 'Kept', 'Third', 'Watch', 'Fresh', 'Holds']) {
