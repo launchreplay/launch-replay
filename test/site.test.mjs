@@ -63,6 +63,9 @@ async function drawLaunch(doc, pool = 'So111111111111111111111111111111111111111
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
   return { text: root.html.replace(/<svg[\s\S]*?<\/svg>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim(), failed: wait.textContent };
 }
+// A page's text as it is seen, without its markup or the words kept for screen readers alone, for reading what a
+// table says row by row.
+const plain = (html) => html.replace(/<span class="vh">[^<]*<\/span>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
 const build = (path, out) => spawnSync(process.execPath, [BUILD, path, '--out', out], { encoding: 'utf8' });
 const pages = (out) => readdirSync(out).filter((f) => f.endsWith('.html')).map((f) => [f, readFileSync(join(out, f), 'utf8')]);
 
@@ -247,9 +250,20 @@ test('the site builds from a store, counts what is there, and never prints a hol
 
     // the report card counts the two graded launches and leaves the third as waiting
     const card = readFileSync(join(out, 'report-card.html'), 'utf8');
-    assert.match(card, /0 of 1 still standing/); // screened out
-    assert.match(card, /1 of 1 still standing/); // passed
-    assert.match(card, /1 of 2 still standing · 6 too new/); // all of them
+    const standing = plain(card.split('id="standing"')[1].split('</section>')[0]);
+    assert.match(standing, /Flagged 0% 0 of 1/); // screened out
+    assert.match(standing, /No red flags 100% 1 of 1/); // passed
+    assert.match(standing, /All launches 50% 1 of 2 Too new to grade yet 6/); // all of them, and the ones still waiting
+    // the range each share likely lies in is there for a screen reader in the main table, and printed in the answer's
+    assert.match(card.split('id="standing"')[1], /1 of 2<span class="vh">, likely \d+–\d+%<\/span>/);
+    assert.match(plain(card.split('class="figure answer"')[1].split('</section>')[0]), /Flagged 0% 0 of 1 likely 0–\d+%/);
+    // the verdict says which reading it is taken at
+    assert.ok(plain(card).includes('Does the screening work? At one hour, too early to say.'));
+    // one launch passed: the answer says it is too few, in words that agree with the count
+    assert.ok(plain(card).includes('Only 1 launch passed so far, too few to trust yet.'));
+    // the page is a summary: one table for every reading, nothing said twice, and the long lists folded
+    assert.equal(card.split('<b>Still standing:</b>').length, 2);
+    assert.ok(!/<p class="fignote"> /.test(card));
 
     // one file per launch, and the hostile name is plain data in it
     const one = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));
@@ -527,7 +541,7 @@ test('a grade that CoinGecko\'s stale pool figure got wrong is set right from th
     assert.equal(file('PoolKeptAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').watch, null); // never watched
     // the report card counts them as they are, and says two grades were set right
     const card = readFileSync(join(out, 'report-card.html'), 'utf8');
-    assert.match(card, /1 of 4 still standing/);
+    assert.match(plain(card.split('id="standing"')[1].split('</section>')[0]), /All launches 25% 1 of 4/);
     assert.match(card, /2 grades were set right from Launch Replay.s own Solana reads: the money had already left the pool/);
     // the feed carries the watch's own reading: a minute, or null while the money is there, and nothing for a pool never watched
     const feed = JSON.parse(readFileSync(join(out, 'feed.json'), 'utf8')).calls;
