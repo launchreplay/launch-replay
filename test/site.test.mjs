@@ -123,8 +123,14 @@ test('the site builds from a store, counts what is there, and never prints a hol
 
     // The landing page is a story told scene by scene. Eight launches are far too few for a counted claim, so the story
     // keeps only the scenes that need no record: how many opened, try it, and the way into each page.
-    assert.ok(index.includes('<h1><b class="count" data-count="8">8</b> new Solana launches checked in the last 24 hours.</h1>'));
-    assert.ok(/Only pools with real money in them are checked, (about \d+ minutes?|a few minutes) after they open\./.test(index));
+    // the first card says what the product is before any figure, then how many launches it checked today
+    // and doesn't claim every new token: only launches with real money in the pool are checked
+    assert.ok(index.includes('<h1>Checks on new Solana tokens, minutes after their pool opens.</h1>'));
+    assert.ok(/Launches with real money in the pool get nine checks, (about \d+ minutes?|a few minutes) in\./.test(index));
+    assert.ok(index.includes('<b class="count" data-count="8">8</b> launches checked in the last 24 hours'));
+    assert.ok(!/every (new )?(token|launch)/i.test(index.split('id="s-count"')[1].split('</section>')[0]));
+    assert.ok(index.includes('>Scroll</p>'));
+    assert.ok(index.indexOf('<h1>') < index.indexOf('data-count="8"'));
     assert.deepEqual([...index.matchAll(/<section class="scene[^"]*" id="([^"]+)"/g)].map((m) => m[1]), ['s-count', 's-look', 's-end']);
     assert.ok(!index.includes('lost their money within six hours') && !index.includes('had lost their money</b>'));
     assert.ok(!/Every (new )?pool|Each new pool/.test(index));
@@ -322,6 +328,7 @@ test('with enough launches on record, the landing page leads with the record\'s 
     // 37 of 40 had lost their money at six hours; 34 of those 37 had it taken out.
     // The landing page opens with the first claim and its count, and nothing else from the record.
     assert.ok(index.includes('<h2>In 9 of every 10, the money was gone within six hours.</h2>'));
+    assert.ok(index.includes('>Scroll to see how they end</p>'));
     assert.ok(said(index).includes('37 of the 40 launches old enough to grade since Dec 3.'));
     assert.equal(index.split('class="lost"').length - 1, 93); // 37 of 40, as dots out of 100
     assert.ok(said(index).includes('Usually, someone took it out. In 92% of them the money was pulled out of the pool.'));

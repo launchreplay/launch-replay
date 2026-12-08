@@ -1,5 +1,8 @@
 // The pages, as plain template strings. Everything shown comes in as data from build.mjs.
 import { safeTokenImage } from '../src/view.mjs';
+import { CONFIG } from '../src/config.mjs';
+// a first look later than this, in minutes, isn't counted on the report card or in the landing's claims
+const LATE_LOOK_MIN = Math.round(CONFIG.outcomes.maxFirstLookAgeSec / 60);
 // A launch's file as a card. The same script draws it in the browser, on a launch's own page.
 import './assets/card.js';
 const CARD = globalThis.LR_CARD;
@@ -296,11 +299,18 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
   const scenes = [];
   const mins = (m) => `${m} minute${m === 1 ? '' : 's'}`;
   const look = gap?.look_median != null ? Math.max(1, Math.round(gap.look_median)) : null;
-  // 1. how many: the launches checked (pools with real money in them), not every token that opened a pool
-  scenes.push(scene('s-count', `<b class="count" data-count="${board.checked}">${n(board.checked)}</b> new Solana launches checked in the last 24 hours.`,
-    `Only pools with real money in them are checked, ${look ? `about ${mins(look)}` : 'a few minutes'} after they open.`, '', 'h1'));
+  // 1. the hook: what the product is, in one line, then how much it has done today. "Checked" counts the launches with
+  // real money in their pool, not every token that opened one, and the copy says so. Minutes count from the pool
+  // opening, which for a token that came off a bonding curve is later than its launch.
+  const outcomes = c.six_n >= 30;
+  scenes.push(`<section class="scene hook" id="s-count">
+      <div class="sc-text"><h1>Checks on new Solana tokens, minutes after their pool opens.</h1>
+        <p class="sc-sub">Launches with real money in the pool get nine checks, ${look ? `about ${mins(look)}` : 'a few minutes'} in. A launch that fails one is flagged. Then each one checked, flagged or not, is followed to see how it ended.</p></div>
+      <p class="hook-stat"><b class="count" data-count="${board.checked}">${n(board.checked)}</b> launches checked in the last 24 hours</p>
+      <p class="hook-more" aria-hidden="true">${outcomes ? 'Scroll to see how they end' : 'Scroll'}</p>
+    </section>`);
   // 2. how many had their money gone by six hours
-  if (c.six_n >= 30) {
+  if (outcomes) {
     const red = Math.round((c.six_gone / c.six_n) * 100), tenths = Math.round((c.six_gone / c.six_n) * 10);
     const lead = tenths >= 1 && tenths <= 9 ? `In ${tenths} of every 10` : `In ${pct(c.six_gone / c.six_n)}`;
     scenes.push(scene('s-lost', `${lead}, the money was gone within six hours.`, `${n(c.six_gone)} of the ${n(c.six_n)} launches old enough to grade since ${day(ctx.record_since)}.`,
@@ -327,10 +337,10 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
   // 5. the warning. Only the gap between the flag and the pull is drawn: it is the one median of the same launches.
   if (c.flagged_first >= 30 && c.timed && c.lead_median !== null) {
     const lead = Math.max(1, Math.round(c.lead_median)), first = c.flagged_first / c.timed >= 0.5;
-    scenes.push(scene('s-warn', first ? 'The warning comes first.' : 'When the warning comes.', `Launch Replay flags a launch when one of its checks fails, such as one wallet being able to take the money out. The flag came about ${mins(lead)} before the money left (the median), and came first in ${n(c.flagged_first)} of the ${n(c.timed)} pulls that started after the first look.`,
+    scenes.push(scene('s-warn', first ? 'The warning comes first.' : 'When the warning comes.', `A launch is flagged when one of its checks fails. The flag came first in ${n(c.flagged_first)} of the ${n(c.timed)} pulls that started after a first look made in the first ${mins(LATE_LOOK_MIN)}. The median gap was about ${mins(lead)}.`,
       `<div class="tl" role="img" aria-label="Flagged, then about ${mins(lead)} later at the median, the money leaves.">
           <span class="tl-line"></span>
-          <span class="tl-pt flag" style="--x:12%"><b>Flagged</b><small>first look</small></span>
+          <span class="tl-pt flag" style="--x:12%"><b>Flagged</b><small>median</small></span>
           <span class="tl-gap" style="--x:50%">about ${mins(lead)}</span>
           <span class="tl-pt gone" style="--x:88%"><b>Money leaves</b><small>median</small></span>
         </div>`));
@@ -347,10 +357,10 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
   }
   const pages = [['launches.html', 'Launches', 'Today\'s launches that weren\'t flagged.'], ['report-card.html', 'Report card', 'How often a flag meant the launch died.'],
     ...(judge?.n ? [['judge.html', 'The judge', 'Its calls on launches that lasted, and how they turn out.']] : []), ['agents.html', 'For agents', 'Every call as a feed an agent can read.']];
-  // The deck: every scene is a card in one stage. With the script, the stage stays on screen and the cards replace
-  // each other as the visitor scrolls; without it, or with motion off, they are simply stacked down the page.
+  // The deck: every scene is one screen, and the page snaps from one to the next (site.css). The bar of short lines is
+  // the progress along the top, lit by app.js.
   return `  <main class="view story" id="home">
-    <div class="deck" style="--n:${scenes.length + 1}"><div class="deck-stage">
+    <div class="deck"><div class="deck-stage">
     ${scenes.join('\n    ')}
     <section class="scene end" id="s-end">
       <div class="sc-text"><h2>See for yourself.</h2>

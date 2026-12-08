@@ -93,36 +93,34 @@
   lookUp($('#lookup'), $('#lookupinput'), $('#lookup-note'));
   lookUp($('#lookup2'), $('#lookup2input'), $('#lookup2-note'));
 
-  // ---- the landing's story, as a deck of cards: the deck stays on screen while the visitor scrolls past it, and the
-  // card for that stretch of scroll comes in as the one before it leaves. Each card's own picture moves once, when the
-  // card first arrives. Without this script, or with motion turned off, the cards are simply stacked down the page.
+  // ---- the landing's story: one card a screen, and the page snaps from card to card (that part is CSS). The script
+  // plays each card's figure once, the first time the card crosses the middle of the screen, and lights the progress bar along the
+  // top once the first card has gone. Without it, or with motion turned off, every figure shows in its final state.
   const story = document.querySelector('#home.story'), deck = story?.querySelector('.deck');
-  if (deck && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    const cards = [...deck.querySelectorAll('.scene')], dots = [...deck.querySelectorAll('.deck-dots i')];
-    const countUp = (el) => { const to = Number(el.dataset.count); if (!Number.isFinite(to) || to <= 0) return; const t0 = performance.now(), dur = 1400;
+  if (deck && 'IntersectionObserver' in window) {
+    const cards = [...deck.querySelectorAll('.scene')], bar = deck.querySelector('.deck-dots'), segs = [...bar.querySelectorAll('i')];
+    const hook = deck.querySelector('.scene.hook'), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const countUp = (el) => { const to = Number(el.dataset.count); if (still || !Number.isFinite(to) || to <= 0) return; const t0 = performance.now(), dur = 1400;
       const step = (t) => { const p = Math.min(1, Math.max(0, (t - t0) / dur)), v = Math.round(to * (1 - Math.pow(1 - p, 3))); el.textContent = v.toLocaleString('en'); if (p < 1) requestAnimationFrame(step); };
       requestAnimationFrame(step); setTimeout(() => { el.textContent = to.toLocaleString('en'); }, dur + 300); };
-    story.classList.add('anim'); deck.classList.add('on');
-    let cur = -1;
-    const show = (i) => {
-      if (i === cur) return;
-      cur = i;
-      cards.forEach((c, k) => {
-        c.classList.toggle('now', k === i); c.classList.toggle('past', k < i);
-        if (k === i && !c.classList.contains('in')) { c.classList.add('in'); c.querySelectorAll('[data-count]').forEach(countUp); }
-      });
-      dots.forEach((d, k) => d.classList.toggle('on', k === i));
-    };
-    // how far down the deck the visitor is, as a card number
-    const per = () => Math.max(1, (deck.offsetHeight - innerHeight) / Math.max(1, cards.length - 1));
-    const place = () => { if (!deck.offsetParent) return; show(Math.max(0, Math.min(cards.length - 1, Math.round(-deck.getBoundingClientRect().top / per())))); };
-    let queued = false;
-    addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; place(); }); } }, { passive: true });
-    addEventListener('resize', place);
-    addEventListener('hashchange', () => setTimeout(place, 0));
-    // a field or link reached with Tab in a card that isn't showing brings that card on screen
-    deck.addEventListener('focusin', (e) => { const k = cards.indexOf(e.target.closest('.scene')); if (k >= 0 && k !== cur) { scrollTo({ top: deck.getBoundingClientRect().top + scrollY + k * per() }); show(k); } });
-    place();
+    if (!still) story.classList.add('anim');
+    deck.classList.add('live');
+    // the first card is one masthead shorter than the screen, so the masthead and the whole first card show together
+    const head = () => { if (hook && deck.offsetParent) hook.style.setProperty('--head', `${Math.round(hook.getBoundingClientRect().top + scrollY)}px`); };
+    head(); document.fonts?.ready.then(head); addEventListener('resize', head); addEventListener('hashchange', () => setTimeout(head, 0));
+    const seen = new Set();
+    const io = new IntersectionObserver((list) => {
+      for (const e of list) {
+        if (!e.isIntersecting) continue;
+        const k = cards.indexOf(e.target);
+        if (!seen.has(k)) { seen.add(k); e.target.classList.add('in'); e.target.querySelectorAll('[data-count]').forEach(countUp); }
+        segs.forEach((s, j) => { s.classList.toggle('on', j === k); s.classList.toggle('done', j < k); });
+        bar.classList.toggle('show', k > 0);
+      }
+    }, { rootMargin: '-45% 0px -45% 0px' });
+    cards.forEach((c) => io.observe(c));
+    // leaving the landing (another page in the one-page preview) hides the bar again
+    new IntersectionObserver(([e]) => { if (!e.isIntersecting) bar.classList.remove('show'); }, { threshold: 0 }).observe(deck);
   }
 
   // ---- the board's filters

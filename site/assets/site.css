@@ -654,8 +654,6 @@ a.jrow:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; borde
 .scene:not(:has(.sc-vis)) { grid-template-columns: minmax(0, 1fr); }
 .scene h1, .scene h2 { font-family: var(--display); font-weight: 700; font-size: clamp(30px, 4.2vw, 50px); line-height: 1.06; letter-spacing: -0.025em; text-wrap: balance; max-width: 16em; }
 .scene .sc-sub { font-size: 18px; color: var(--ink-2); margin-top: 16px; max-width: 32em; line-height: 1.5; }
-#s-count h1 { max-width: 14em; }
-#s-count .count { display: block; font-size: clamp(64px, 11vw, 132px); line-height: 0.95; letter-spacing: -0.04em; color: var(--s-price); font-variant-numeric: tabular-nums; margin-bottom: 10px; }
 .sc-vis { min-width: 0; }
 /* 2: a hundred dots */
 .dots { display: grid; grid-template-columns: repeat(10, 1fr); gap: 7px; max-width: 360px; }
@@ -739,38 +737,55 @@ a.jrow:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; borde
 .tl-pt.flag::before { order: 0; margin: -10.5px 0 0; }
 .tl-pt.flag b { order: 0; margin-top: 8px; } .tl-pt.flag small { order: 0; }
 
-/* ---------- the landing's story as a deck of cards. Stacked down the page by default; with the script ("on") the
-   stage stays on screen and one card shows at a time, the old one leaving upward as the new one comes in. */
-.story .deck .deck-stage { display: grid; gap: 20px; }
-.story .scene { display: block; min-height: 0; max-width: 640px; width: 100%; margin: 0 auto; padding: 30px 28px; background: var(--surface); border: 0; border-radius: 26px; box-shadow: 0 1px 0 var(--hair), 0 24px 60px -30px rgba(0, 0, 0, 0.45); }
-.story .scene .sc-vis { margin-top: 24px; }
-.story .scene h1, .story .scene h2 { font-size: clamp(28px, 3.6vw, 40px); max-width: none; }
-.story #s-count .count { font-size: clamp(60px, 9vw, 104px); }
-.story .scene .sc-sub { font-size: 17px; }
-.story .dots { max-width: 320px; margin: 0 auto; }
-.story .eg { margin-top: 14px; font-size: 15px; color: var(--ink-2); line-height: 1.45; }
+/* ---------- the landing's story: one card a screen. Each card fills the screen and the page snaps from one card to
+   the next, so on a phone a flick moves exactly one card and the browser's own scrolling does the work. Without the
+   script every card and figure still shows; the script only plays each figure once and lights the progress bar. */
+html:has(#home.story:not([hidden])) { scroll-snap-type: y mandatory; }
+html:has(#home.story:not([hidden])) .foot { scroll-snap-align: end; }
+.story .deck-stage { display: block; }
+.story .scene { box-sizing: border-box; min-height: 100svh; max-width: none; width: 100%; margin: 0; padding: 64px 0 56px; border: 0; border-radius: 0;
+  background: none; box-shadow: none; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: center; align-items: center; gap: 28px 64px;
+  scroll-snap-align: start; scroll-snap-stop: always; }
+.story .scene:not(:has(.sc-vis)) { grid-template-columns: minmax(0, 1fr); }
+.story .scene h1, .story .scene h2 { font-size: clamp(36px, 4.4vw, 60px); line-height: 1.04; max-width: 13em; }
+.story .scene .sc-sub { font-size: 19px; margin-top: 18px; max-width: 30em; }
+.story .scene .sc-vis { margin: 0; }
+.story .dots { max-width: 380px; }
+.story .eg { margin-top: 14px; font-size: 16px; color: var(--ink-2); line-height: 1.45; }
 .story .eg a { font-weight: 600; color: var(--ink); }
-.story .scene.end .ways { margin-top: 22px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.story .scene.end .way { background: var(--surface-2); padding: 14px 16px; }
-.story .scene.end .way b { font-size: 17px; } .story .scene.end .way span { font-size: 13.5px; }
+/* 1: the hook. It sits under the masthead, so it is one masthead shorter, and snapping to it shows the masthead too. */
+.story .scene.hook { --head: 92px; min-height: calc(100svh - var(--head)); scroll-margin-top: var(--head); grid-template-columns: minmax(0, 1fr); align-content: center; padding: 24px 0 96px; position: relative; }
+.story .scene.hook h1 { font-size: clamp(40px, 6vw, 84px); max-width: 12em; }
+.story .scene.hook .sc-sub { font-size: clamp(18px, 1.6vw, 22px); max-width: 34em; }
+.hook-stat { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; font-size: 17px; color: var(--ink-2); margin-top: 8px; }
+.hook-stat .count { font-family: var(--display); font-weight: 700; font-size: clamp(44px, 5vw, 64px); line-height: 1; letter-spacing: -0.03em; color: var(--s-price); font-variant-numeric: tabular-nums; }
+.hook-more { position: absolute; left: 0; right: 0; bottom: 28px; display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+.hook-more::after { content: ""; width: 12px; height: 12px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); }
+.anim .hook-more::after { animation: hook-nudge 1.8s ease-in-out infinite; }
+@keyframes hook-nudge { 0%, 100% { transform: translateY(0) rotate(45deg); } 50% { transform: translateY(6px) rotate(45deg); } }
+/* the end: the paste box, and a way into each page */
+.story .scene.end { align-items: center; }
+.story .scene.end .ways { margin: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.story .scene.end .way { padding: 16px 18px; }
+/* progress: one short bar a card, along the top of the screen once the hook has gone */
 .deck-dots { display: none; }
-.deck.on { position: relative; height: calc(var(--n) * 80svh + 20svh); }
-.deck.on .deck-stage { position: sticky; top: 0; height: 100svh; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); align-items: center; justify-items: center; gap: 0; }
-.deck.on .scene { grid-area: 1 / 1; max-height: 92svh; overflow: hidden; opacity: 0; transform: translateY(64px) scale(0.96); pointer-events: none; visibility: hidden;
-  transition: opacity 0.45s ease, transform 0.6s var(--ease), visibility 0s linear 0.6s; }
-.deck.on .scene.past { transform: translateY(-64px) scale(0.92); }
-.deck.on .scene.now { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition: opacity 0.5s ease 0.12s, transform 0.65s var(--ease) 0.12s, visibility 0s; }
-.deck.on .deck-dots { display: flex; flex-direction: column; gap: 9px; position: absolute; right: 2px; top: 50%; transform: translateY(-50%); z-index: 2; }
-.deck-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--hair); transition: background 0.3s, transform 0.3s; }
-.deck-dots i.on { background: var(--ink-2); transform: scale(1.35); }
+.deck.live .deck-dots { display: flex; gap: 4px; position: fixed; z-index: 20; top: 0; left: 0; right: 0; padding: 10px max(14px, env(safe-area-inset-right)) 0 max(14px, env(safe-area-inset-left));
+  opacity: 0; transform: translateY(-8px); transition: opacity 0.3s, transform 0.3s; pointer-events: none; }
+.deck.live .deck-dots.show { opacity: 1; transform: none; }
+.deck-dots i { flex: 1; height: 3px; border-radius: 2px; background: var(--hair); transition: background 0.3s; }
+.deck-dots i.on, .deck-dots i.done { background: var(--ink-2); }
 @media (max-width: 860px) {
-  .story .scene { padding: 24px 20px; border-radius: 22px; }
-  .story .scene h1, .story .scene h2 { font-size: clamp(26px, 7.4vw, 34px); }
-  .story .scene .sc-sub { font-size: 16px; margin-top: 12px; }
-  .story .scene .sc-vis { margin-top: 18px; }
-  .story .dots { max-width: 250px; gap: 5px; }
-  .story .mbars { height: 140px; }
-  .story .scene.end .ways { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .deck.on .deck-dots { right: -10px; gap: 7px; } .deck-dots i { width: 6px; height: 6px; }
+  .story .scene { grid-template-columns: minmax(0, 1fr); align-content: center; gap: 26px; padding: 44px 0 36px; }
+  .story .scene h1, .story .scene h2 { font-size: clamp(30px, 8.6vw, 40px); }
+  .story .scene .sc-sub { font-size: 17px; margin-top: 12px; }
+  .story .scene.hook { --head: 132px; padding: 8px 0 88px; }
+  .story .scene.hook h1 { font-size: clamp(38px, 11vw, 52px); }
+  .story .dots { max-width: none; gap: 6px; }
+  .story .mbars { height: 180px; }
+  .story .scene.end .ways { gap: 10px; }
+  .story .scene.end .way { padding: 14px; } .story .scene.end .way b { font-size: 17px; } .story .scene.end .way span { font-size: 13.5px; }
 }
-.story .scene { box-sizing: border-box; }
+@media (max-width: 420px) { .story .scene.hook { --head: 92px; } }
+/* loose snapping with motion off, and while typing in a card, so the keyboard opening does not throw the page to another card */
+@media (prefers-reduced-motion: reduce) { html:has(#home.story:not([hidden])) { scroll-snap-type: y proximity; } }
+html:has(#home.story:not([hidden]) input:focus) { scroll-snap-type: y proximity; }
