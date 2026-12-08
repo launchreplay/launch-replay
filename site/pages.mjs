@@ -407,10 +407,7 @@ ${rows.slice(0, FIRST).map(jrow).join('\n')}
 ${rows.slice(FIRST).map(jrow).join('\n')}
       </div></details>` : ''}
     </section>` : ''}
-    <section class="figure" id="judge-how">
-      <h3>How the judge works</h3>
-      <p class="fsub">It reads the full record of a launch still standing at day 3, three separate times, and is shown numbers only: never a token's name or anything its maker wrote. "Holding up" needs two of the three reads and no "weak". Each call is graded at day 7 by the same rules as every other reading. "Money alone" calls a launch holding up when the pool holds at least what it held at the first look, and weak when it holds under half. The judge has to beat that rule to be worth anything. It counts launches from every version of the checks. Not financial advice.</p>
-    </section>
+    ${fold('How the judge works', `      <p>It reads the full record of a launch still standing at day 3, three separate times, and is shown numbers only: never a token's name or anything its maker wrote. "Holding up" needs two of the three reads and no "weak". Each call is graded at day 7 by the same rules as every other reading. "Money alone" calls a launch holding up when the pool holds at least what it held at the first look, and weak when it holds under half. The judge has to beat that rule to be worth anything. It counts launches from every version of the checks. Not financial advice.</p>`, 'judge-how', 'Read')}
   </main>`;
 }
 
@@ -562,11 +559,15 @@ export function reportPage({ card, newest, others, recent, ctx, judge = null, cl
 
   // ---- three numbers
   const pulls = main.pulls, med = pulls?.minutes_to_first_pull?.median ?? pulls?.minutes_to_first_pull?.p50 ?? null;
-  const tile = (label, value, sub, cls = '') => `<div class="tile ${cls}"><span class="tl">${label}</span><b>${value}</b><span class="ts">${sub}</span></div>`;
+  // Each tile carries a small picture of its number: twenty squares, one for every 5% (filled = died), or for the lead
+  // time a flag mark, a gap and the pull. The number and its count stay in the text; the picture is hidden from readers.
+  const tile = (label, value, sub, cls = '', pic = '') => `<div class="tile ${cls}"><span class="tlab">${label}</span><b>${value}</b><span class="ts">${sub}</span>${pic}</div>`;
+  const squares = (rate) => { const k = rate >= 1 ? 20 : rate <= 0 ? 0 : Math.min(19, Math.max(1, Math.round(rate * 20))); return `<span class="tv sq" aria-hidden="true">${'<i class="on"></i>'.repeat(k)}${'<i></i>'.repeat(20 - k)}</span>`; };
+  const leadPic = `<span class="tv lead" aria-hidden="true"><span class="lp-f">Flag</span><span class="lp-ln"></span><span class="lp-p">Money out</span></span>`;
   const tiles = [
-    fl?.n ? tile(`Flagged launches that died ${within}`, pct(died(fl).rate), `${n(died(fl).k)} of ${n(fl.n)}`, 'stop') : '',
-    ps?.n ? tile(`Launches with no red flags that died ${within}`, pct(died(ps).rate), `${n(died(ps).k)} of ${n(ps.n)}${firm(ps) ? '' : ', too few to go on yet'}`, 'ok') : '',
-    claims?.flagged_first >= 30 && claims.lead_median !== null ? tile('How far ahead of a money pull the flag came', `${Math.max(1, Math.round(claims.lead_median))} min`, `median, over the ${n(claims.flagged_first)} pulls where the flag came first`) : '',
+    fl?.n ? tile(`Flagged launches that died ${within}`, pct(died(fl).rate), `${n(died(fl).k)} of ${n(fl.n)}`, 'stop', squares(died(fl).rate)) : '',
+    ps?.n ? tile(`Launches with no red flags that died ${within}`, pct(died(ps).rate), `${n(died(ps).k)} of ${n(ps.n)}${firm(ps) ? '' : ', too few to go on yet'}`, 'ok', squares(died(ps).rate)) : '',
+    claims?.flagged_first >= 30 && claims.lead_median !== null ? tile('How far ahead of a money pull the flag came', `${Math.max(1, Math.round(claims.lead_median))} min`, `median, over the ${n(claims.flagged_first)} pulls where the flag came first`, '', leadPic) : '',
   ].filter(Boolean);
 
   // ---- each flag: how many of the launches it caught died. Only flags with 30 or more caught and graded.

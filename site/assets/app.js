@@ -43,11 +43,22 @@
   }
 
   // ---- theme
+  // The whole page changes at once and cross-fades where the browser can. Without the pause on transitions, the few
+  // parts that ease their colours (the dots, the bars) would trail behind the rest and ripple.
   $('#themebtn')?.addEventListener('click', () => {
     const root = document.documentElement;
-    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
-    root.dataset.theme = dark ? 'light' : 'dark';
-    try { localStorage.setItem('lr-theme', root.dataset.theme); } catch {}
+    const flip = () => {
+      root.classList.add('theming');
+      const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+      root.dataset.theme = dark ? 'light' : 'dark';
+      try { localStorage.setItem('lr-theme', root.dataset.theme); } catch {}
+      void root.offsetHeight;
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theming')));
+    };
+    if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      try { document.startViewTransition(flip); return; } catch {}
+    }
+    flip();
   });
 
   // ---- a one-page build holds every view. Links between pages become a change of the part after the #,
