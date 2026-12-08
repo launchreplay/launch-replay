@@ -512,7 +512,9 @@ const JUDGE_ROWS = 60;
 const judgeRows = [...judged].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.c < b.c ? 1 : -1)).slice(0, JUDGE_ROWS).map(({ p, n, i, call, rule, d7 }) => ({ p, n, i, call, rule, d7 }));
 const tallyBy = (key) => Object.fromEntries(['weak', 'unclear', 'holding_up'].map((k) => { const g = judged.filter((x) => x[key] === k), graded = g.filter((x) => x.later !== null);
   return [k, { n: g.length, graded: graded.length, standing: graded.filter((x) => x.later === 'standing').length }]; }));
-const judgeTally = judged.length ? { n: judged.length, first: judged.map((x) => x.at).sort()[0], models: [...new Set(judged.map((x) => x.model))], judge: tallyBy('call'), rule: tallyBy('rule'), rows: judgeRows } : null;
+const judgeTally = judged.length ? { n: judged.length, first: judged.map((x) => x.at).sort()[0], models: [...new Set(judged.map((x) => x.model))], judge: tallyBy('call'), rule: tallyBy('rule'), rows: judgeRows,
+  // when the first of them reaches its day-seven reading
+  due: new Date(Math.min(...judged.map((x) => Date.parse(x.c))) + LAST.min * 60_000).toISOString() } : null;
 const cardBody = (c) => reportPage({ judge: c === mainCard ? judgeTally : null, card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
 // The mark, the tab icon and the hero art.
 function copyImages() {

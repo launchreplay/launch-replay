@@ -55,7 +55,7 @@ const wave = (mid, amp, shift) => {
   for (let x = shift - 1200; x < 3000; x += 600, up = -up) d += `C${x + 255},${Math.round(mid + up * amp * 1.333)} ${x + 345},${Math.round(mid + up * amp * 1.333)} ${x + 600},${mid}`;
   return d;
 };
-const strip = (cls, strands) => `<svg class="fl ${cls}" viewBox="0 0 2400 600" preserveAspectRatio="none" focusable="false"><filter id="fl-${cls}" filterUnits="userSpaceOnUse" x="-200" y="0" width="2800" height="600"><feGaussianBlur stdDeviation="26"></feGaussianBlur></filter><path d="${wave(...strands[0])}" stroke-width="70" opacity="0.4" filter="url(#fl-${cls})"></path>${strands.map(([mid, amp, shift, w, o]) => `<path d="${wave(mid, amp, shift)}" stroke-width="${w}" opacity="${o}" vector-effect="non-scaling-stroke"></path>`).join('')}</svg>`;
+const strip = (cls, strands) => `<svg class="fg ${cls}" viewBox="0 0 2400 600" preserveAspectRatio="none" focusable="false"><filter id="fl-${cls}" filterUnits="userSpaceOnUse" x="-200" y="0" width="2800" height="600"><feGaussianBlur stdDeviation="26"></feGaussianBlur></filter><path d="${wave(...strands[0])}" stroke-width="70" opacity="0.4" filter="url(#fl-${cls})"></path>${strands.map(([mid, amp, shift, w, o]) => `<path d="${wave(mid, amp, shift)}" stroke-width="${w}" opacity="${o}" vector-effect="non-scaling-stroke"></path>`).join('')}</svg>`;
 const FLOW = `<div class="flow" aria-hidden="true">${strip('a', [[300, 120, 0, 2.5, 0.9], [268, 150, 110, 1.5, 0.55], [336, 95, -160, 1.5, 0.45], [300, 170, 260, 1, 0.35]])}${strip('b', [[300, 135, 200, 2.5, 0.9], [330, 105, 40, 1.5, 0.55], [272, 160, -120, 1.5, 0.45], [305, 85, 300, 1, 0.35]])}${strip('c', [[300, 110, -220, 2.5, 0.9], [276, 140, 60, 1.5, 0.55], [330, 165, 180, 1.5, 0.45], [296, 80, -40, 1, 0.35]])}</div>`;
 
 export function layout({ page, title, body, ctx, single = null }) {
@@ -379,43 +379,71 @@ export function launchShell() {
   </main>`;
 }
 
-// ---------- page 3: the report card. Its parts first, the page after them.
-const CHECK_TITLES = {
-  liquidity_pullable: 'Someone can take the money out of the pool', curve_holders: 'One wallet bought up the launchpad sale', linked_buyers: 'The first buyers are one group', copy: 'It copies an earlier name',
-  early_buyers: 'Early buyers hold too much', creator_bought: 'The creator bought their own launch', copy_paste_buyers: 'A batch of wallets bought the same amount',
-  mint_freeze: 'More can be minted, or wallets frozen', real_money: 'Too little real money in the pool',
+// ---------- page 3: the report card. A dashboard: a chart and a few big numbers say what the record shows, and
+// each section has a short heading and at most one short line. Every definition, caveat and count behind a figure is
+// in one folded panel at the end, with the full tables beside it.
+const HORIZON_COL = { h1: '1 hour', h6: '6 hours', h24: '1 day', d3: '3 days', d7: '7 days' };
+const HORIZON_AT = { h1: 'at one hour', h6: 'at six hours', h24: 'at a day', d3: 'at three days', d7: 'at seven days' };
+const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0] ?? '');
+const day = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`; };
+const range = (s) => `likely ${(s.lo * 100).toFixed(0)}–${pct(s.hi)}`;
+
+// One share in the full table: the share, a small bar, the range it likely lies in (the thin line), and its count.
+const mxCell = (t, cls, col) => {
+  const s = t?.standing;
+  if (!t || !t.n) return `<td role="cell" data-h="${col}"><span class="mx-none">none</span></td>`;
+  if (!s || !s.n) return `<td role="cell" data-h="${col}"><span class="mx-none">not graded yet</span></td>`;
+  return `<td role="cell" data-h="${col}"><b class="mx-v">${pct(s.rate)}</b><span class="mx-bar" aria-hidden="true"><i class="${cls}" style="width:${Math.max(1.5, s.rate * 100).toFixed(1)}%"></i><u style="left:${(s.lo * 100).toFixed(1)}%; width:${Math.max(1, (s.hi - s.lo) * 100).toFixed(1)}%"></u></span><span class="mx-n">${n(s.k)} of ${n(s.n)}<span class="mx-r">${range(s)}</span></span></td>`;
 };
+// The roles are said outright: the phone layout turns the rows into grids, and some browsers then stop reading it as a table.
+const mxTable = (cols, rows, foot = '') => `<table class="mx" role="table" style="--cols:${Math.max(1, cols.length)}">
+        <thead role="rowgroup"><tr role="row"><td role="cell"></td>${cols.map((h) => `<th role="columnheader" scope="col">${HORIZON_COL[h]}</th>`).join('')}</tr></thead>
+        <tbody role="rowgroup">
+${rows.map(([label, cls, cell]) => `          <tr role="row"${cls === 'all' ? ' class="mx-all"' : ''}><th role="rowheader" scope="row">${label}</th>${cols.map((h) => mxCell(cell(h), cls, HORIZON_COL[h])).join('')}</tr>`).join('\n')}
+        </tbody>${foot}
+      </table>`;
+// A section whose body is folded away. Its heading stays a heading, outside the control that opens it.
+const fold = (title, body, id, open) => `<section class="figure fold" id="${id}">
+      <div class="fold-head"><h3>${title}</h3>
+      <details>
+        <summary>${open}</summary>
+        <div class="fold-body">
+${body}
+        </div>
+      </details></div>
+    </section>`;
+
+const CHECK_SHORT = {
+  liquidity_pullable: 'Money can be pulled out', curve_holders: 'One wallet bought the sale', linked_buyers: 'First buyers are one group', copy: 'Copies an earlier name',
+  early_buyers: 'Early buyers hold too much', creator_bought: 'Creator bought in', copy_paste_buyers: 'Wallets bought identical amounts',
+  mint_freeze: 'Can mint more or freeze wallets', real_money: 'Too little real money',
+};
+// Each check: still standing after failing it (square) and after passing it (dot), and the two shares. Counts are
+// kept for screen readers and in the full tables.
 function checkRows(card) {
-  return Object.entries(CHECK_TITLES).map(([key, title]) => {
+  return Object.entries(CHECK_SHORT).map(([key, title]) => {
     const c = card.checks?.[key];
     const f = c?.fail?.standing, p = c?.pass?.standing;
-    const fn = f?.n ?? 0, pn = p?.n ?? 0;
-    const dot = (s, cls) => (s && s.n ? `<span class="rc-dot ${cls}" style="left:${(s.rate * 100).toFixed(1)}%"></span>` : '');
-    const both = fn > 0 && pn > 0;
+    const both = !!(f?.n && p?.n);
+    const dot = (s, cls) => (s?.n ? `<span class="rc-dot ${cls}" style="left:${(s.rate * 100).toFixed(1)}%"></span>` : '');
     const link = both ? `<span class="rc-link" style="left:${(Math.min(f.rate, p.rate) * 100).toFixed(1)}%; width:${(Math.abs(p.rate - f.rate) * 100).toFixed(1)}%"></span>` : '';
-    // Only said when the two likely ranges don't overlap: the ones that failed it lasted more often, beyond what chance explains.
+    // Said only when the two likely ranges don't overlap: launches that failed it lasted more often, beyond chance.
     const wrong = both && f.lo > p.hi;
-    const part = (s, word) => (s && s.n ? `${word}: ${n(s.k)} of ${n(s.n)} (${pct(s.rate)})` : `${word}: none graded`);
-    const other = (c?.unread?.n ?? 0) + (c?.na?.n ?? 0);
-    return `<div class="rc-row"><div class="rc-name">${title}${wrong ? '<span class="grade wrong">backwards so far</span>' : ''}</div>
-          <div class="rc-track">${link}${dot(f, 'fail')}${dot(p, 'pass')}</div>
-          <p class="rc-say"><span class="k fail"></span>${part(f, 'Failed')} <span class="k pass"></span>${part(p, 'Passed')}${other ? ` <span class="rc-other">${n(other)} not read or didn't apply</span>` : ''}</p></div>`;
+    const val = (s, cls, word) => `<span class="cv ${cls}">${s?.n ? pct(s.rate) : '–'}<span class="vh"> ${word}${s?.n ? `, ${n(s.k)} of ${n(s.n)}` : ', none graded'}</span></span>`;
+    return `<div class="ck"><span class="ck-name">${title}${wrong ? ' <span class="grade wrong">backwards so far</span>' : ''}</span>
+          <span class="ck-track" aria-hidden="true">${link}${dot(f, 'fail')}${dot(p, 'pass')}</span>${val(f, 'fail', 'standing after failing it')}${val(p, 'pass', 'after passing it')}</div>`;
   }).join('\n');
 }
+// How they ended: one bar and its key.
+const ENDS = [['emptied', 'Pool emptied', 'var(--stop)'], ['pulled', 'Half pulled out', 'var(--s-early)'], ['dumped', 'Price down 80%+', 'var(--s-pool)'], ['delisted', 'Dropped from CoinGecko', 'var(--muted)'],
+  ['quiet', 'Gone quiet', 'var(--neutral-bar)'], ['unknown', 'Couldn\'t grade', 'var(--hair)'], ['standing', 'Still standing', 'var(--s-price)']];
 function endings(card) {
   const cl = card.all.classes ?? {}, g = card.all.graded || 0;
   if (!g) return '';
-  const parts = [['emptied', 'Pool emptied', 'var(--stop)'], ['pulled', 'Half the money pulled out', 'var(--s-early)'], ['unknown', 'Couldn\'t grade', 'var(--hair)'], ['dumped', 'Price down 80% or more', 'var(--s-pool)'], ['delisted', 'Dropped from CoinGecko', 'var(--muted)'], ['quiet', 'Gone quiet', 'var(--neutral-bar)'], ['standing', 'Still standing', 'var(--s-price)']]
-    .map(([k, label, color]) => ({ k, label, color, v: k === 'delisted' ? card.all.delisted ?? cl[k] ?? 0 : cl[k] ?? 0 })).filter((x) => x.v > 0);
-  const pulls = card.pulls;
-  const med = pulls?.minutes_to_first_pull?.median ?? pulls?.minutes_to_first_pull?.p50 ?? null;
-  const maker = pulls?.by_the_pool_maker;
-  return `<section class="figure">
-      <h3>How they ended</h3>
-      <p class="fsub">All ${n(g)} graded launches.</p>
-      <div class="funnel">${parts.map((x) => `<i style="flex:${x.v}; background:${x.color}" title="${x.label}: ${x.v}"></i>`).join('')}</div>
+  const parts = ENDS.map(([k, label, color]) => ({ label, color, v: k === 'delisted' ? card.all.delisted ?? cl[k] ?? 0 : cl[k] ?? 0 })).filter((x) => x.v > 0);
+  return `<section id="ended">
+      <div class="funnel" role="img" aria-label="${parts.map((x) => `${x.label}: ${x.v}`).join(', ')}">${parts.map((x) => `<i style="flex:${x.v}; background:${x.color}"></i>`).join('')}</div>
       <div class="funnel-key">${parts.map((x) => `<span><i style="background:${x.color}"></i>${x.label} <b>${n(x.v)}</b></span>`).join('')}</div>
-      ${pulls?.n ? `<p class="fignote big">In ${n(pulls.n)}, someone took out half or more of the money.${med !== null && pulls.timed ? ` Of the ${n(pulls.timed)} with a known time, half came within ${Math.ceil(med)} minutes.` : ''}${maker?.n ? (maker.k === maker.n ? ` The record shows the pool's creator did it in ${n(maker.k)}${pulls.n > maker.n ? `; for the other ${n(pulls.n - maker.n)} it can't tell who` : ''}.` : ` The pool's creator did it in ${n(maker.k)} of the ${n(maker.n)} that could be traced.`) : ''}</p>` : ''}
     </section>`;
 }
 function standardRows(card) {
@@ -430,67 +458,16 @@ function standardRows(card) {
       `<div class="std-row"><span>${esc(band.replace(/_/g, ' '))}</span><span class="r">${t.standing.n ? `${n(t.standing.k)} of ${n(t.standing.n)}` : 'none graded'}</span><span class="r">${t.standing.n ? pct(t.standing.rate) : ''}</span></div>`).join('');
     return rowsHtml ? `<div class="std"><h4>${title}</h4><div class="std-row hd"><span></span><span class="r">Still standing</span><span class="r"></span></div>${rowsHtml}</div>` : '';
   }).join('');
-  return blocks ? `      <div class="std-grid">${blocks}</div>
+  return blocks ? `      <h4 class="fold-h">Figures other tools show</h4>
+      <div class="std-grid">${blocks}</div>
       <p class="fignote">Scores and holder figures: ${CG}. Grading by Launch Replay.</p>` : '';
 }
+
 // The judge: a language model's call on launches still standing at day three, set beside a plain rule on the money,
-// and graded at day seven. Until a day-seven reading is in, it says so and claims nothing.
+// and graded at day seven. Until a day-seven reading is in, it shows the calls and claims nothing.
 const JUDGE_WORDS = { weak: 'Weak', unclear: 'Unclear', holding_up: 'Holding up' };
 const MODEL_NAMES = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-haiku-5-5': 'Claude Haiku 5.5', 'claude-opus-5-5': 'Claude Opus 5.5' };
-function judgeSection(t) {
-  if (!t) return '';
-  const line = (g) => ['weak', 'unclear', 'holding_up'].map((k) => `<div class="std-row"><span>${JUDGE_WORDS[k]}</span><span class="r">${n(g[k].n)}</span><span class="r">${g[k].graded ? `${n(g[k].standing)} of ${n(g[k].graded)}` : 'none graded'}</span></div>`).join('');
-  const graded = ['weak', 'unclear', 'holding_up'].reduce((s, k) => s + t.judge[k].graded, 0);
-  const rows = Array.isArray(t.rows) ? t.rows : [];
-  return `<section class="figure" id="judge">
-      <h3>The judge, at day three</h3>
-      <p class="fsub">A launch still standing at day three is read once more in full. A language model reads that record, three separate times, and says how it is likely to stand at day seven. ${n(t.n)} read so far, by ${t.models.map((m) => esc(MODEL_NAMES[m] ?? m)).join(' and ')}.</p>
-      <div class="std-grid two">
-        <div class="std"><h4>The judge</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${line(t.judge)}</div>
-        <div class="std"><h4>A plain rule: the money alone</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${line(t.rule)}</div>
-      </div>
-      ${rows.length ? `<details class="sub-fold"><summary>${rows.length < t.n ? `The latest ${n(rows.length)} calls` : `Every call so far (${n(rows.length)})`}</summary>
-      <div class="jlist">
-        <div class="jrow hd"><span>Launch</span><span>The judge</span><span>Plain rule</span><span>At day 7</span></div>
-${rows.map((r) => `        <a class="jrow" href="launch.html?p=${esc(r.p)}"><span class="tok">${avatar(r.n, r.i)}<span class="nm"><bdi>${esc(r.n)}</bdi></span></span><span><small class="lbl">The judge</small>${JUDGE_WORDS[r.call] ?? ''}</span><span><small class="lbl">Plain rule</small>${JUDGE_WORDS[r.rule] ?? 'Not read'}</span><span><small class="lbl">At day 7</small>${r.d7 ? esc(outcomeWords(r.d7).text) : 'Not yet'}</span></a>`).join('\n')}
-      </div></details>` : ''}
-      <p class="fignote">${graded ? `${n(graded)} of ${n(t.n)} have reached day seven. Read the counts before the shares.` : `None has reached day seven yet, so nothing here is graded. The first call was made ${when(t.first)}.`} The plain rule calls a launch holding up when the pool holds at least what it held at the first look, and weak when it holds under half. The judge has to beat it to be worth anything. "Holding up" needs two of the three reads and no "weak" among them. Not financial advice.</p>
-    </section>`;
-}
-// ---------- page 3: the report card, as a summary. One screen says what the record shows: the answer, four figures,
-// and every reading in one table. What used to be a section each (one per reading, the other tools' figures, the list
-// of graded launches) is one table or sits folded under its heading. A definition is given once.
-const HORIZON_COL = { h1: '1 hour', h6: '6 hours', h24: '1 day', d3: '3 days', d7: '7 days' };
-const HORIZON_AT = { h1: 'at one hour', h6: 'at six hours', h24: 'at a day', d3: 'at three days', d7: 'at seven days' };
-// One share in the table: the share, a small bar, the range it likely lies in (the thin line), and its count. With
-// `ranges` the range is printed too; without, it is there for screen readers only.
-const range = (s) => `likely ${(s.lo * 100).toFixed(0)}–${pct(s.hi)}`;
-const mxCell = (t, cls, col, ranges = false) => {
-  const s = t?.standing;
-  if (!t || !t.n) return `<td role="cell" data-h="${col}"><span class="mx-none">none</span></td>`;
-  if (!s || !s.n) return `<td role="cell" data-h="${col}"><span class="mx-none">not graded yet</span></td>`;
-  return `<td role="cell" data-h="${col}"><b class="mx-v">${pct(s.rate)}</b><span class="mx-bar" aria-hidden="true"><i class="${cls}" style="width:${Math.max(1.5, s.rate * 100).toFixed(1)}%"></i><u style="left:${(s.lo * 100).toFixed(1)}%; width:${Math.max(1, (s.hi - s.lo) * 100).toFixed(1)}%"></u></span><span class="mx-n">${n(s.k)} of ${n(s.n)}${ranges ? `<span class="mx-r">${range(s)}</span>` : `<span class="vh">, ${range(s)}</span>`}</span></td>`;
-};
-// The roles are said outright: the phone layout turns the table's rows into grids, and some browsers then stop
-// reading it as a table.
-const mxTable = (cols, rows, foot = '', ranges = false) => `<table class="mx" role="table" style="--cols:${Math.max(1, cols.length)}">
-        <thead role="rowgroup"><tr role="row"><td role="cell"></td>${cols.map((h) => `<th role="columnheader" scope="col">${HORIZON_COL[h]}</th>`).join('')}</tr></thead>
-        <tbody role="rowgroup">
-${rows.map(([label, cls, cell]) => `          <tr role="row"${cls === 'all' ? ' class="mx-all"' : ''}><th role="rowheader" scope="row">${label}</th>${cols.map((h) => mxCell(cell(h), cls, HORIZON_COL[h], ranges)).join('')}</tr>`).join('\n')}
-        </tbody>${foot}
-      </table>`;
-// A section whose body is folded away. Its heading stays a heading, outside the control that opens it.
-const fold = (title, sub, body, id = '', open = 'Show') => `<section class="figure fold"${id ? ` id="${id}"` : ''}>
-      <div class="fold-head"><div><h3>${title}</h3><p class="fsub">${sub}</p></div></div>
-      <details>
-        <summary>${open}</summary>
-        <div class="fold-body">
-${body}
-        </div>
-      </details>
-    </section>`;
-const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0] ?? '');
-
+const KINDS = ['weak', 'unclear', 'holding_up'];
 export function reportPage({ card, newest, others, recent, ctx, judge = null }) {
   if (!card) return `  <main class="view"><div class="sec-head"><h2>Report card</h2><p class="what">Nothing graded yet. The first grades come an hour after a launch.</p></div></main>`;
   const limit = ctx.cfg.screener.earlyBuyersMaxShare;
@@ -498,116 +475,106 @@ export function reportPage({ card, newest, others, recent, ctx, judge = null }) 
   const later = hs.filter((h) => !card.horizons[h].all.graded).map((h) => HORIZON_WORDS[h].replace(' later', ''));
   const main = card.horizons.h1?.all.graded ? card.horizons.h1 : card.horizons[graded[0] ?? hs[0]];
   const mainH = main.horizon;
+  const firm = (s) => s?.n >= 30;
+  // The page speaks of one reading: six hours when both groups have 30 or more graded there, else the first reading.
+  const fl6 = card.horizons.h6?.by_result?.flagged?.standing, ps6 = card.horizons.h6?.by_result?.passed?.standing;
+  const H = firm(fl6) && firm(ps6) ? 'h6' : mainH, hc = card.horizons[H];
+  const within = { h1: 'within an hour', h6: 'within 6 hours', h24: 'within a day', d3: 'within 3 days', d7: 'within 7 days' }[H];
+  const fl = hc.by_result?.flagged?.standing, ps = hc.by_result?.passed?.standing;
+  const died = (s) => ({ k: s.n - s.k, n: s.n, rate: 1 - s.rate });
 
-  // ---- the answer. "Yes" or "no" only when the two ranges don't overlap at the first graded reading; otherwise it
-  // is too early. When every launch that passed came off a launchpad sale, flagged against passed over all launches
-  // compares two kinds of pool: most flagged launches are pools a wallet made itself. Then the answer is taken among
-  // launchpad launches alone, and the page says so.
-  const fl = main.by_result?.flagged?.standing, ps = main.by_result?.passed?.standing;
-  const lp = main.launchpad, sameKind = !!(lp?.flagged?.n && lp?.passed?.n && main.by_result?.passed?.n === lp.passed_n);
-  const [af, ap] = sameKind ? [lp.flagged, lp.passed] : [fl, ps];
-  // The two sides at one reading. No reading is picked for looking best: every one with 30 or more on both sides is shown.
-  const sides = (h) => { const c = card.horizons[h]; return sameKind ? [c.launchpad?.flagged ?? null, c.launchpad?.passed ?? null] : [c.by_result?.flagged?.standing ?? null, c.by_result?.passed?.standing ?? null]; };
-  const cmpCols = graded.filter((h) => { const [a, b] = sides(h); return h === mainH || (a?.n >= 30 && b?.n >= 30); });
-  // A gap is "beyond chance" when the two likely ranges don't overlap. That is a strict test: an overlap doesn't
-  // mean there is no gap, only that this record can't show one yet.
-  const gap = (h) => { const [a, b] = sides(h); return !a?.n || !b?.n ? null : b.lo > a.hi ? 'clear' : b.hi < a.lo ? 'backwards' : 'close'; };
-  const GAP = { clear: 'Yes', close: 'Not yet', backwards: 'Yes, the wrong way' };
-  const at = (hs2) => list(hs2.map((h) => HORIZON_AT[h]));
-  const cap1 = (s) => s.replace(/^./, (c) => c.toUpperCase());
-  const rate = (h, i) => sides(h)[i]?.rate ?? null;
-  const ahead = cmpCols.filter((h) => gap(h) && rate(h, 1) > rate(h, 0)), behind = cmpCols.filter((h) => gap(h) && rate(h, 1) <= rate(h, 0));
-  const clear = cmpCols.filter((h) => gap(h) === 'clear'), back = cmpCols.filter((h) => gap(h) === 'backwards'), close = cmpCols.filter((h) => gap(h) === 'close');
-  // Each reading is said as it is: where launches that passed lasted more often, where less, and which gaps are beyond chance.
-  const every = cmpCols.length > 1 ? 'at every reading shown' : 'at the one reading so far';
-  const gist = !cmpCols.length ? '' : [
-    ahead.length && behind.length ? `Launches that passed every check were still standing more often ${at(ahead)}, and less often ${at(behind)}.`
-      : ahead.length ? `Launches that passed every check were still standing more often ${ahead.length === cmpCols.length ? every : at(ahead)}.`
-      : behind.length ? `Launches that passed every check were still standing less often ${behind.length === cmpCols.length ? every : at(behind)}.` : '',
-    clear.length || back.length ? `The gap ${at([...clear, ...back])} is bigger than chance alone would give${back.length ? `, and ${at(back)} it goes the wrong way` : ''}.${close.length ? ` ${cap1(at(close))} it isn't, yet.` : ''}`
-      : close.length ? `${close.length > 1 ? 'None of the gaps is' : 'The gap isn\'t'} bigger than chance alone would give, yet.` : '',
-  ].filter(Boolean).join(' ');
-  const asStanding = (s) => (s ? { n: s.n, standing: s } : null);
-  // The verdict is taken at the first reading, the one with the most launches graded, and it says so.
-  const answer = fl?.n && ps?.n ? `<section class="figure answer">
-      <p class="say">Does the screening work? ${cap1(HORIZON_AT[mainH])}, ${ap.lo > af.hi ? 'so far, yes.' : ap.hi < af.lo ? 'so far, no.' : 'too early to say.'}</p>
-      <p class="lede">${gist}${ps.n < 30 ? ` Only ${n(ps.n)} launch${ps.n === 1 ? '' : 'es'} passed so far, too few to trust yet.` : ''}</p>
-      <h4 class="mx-cap">Still standing${sameKind ? ', among launches that came off a launchpad sale' : ''}</h4>
-      ${mxTable(cmpCols, [[CALLS.flagged, 'stop', (h) => asStanding(sides(h)[0])], [CALLS.passed, 'ok', (h) => asStanding(sides(h)[1])]],
-    `\n        <tfoot role="rowgroup"><tr role="row"><th role="rowheader" scope="row">Gap beyond chance?</th>${cmpCols.map((h) => `<td role="cell" data-h="${HORIZON_COL[h]}"><span class="gap ${gap(h) ?? 'none'}">${GAP[gap(h)] ?? 'Can\'t tell'}</span></td>`).join('')}</tr></tfoot>`, true)}
-      <p class="fignote">"Likely" is the range each share probably lies in, drawn as the thin line under its bar. When the two lines don't overlap, the gap is bigger than chance alone would give.</p>
-      ${sameKind ? `<details class="why"><summary>Why launchpad launches only?</summary>
-        <p>Every launch that passed every check came off a launchpad sale, so it's set against flagged launches that did too. Over all launches it's ${pct(fl.rate)} of flagged (${n(fl.k)} of ${n(fl.n)}) against ${pct(ps.rate)} of passed ${HORIZON_AT[mainH]}. Most of that gap is the kind of pool: most flagged launches are pools a wallet made itself, and nearly all of those die.</p>
-      </details>` : ''}
-    </section>` : '';
-
-  // ---- four figures
-  // A share on a tile needs 30 launches behind it, like every other comparison on the page.
-  const all = (h) => card.horizons[h]?.all?.standing ?? null;
-  const firm = (h) => all(h)?.n >= 30;
-  const lastH = [...graded].reverse().find((h) => h !== 'h6' && h !== mainH && firm(h)) ?? null;
+  // ---- three numbers
   const pulls = main.pulls, med = pulls?.minutes_to_first_pull?.median ?? pulls?.minutes_to_first_pull?.p50 ?? null;
-  const tile = (label, value, sub) => `<div class="tile"><span class="tl">${label}</span><b>${value}</b><span class="ts">${sub}</span></div>`;
-  const tiles = !graded.length ? [] : [
-    tile('Launches graded', n(main.all.graded), `${HORIZON_SHORT[mainH]}, on checks ${esc(card.version)}`),
-    firm('h6') && mainH !== 'h6' ? tile('Still standing after 6 hours', pct(all('h6').rate), `${n(all('h6').k)} of ${n(all('h6').n)}`) : '',
-    lastH ? tile(`Still standing ${HORIZON_SHORT[lastH]}`, pct(all(lastH).rate), `${n(all(lastH).k)} of ${n(all(lastH).n)}`) : '',
-    pulls?.n && med !== null && pulls.timed ? tile('Half of the money pulls came within', `${Math.ceil(med)} min`, `of the ${n(pulls.timed)} with a known time, ${HORIZON_SHORT[mainH]}`) : '',
+  const tile = (label, value, sub, cls = '') => `<div class="tile ${cls}"><span class="tl">${label}</span><b>${value}</b><span class="ts">${sub}</span></div>`;
+  const tiles = [
+    fl?.n ? tile(`Flagged launches that died ${within}`, pct(died(fl).rate), `${n(died(fl).k)} of ${n(fl.n)}`, 'stop') : '',
+    ps?.n ? tile(`Launches with no red flags that died ${within}`, pct(died(ps).rate), `${n(died(ps).k)} of ${n(ps.n)}${firm(ps) ? '' : ', too few to go on yet'}`, 'ok') : '',
+    pulls?.n && med !== null && pulls.timed ? tile('Half of all money pulls came within', `${Math.ceil(med)} min`, `of the pool opening, across ${n(pulls.timed)} timed pulls`) : '',
   ].filter(Boolean);
 
-  // ---- every reading in one table
+  // ---- each flag: how many of the launches it caught died. Only flags with 30 or more caught and graded.
+  const rows = Object.entries(CHECK_SHORT).map(([key, title]) => ({ title, s: hc.checks?.[key]?.fail?.standing })).filter((r) => firm(r.s))
+    .map((r) => ({ ...r, d: died(r.s) })).sort((a, b) => b.d.rate - a.d.rate);
+  const bar = (title, d, cls) => `<div class="fg ${cls}"><span class="fg-name">${title}</span><span class="fg-bar" aria-hidden="true"><i style="width:${(d.rate * 100).toFixed(1)}%"></i></span><span class="fg-v"><b>${pct(d.rate)}</b><span class="fg-n">${n(d.k)} of ${n(d.n)}</span></span></div>`;
+  const flags = rows.length ? `<section class="figure" id="flags">
+      <h3>When a flag shows up</h3>
+      <p class="fsub">How many of those launches died ${within}.</p>
+      <div class="fg-list">
+${rows.map((r) => `        ${bar(r.title, r.d, 'stop')}`).join('\n')}
+        ${ps?.n ? bar('No red flags at all', died(ps), 'ok') : ''}
+      </div>
+    </section>` : '';
+
+  // ---- the judge, in a line; its calls folded
+  const jGraded = judge ? KINDS.reduce((s, k) => s + judge.judge[k].graded, 0) : 0;
+  const jRows = Array.isArray(judge?.rows) ? judge.rows : [];
+  const jLine = (g) => KINDS.map((k) => `<div class="std-row"><span>${JUDGE_WORDS[k]}</span><span class="r">${n(g[k].n)}</span><span class="r">${g[k].graded ? `${n(g[k].standing)} of ${n(g[k].graded)}` : 'none yet'}</span></div>`).join('');
+  const jTables = judge ? `<div class="std-grid two">
+        <div class="std"><h4>The judge</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${jLine(judge.judge)}</div>
+        <div class="std"><h4>Money alone</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${jLine(judge.rule)}</div>
+      </div>` : '';
+  const jList = jRows.length ? `<details class="sub-fold"><summary>${jRows.length < judge.n ? `The latest ${n(jRows.length)} calls` : `Every call so far (${n(jRows.length)})`}</summary>
+      <div class="jlist">
+        <div class="jrow hd"><span>Launch</span><span>The judge</span><span>Money alone</span><span>At day 7</span></div>
+${jRows.map((r) => `        <a class="jrow" href="launch.html?p=${esc(r.p)}"><span class="tok">${avatar(r.n, r.i)}<span class="nm"><bdi>${esc(r.n)}</bdi></span></span><span><small class="lbl">The judge</small>${JUDGE_WORDS[r.call] ?? ''}</span><span><small class="lbl">Money alone</small>${JUDGE_WORDS[r.rule] ?? 'Not read'}</span><span><small class="lbl">At day 7</small>${r.d7 ? esc(outcomeWords(r.d7).text) : 'Not yet'}</span></a>`).join('\n')}
+      </div></details>` : '';
+  const judgeCard = judge ? `<section class="figure" id="judge">
+      <h3>The AI judge</h3>
+      <p class="fsub">${judge.models.map((m) => esc(MODEL_NAMES[m] ?? m)).join(' and ')} read ${n(judge.n)} launches that lasted 3 days and said how each will stand at day 7. ${jGraded ? `${n(jGraded)} ${jGraded === 1 ? "has" : "have"} reached day 7.` : 'None has reached day 7 yet.'}</p>
+      ${jGraded ? jTables : `<div class="jcount">${KINDS.map((k) => `<span><b>${n(judge.judge[k].n)}</b> ${JUDGE_WORDS[k].toLowerCase()}</span>`).join('')}</div>`}
+      ${jList}
+    </section>` : '';
+
+  // ---- everything said about the figures, and every figure, folded
   const noGrade = graded.filter((h) => card.horizons[h].all.unknown).map((h) => `${n(card.horizons[h].all.unknown)} ${HORIZON_AT[h]}`);
   const tooLate = graded.filter((h) => card.horizons[h].all.missed).map((h) => `${n(card.horizons[h].all.missed)} ${HORIZON_AT[h]}`);
   const lateN = Math.max(0, ...graded.map((h) => card.horizons[h].left_out?.late_first_looks?.n ?? 0));
   const right = graded.filter((h) => card.horizons[h].set_right), rightN = right.reduce((s, h) => s + card.horizons[h].set_right, 0);
+  const maker = pulls?.by_the_pool_maker;
+  const lp = hc.launchpad, lpF = lp?.flagged, lpP = lp?.passed;
   const notes = [
     noGrade.length ? `Couldn't be graded: ${list(noGrade)}.` : '',
     tooLate.length ? `Read too late to count: ${list(tooLate)}.` : '',
     lateN ? `${n(lateN)} launch${lateN === 1 ? ' reached late isn\'t' : 'es reached late aren\'t'} counted.` : '',
     later.length ? `No grades yet for ${later.length > 1 ? `${later.slice(0, -1).join(', ')} or ${later[later.length - 1]}` : later[0]}.` : '',
-    rightN ? `${n(rightN)} grade${rightN === 1 ? ' was' : 's were'} set right from Launch Replay's own Solana reads${right.length > 1 ? ` (${list(right.map((h) => `${n(card.horizons[h].set_right)} ${HORIZON_AT[h]}`))})` : ''}: the money had already left the pool, and CoinGecko's figure for it hadn't moved.` : '',
+    rightN ? `${n(rightN)} grade${rightN === 1 ? ' was' : 's were'} set right from Launch Replay's own Solana reads: the money had already left the pool, and CoinGecko's figure for it hadn't moved.` : '',
   ].filter(Boolean);
-  const standing = !graded.length ? '<p class="lede">Nothing these checks looked at is old enough to grade yet. The first grades come an hour after a launch.</p>' : `<section class="figure" id="standing">
-      <h3>Still standing, reading by reading</h3>
-      <p class="fsub">Every launch is read again after its pool opens. This is the share still standing at each reading, by what the first look said.</p>
+  const how = `      <p><b>Flagged</b> means at least one check failed about two minutes after the pool opened. <b>No red flags</b> means every check passed. A launch where a check couldn't be read is in neither group.</p>
+      <p><b>Died</b> means it was no longer still standing. <b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These thresholds were set before anything was graded and haven't changed.</p>
+      ${lpF?.n && lpP?.n ? `<p><b>Like for like.</b> Most flagged launches are pools one wallet can empty, and nearly all of those die. Every launch with no red flags came off a launchpad sale. Among launchpad launches only, ${pct(1 - lpF.rate)} of flagged ones died ${within} (${n(lpF.n - lpF.k)} of ${n(lpF.n)}), against ${pct(1 - lpP.rate)} with no red flags. ${lpP.lo > lpF.hi ? 'That gap is bigger than chance alone would give.' : 'That gap could still be chance.'}</p>` : ''}
+      ${pulls?.n ? `<p><b>Money pulls.</b> Someone took out half or more of the money in ${n(pulls.n)} of the ${n(main.all.graded)} launches graded ${HORIZON_AT[mainH]}.${med !== null && pulls.timed ? ` Of the ${n(pulls.timed)} with a known time, half came within ${Math.ceil(med)} minutes.` : ''}${maker?.n ? (maker.k === maker.n ? ` The pool's creator did it in ${n(maker.k)}${pulls.n > maker.n ? `; for the other ${n(pulls.n - maker.n)} the record can't tell who` : ''}.` : ` The pool's creator did it in ${n(maker.k)} of the ${n(maker.n)} that could be traced.`) : ''}</p>` : ''}
+      ${judge ? `<p><b>The AI judge</b> reads the full record of a launch still standing at day 3, three separate times. "Holding up" needs two of the three reads and no "weak". It's set against a plain rule on the money alone: holding up when the pool holds at least what it held at the first look, weak when it holds under half. The judge has to beat that rule to be worth anything. It counts launches from every version of the checks. Not financial advice.</p>` : ''}
+      ${notes.length ? `<p>${notes.join(' ')}</p>` : ''}
+      <p>Checks ${esc(card.version)}: ${n(card.looks)} launches, ${when(card.from)} to ${when(card.to)}.${newest && newest !== card ? ` Checks ${esc(newest.version)} are newer, but nothing they looked at is old enough to grade.` : ''}${others.length ? ` Other versions: ${others.map((o) => `<a href="${esc(o.file)}">${esc(o.version)}</a> (${n(o.graded)} graded)`).join(', ')}.` : ''}</p>`;
+  const numbers = !graded.length ? '' : `      <h4 class="fold-h">Still standing, by first reading</h4>
+      <div id="standing">
       ${mxTable(graded, [[CALLS.flagged, 'stop', (h) => card.horizons[h].by_result?.flagged], [CALLS.unknown, 'unk', (h) => card.horizons[h].by_result?.unknown],
     [CALLS.passed, 'ok', (h) => card.horizons[h].by_result?.passed], ['All launches', 'all', (h) => card.horizons[h].all]],
-    `
-        <tfoot role="rowgroup"><tr role="row"><th role="rowheader" scope="row">Too new to grade yet</th>${graded.map((h) => `<td role="cell" data-h="${HORIZON_COL[h]}"><span class="mx-n">${n(card.horizons[h].all.waiting ?? 0)}</span></td>`).join('')}</tr></tfoot>`)}
-      <p class="fignote"><b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These thresholds were set before anything was graded and haven't changed.</p>
-      ${notes.length ? `<p class="fignote">${notes.join(' ')}</p>` : ''}
-    </section>`;
-
-  const checks = !graded.length ? '' : `<section class="figure" id="checks">
-      <h3>Check by check, ${HORIZON_WORDS[mainH]}</h3>
-      <p class="fsub">Share still standing after failing each check (square) and after passing it (dot). If a check works, the square sits left of the dot.</p>
-      <div class="rc">
-${checkRows(main)}
-        <div class="rc-axis"><span>0% standing</span><span style="left:50%">50%</span><span style="left:100%">100%</span></div>
+    `\n        <tfoot role="rowgroup"><tr role="row"><th role="rowheader" scope="row">Too new to grade yet</th>${graded.map((h) => `<td role="cell" data-h="${HORIZON_COL[h]}"><span class="mx-n">${n(card.horizons[h].all.waiting ?? 0)}</span></td>`).join('')}</tr></tfoot>`)}
       </div>
-      <p class="fignote">A launch can fail several checks. Where counts are small, read the counts first.</p>
-    </section>`;
-  const tools = standardRows(main);
-  return `  <main class="view">
+      <h4 class="fold-h">How they ended, ${HORIZON_WORDS[mainH]}</h4>
+${endings(main)}
+      <h4 class="fold-h">Each check, failed against passed, ${HORIZON_WORDS[mainH]}</h4>
+      <div class="sv-key"><span><i class="stop sq"></i>failed it</span><span><i class="ok"></i>passed it</span><span class="sv-what">share still standing</span></div>
+      <div class="ck-list">
+${checkRows(main)}
+      </div>
+${standardRows(main)}`;
+  return `  <main class="view report">
     <div class="sec-head">
       <h2>Report card</h2>
-      <p class="what">Every launch gets graded on what happened next. Dead ones count. So do the misses.</p>
-      <p class="fresh"><span class="live">Updated ${when(ctx.exported_at)}</span><span>Checks <b>${esc(card.version)}</b> · ${n(card.looks)} launches · ${when(card.from)} to ${when(card.to)}</span></p>
-      ${newest && newest !== card ? `<p class="caveat">Checks ${esc(newest.version)} are newer, but nothing they looked at is old enough to grade.</p>` : ''}
+      <p class="what">What happened to ${n(card.looks)} new launches after their first check.</p>
+      <p class="fresh"><span class="live">Updated ${when(ctx.exported_at)}</span></p>
     </div>
-    ${answer}
-    ${tiles.length ? `<div class="tiles">${tiles.join('')}</div>` : ''}
-    ${standing}
-    <div class="duo">
-    ${endings(main)}
-    ${checks}
-    </div>
-    ${judgeSection(judge)}
-    ${tools ? fold('Numbers other tools show', 'The same grading, for figures you\'ll see elsewhere.', tools, 'tools', 'Show the tables') : ''}
-    ${recent.length ? fold('Latest graded launches', 'The call at launch, and what happened.', `      <div class="board flat"><div id="graded-rows">
+    ${tiles.length ? `<div class="tiles three">${tiles.join('')}</div>
+    <p class="define"><b>Flagged:</b> a check failed at launch. <b>Died:</b> most of the money left, the price fell 80% or more, or trading slowed to under five trades an hour.</p>` : '<p class="lede">Nothing these checks looked at is old enough to grade yet. The first grades come an hour after a launch.</p>'}
+    ${flags}
+    ${judgeCard}
+    ${fold('How this is graded', how, 'how', 'Read')}
+    ${numbers ? fold('All the numbers', numbers, 'numbers', 'Show') : ''}
+    ${recent.length ? fold('Latest graded launches', `      <div class="board flat"><div id="graded-rows">
 ${recent.map((r) => launchRow(r, limit)).join('\n')}
-      </div></div>`, 'graded', `Show the newest ${n(recent.length)}`) : ''}
-    ${others.length ? `<p class="fresh versions">Other versions of the checks: ${others.map((o) => `<a href="${esc(o.file)}">${esc(o.version)}</a> (${n(o.graded)} graded)`).join(', ')}</p>` : ''}
+      </div></div>`, 'graded', `Show ${n(recent.length)}`) : ''}
   </main>`;
 }
 

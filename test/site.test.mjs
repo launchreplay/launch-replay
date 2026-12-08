@@ -250,20 +250,23 @@ test('the site builds from a store, counts what is there, and never prints a hol
 
     // the report card counts the two graded launches and leaves the third as waiting
     const card = readFileSync(join(out, 'report-card.html'), 'utf8');
-    const standing = plain(card.split('id="standing"')[1].split('</section>')[0]);
-    assert.match(standing, /Flagged 0% 0 of 1/); // screened out
-    assert.match(standing, /No red flags 100% 1 of 1/); // passed
-    assert.match(standing, /All launches 50% 1 of 2 Too new to grade yet 6/); // all of them, and the ones still waiting
-    // the range each share likely lies in is there for a screen reader in the main table, and printed in the answer's
-    assert.match(card.split('id="standing"')[1], /1 of 2<span class="vh">, likely \d+–\d+%<\/span>/);
-    assert.match(plain(card.split('class="figure answer"')[1].split('</section>')[0]), /Flagged 0% 0 of 1 likely 0–\d+%/);
-    // the verdict says which reading it is taken at
-    assert.ok(plain(card).includes('Does the screening work? At one hour, too early to say.'));
-    // one launch passed: the answer says it is too few, in words that agree with the count
-    assert.ok(plain(card).includes('Only 1 launch passed so far, too few to trust yet.'));
-    // the page is a summary: one table for every reading, nothing said twice, and the long lists folded
+    // the full table, folded under "All the numbers": every group at every reading, with its count and likely range
+    const standing = plain(card.split('id="standing"')[1].split('</table>')[0]);
+    assert.match(standing, /Flagged 0% 0 of 1 likely 0–\d+%/); // screened out
+    assert.match(standing, /No red flags 100% 1 of 1 likely \d+–100%/); // passed
+    assert.match(standing, /All launches 50% 1 of 2 likely \d+–\d+% Too new to grade yet 6/); // all of them, and the ones still waiting
+    // Three numbers lead the page. Only the hour is graded, so they speak of the hour, and one launch is too few to go on.
+    const tiles = plain(card.split('<div class="tiles three">')[1].split('</div>\n')[0]);
+    assert.ok(tiles.startsWith('Flagged launches that died within an hour 100% 1 of 1 Launches with no red flags that died within an hour 0% 0 of 1, too few to go on yet'), tiles);
+    // the two words the numbers rest on are said under them
+    assert.ok(plain(card).includes('Flagged: a check failed at launch. Died: most of the money left'));
+    // a flag with under 30 launches caught gets no bar
+    assert.ok(!card.includes('id="flags"'));
+    // the page is a dashboard: the main view has few words, every definition is said once, in the folded panel
+    const shown = plain(card.split('<main')[1].split('id="how"')[0]);
+    assert.ok(shown.split(' ').length < 260, `${shown.split(' ').length} words before the folds`);
     assert.equal(card.split('<b>Still standing:</b>').length, 2);
-    assert.ok(!/<p class="fignote"> /.test(card));
+    assert.ok(card.split('id="how"')[1].includes('<b>Still standing:</b>'));
 
     // one file per launch, and the hostile name is plain data in it
     const one = JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolPassedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8'));
@@ -541,7 +544,7 @@ test('a grade that CoinGecko\'s stale pool figure got wrong is set right from th
     assert.equal(file('PoolKeptAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA').watch, null); // never watched
     // the report card counts them as they are, and says two grades were set right
     const card = readFileSync(join(out, 'report-card.html'), 'utf8');
-    assert.match(plain(card.split('id="standing"')[1].split('</section>')[0]), /All launches 25% 1 of 4/);
+    assert.match(plain(card.split('id="standing"')[1].split('</table>')[0]), /All launches 25% 1 of 4/);
     assert.match(card, /2 grades were set right from Launch Replay.s own Solana reads: the money had already left the pool/);
     // the feed carries the watch's own reading: a minute, or null while the money is there, and nothing for a pool never watched
     const feed = JSON.parse(readFileSync(join(out, 'feed.json'), 'utf8')).calls;
@@ -636,17 +639,17 @@ test('a judge card shows on its launch and on the report card, with the model\'s
     assert.ok(dPage.text.includes("The three reads didn't agree, so there are no reasons to show.") && dPage.text.includes('Graded at day seven.') && !dPage.text.includes('At day seven:'), dPage.text.slice(0, 600));
     // the report card counts the calls, grades only what has reached day seven, and sets the plain rule beside the judge
     const report = readFileSync(join(out, 'report-card.html'), 'utf8').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-    assert.ok(report.includes('The judge, at day three') && report.includes('3 read so far, by Claude Sonnet 5.5.'));
-    assert.match(report, /The judge Calls Standing at day 7 Weak 1 none graded Unclear 1 none graded Holding up 1 1 of 1/);
-    assert.match(report, /A plain rule: the money alone Calls Standing at day 7 Weak 0 none graded Unclear 2 1 of 1 Holding up 1 none graded/);
-    assert.ok(report.includes('1 of 3 have reached day seven.'));
+    assert.ok(report.includes('The AI judge Claude Sonnet 5.5 read 3 launches that lasted 3 days and said how each will stand at day 7. 1 has reached day 7.'));
+    assert.match(report, /The judge Calls Standing at day 7 Weak 1 none yet Unclear 1 none yet Holding up 1 1 of 1/);
+    assert.match(report, /Money alone Calls Standing at day 7 Weak 0 none yet Unclear 2 1 of 1 Holding up 1 none yet/);
+    assert.ok(!report.includes('have reached day 7') && !report.includes('Nothing is graded yet'));
     // each call is listed with its launch, the plain rule beside it, and the day-seven reading once there is one
     assert.ok(report.includes('Every call so far'));
     const rawReport = readFileSync(join(out, 'report-card.html'), 'utf8');
     const jrow = (pool) => rawReport.split(`<a class="jrow" href="launch.html?p=${pool}">`)[1].split('</a>')[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-    assert.match(jrow(A), /JUDGED The judge Weak Plain rule Holding up At day 7 Not yet/);
-    assert.match(jrow(B), /LASTED The judge Holding up Plain rule Unclear At day 7 90% of its money left/);
-    assert.match(jrow(D), /UNREAD The judge Unclear Plain rule Unclear At day 7 Not yet/);
+    assert.match(jrow(A), /JUDGED The judge Weak Money alone Holding up At day 7 Not yet/);
+    assert.match(jrow(B), /LASTED The judge Holding up Money alone Unclear At day 7 90% of its money left/);
+    assert.match(jrow(D), /UNREAD The judge Unclear Money alone Unclear At day 7 Not yet/);
     assert.ok(!rawReport.includes(`launch.html?p=${C}"><span class="tok"><span class="av">H</span><span class="nm"><bdi>HINDSIGHT`) && !rawReport.split('class="jlist"')[1].split('</section>')[0].includes('HINDSIGHT'));
     // without a cards store the site says nothing about a judge
     const bare = join(dir, 'bare');
