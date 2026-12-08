@@ -738,3 +738,39 @@ a.jrow:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; borde
 .tl-pt.flag { top: 50%; bottom: auto; flex-direction: column; transform: translateX(-50%); }
 .tl-pt.flag::before { order: 0; margin: -10.5px 0 0; }
 .tl-pt.flag b { order: 0; margin-top: 8px; } .tl-pt.flag small { order: 0; }
+
+/* ---------- the landing's story as a deck of cards. Stacked down the page by default; with the script ("on") the
+   stage stays on screen and one card shows at a time, the old one leaving upward as the new one comes in. */
+.story .deck .deck-stage { display: grid; gap: 20px; }
+.story .scene { display: block; min-height: 0; max-width: 640px; width: 100%; margin: 0 auto; padding: 30px 28px; background: var(--surface); border: 0; border-radius: 26px; box-shadow: 0 1px 0 var(--hair), 0 24px 60px -30px rgba(0, 0, 0, 0.45); }
+.story .scene .sc-vis { margin-top: 24px; }
+.story .scene h1, .story .scene h2 { font-size: clamp(28px, 3.6vw, 40px); max-width: none; }
+.story #s-count .count { font-size: clamp(60px, 9vw, 104px); }
+.story .scene .sc-sub { font-size: 17px; }
+.story .dots { max-width: 320px; margin: 0 auto; }
+.story .eg { margin-top: 14px; font-size: 15px; color: var(--ink-2); line-height: 1.45; }
+.story .eg a { font-weight: 600; color: var(--ink); }
+.story .scene.end .ways { margin-top: 22px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.story .scene.end .way { background: var(--surface-2); padding: 14px 16px; }
+.story .scene.end .way b { font-size: 17px; } .story .scene.end .way span { font-size: 13.5px; }
+.deck-dots { display: none; }
+.deck.on { position: relative; height: calc(var(--n) * 80svh + 20svh); }
+.deck.on .deck-stage { position: sticky; top: 0; height: 100svh; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); align-items: center; justify-items: center; gap: 0; }
+.deck.on .scene { grid-area: 1 / 1; max-height: 92svh; overflow: hidden; opacity: 0; transform: translateY(64px) scale(0.96); pointer-events: none; visibility: hidden;
+  transition: opacity 0.45s ease, transform 0.6s var(--ease), visibility 0s linear 0.6s; }
+.deck.on .scene.past { transform: translateY(-64px) scale(0.92); }
+.deck.on .scene.now { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition: opacity 0.5s ease 0.12s, transform 0.65s var(--ease) 0.12s, visibility 0s; }
+.deck.on .deck-dots { display: flex; flex-direction: column; gap: 9px; position: absolute; right: 2px; top: 50%; transform: translateY(-50%); z-index: 2; }
+.deck-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--hair); transition: background 0.3s, transform 0.3s; }
+.deck-dots i.on { background: var(--ink-2); transform: scale(1.35); }
+@media (max-width: 860px) {
+  .story .scene { padding: 24px 20px; border-radius: 22px; }
+  .story .scene h1, .story .scene h2 { font-size: clamp(26px, 7.4vw, 34px); }
+  .story .scene .sc-sub { font-size: 16px; margin-top: 12px; }
+  .story .scene .sc-vis { margin-top: 18px; }
+  .story .dots { max-width: 250px; gap: 5px; }
+  .story .mbars { height: 140px; }
+  .story .scene.end .ways { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .deck.on .deck-dots { right: -10px; gap: 7px; } .deck-dots i { width: 6px; height: 6px; }
+}
+.story .scene { box-sizing: border-box; }

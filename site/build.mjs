@@ -540,7 +540,7 @@ if (SINGLE) {
   writeFileSync(join(out, 'feed.json'), JSON.stringify(feed));
   const css = ['style.css', 'site.css'].map((f) => readFileSync(join(here, 'assets', f), 'utf8')).join('\n');
   const js = ['card.js', 'app.js'].map((f) => readFileSync(join(here, 'assets', f), 'utf8')).join('\n').replace(/<\/script/gi, '<\\/script');
-  const hide = (html, id) => html.replace('<main class="view"', `<main class="view" id="${id}" hidden`);
+  const hide = (html, id) => html.replace(/<main class="view([^"]*)"/, `<main class="view$1" id="${id}" hidden`);
   const body = [home, boardHtml.replace('<main class="view" id="board-page"', '<main class="view" id="board-page" hidden'), hide(mainCard ? cardBody(mainCard) : reportPage({ card: null, others: [], recent: [], ctx }), 'report'), launchShell().replace('<main class="view" id="launch"', '<main class="view" id="launch" hidden'), judgeHtml.replace('<main class="view" id="judge-page"', '<main class="view" id="judge-page" hidden'), agentsPage({ feed, ctx }).replace('<main class="view" id="agents"', '<main class="view" id="agents" hidden')].join('\n');
   writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: the record on new Solana tokens', ctx, body, single: { css, js } }));
   console.log(`  one-page preview: ${Object.keys(launches).length} launches carried in launches.json`);

@@ -337,7 +337,7 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
   }
   // 6. try it
   scenes.push(scene('s-look', 'Look up any token.', 'See who made it, who bought first, and how it ended.',
-    `${pasteBox('lookup')}${hero ? `<div class="hero-file">${CARD.card(hero, { href: `launch.html?p=${hero.pool}`, tag: 'h3', why: 'Flagged before the money left' })}</div>` : ''}`));
+    `${pasteBox('lookup')}${hero ? `<p class="eg">For example, <a href="launch.html?p=${esc(hero.pool)}"><bdi>${esc(hero.name)}</bdi></a>: ${esc(CARD.story(hero))}</p>` : ''}`));
   // 7. the judge
   if (judge?.n) {
     const k = judge.judge, total = KINDS.reduce((s, x) => s + k[x].n, 0) || 1;
@@ -347,7 +347,10 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
   }
   const pages = [['launches.html', 'Launches', 'Today\'s launches that weren\'t flagged.'], ['report-card.html', 'Report card', 'How often a flag meant the launch died.'],
     ...(judge?.n ? [['judge.html', 'The judge', 'Its calls on launches that lasted, and how they turn out.']] : []), ['agents.html', 'For agents', 'Every call as a feed an agent can read.']];
+  // The deck: every scene is a card in one stage. With the script, the stage stays on screen and the cards replace
+  // each other as the visitor scrolls; without it, or with motion off, they are simply stacked down the page.
   return `  <main class="view story" id="home">
+    <div class="deck" style="--n:${scenes.length + 1}"><div class="deck-stage">
     ${scenes.join('\n    ')}
     <section class="scene end" id="s-end">
       <div class="sc-text"><h2>See for yourself.</h2>
@@ -355,6 +358,7 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
       </div>
       <nav class="ways" aria-label="Pages">${pages.map(([href, t, say]) => `<a class="way" href="${href}"><b>${t}</b><span>${say}</span></a>`).join('')}</nav>
     </section>
+    <div class="deck-dots" aria-hidden="true">${'<i></i>'.repeat(scenes.length + 1)}</div></div></div>
   </main>`;
 }
 

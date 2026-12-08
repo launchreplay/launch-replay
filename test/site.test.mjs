@@ -205,8 +205,13 @@ test('the site builds from a store, counts what is there, and never prints a hol
     const graded = card.split('id="graded-rows"')[1];
     assert.ok(rowOf(graded, 'PoolPassed').includes('<small class="lbl">In the pool</small>$15k'));
 
-    // the example file is the flagged launch: one wallet could take all the money out, and at minute 12 it did
-    const example = index.split('class="hero-file')[1].split('</a>')[0];
+    // The landing's example is the flagged launch, in one line with a link: one wallet could take all the money out,
+    // and at minute 12 it did.
+    const egLine = index.split('<p class="eg">')[1].split('</p>')[0];
+    assert.ok(egLine.includes('href="launch.html?p=PoolFlagged') && egLine.includes('taken out at minute 12'), egLine);
+    // The same launch drawn as a card (card.js), from the file the build wrote for it.
+    await import('../site/assets/card.js');
+    const example = globalThis.LR_CARD.card(JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8')), { href: 'launch.html?p=PoolFlagged' });
     assert.ok(example.includes('href="launch.html?p=PoolFlagged'));
     assert.ok(example.includes('<dt>One wallet can take out</dt><dd>100%<small>of the money</small></dd>'));
     assert.ok(example.includes('Money taken out at minute 12'));
