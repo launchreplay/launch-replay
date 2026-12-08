@@ -180,9 +180,40 @@ node src/cli.mjs serve    # the built site on 127.0.0.1:8787, answering pasted a
 
 Every CoinGecko call is counted before it is sent. The client refuses to call past 420,000, which leaves room on a 500,000-call key.
 
-## Data
+## How the CoinGecko API is used
 
-Market data is powered by [CoinGecko API](https://www.coingecko.com/en/api): new pools, pool balances, token info, a token's pools, trades, price candles, liquidity events, top holders and wallet histories. Token accounts and wallet balances are read from Solana. The flags and results are ours and do not come from CoinGecko.
+CoinGecko's on-chain endpoints are where every launch starts. The logger finds new pools there, reads who bought in the first minute, and comes back to the same pools at every later reading to see how they ended. All calls go to `pro-api.coingecko.com/api/v3` with an Analyst key, and every one is counted before it's sent ([`src/coingecko.mjs`](src/coingecko.mjs)).
+
+| What it's for | Endpoint |
+|---|---|
+| New pools on PumpSwap, Meteora, Meteora DAMM v2, Raydium, Raydium CLMM and Orca, newest first, every two minutes | `/onchain/pools/megafilter` |
+| The money in each pool: at the first look, at 1 hour, 6 hours, 1 day, 3 days and 7 days | `/onchain/networks/solana/pools/multi/{pools}` |
+| Every trade in a pool's first minute, and every trade on a token's bonding curve before it graduated | `/onchain/networks/solana/pools/{pool}/trades/range` |
+| Money added to or taken out of a pool, who did it and when. This is how a pull is told apart from a sell-off | `/onchain/networks/solana/pools/{pool}/liquidity_events` |
+| A token's pools, which shows whether it came off a launchpad curve | `/onchain/networks/solana/tokens/{mint}/pools` |
+| Name, picture and CoinGecko's score for the token. The report card grades that score against outcomes too | `/onchain/networks/solana/tokens/{mint}/info` |
+| The biggest holders, from the 30-minute look on | `/onchain/networks/solana/tokens/{mint}/top_holders` |
+| What the five biggest first-minute buyers have traded before, and what they made | `/onchain/wallets/{wallet}/pnl` |
+| Price by the minute for a launch's first hour (its page), and by the hour up to day three (the judge) | `/onchain/networks/solana/pools/{pool}/ohlcv/{minute,hour}` |
+| The 250 biggest coins, once a day, so a token borrowing a big coin's name and ticker is caught | `/coins/markets` |
+| The venue list, and the key's own call meter | `/onchain/networks/solana/dexes`, `/key` |
+
+The flags, the grades and the judge's calls are Launch Replay's own and don't come from CoinGecko. The feed for agents carries only those calls, never CoinGecko's prices, pool figures or holder lists. Wherever the site shows CoinGecko data, it says "Powered by CoinGecko API" with a link.
+
+## How Solana is used
+
+A launch can be emptied within minutes, often before CoinGecko's figures for it change. So the checks that decide whether money can leave read the chain directly, through Solana's JSON-RPC ([`src/solana.mjs`](src/solana.mjs)):
+
+- **Who can take the money out.** The pool's own account on PumpSwap names its maker and the supply of liquidity tokens. Then the maker's balance of those tokens is read. On Meteora DAMM v2 and Raydium CLMM, every position on the pool is read (`getProgramAccounts`). On Meteora that shows who holds the biggest positions, and on Raydium whether the pool's maker still does.
+- **The token's rules.** The mint account says whether more can be minted, whether wallets can be frozen, and whether the token has transfer rules that can be turned on holders.
+- **What early buyers hold now.** Token balances of the first-minute buyers and the curve's biggest buyers, read in batches of 100 (`getMultipleAccounts`).
+- **Who paid for a wallet.** For a fresh wallet, the oldest transaction is read to see who paid for it (`getSignaturesForAddress`, `getTransaction`). Three early buyers paid for by one wallet means one group.
+- **What kind of account a holder is.** A person's wallet, or an address only a program can move, such as a pool or a locker.
+- **The watch.** Every PumpSwap and Meteora DAMM v2 pool whose money a wallet can take out is read again on every two-minute pass, for six hours: the pool's own liquidity count and its money account. The first pass that finds half of both gone fixes when the money left, to within one pass. When CoinGecko's figure for an emptied pool hasn't moved, these reads set its grade right.
+
+These are read-only calls to the public endpoint (or `SOLANA_RPC_URL`), at most about 33 every 10 seconds, and each one is logged with its timing. Launch Replay holds no wallet, signs nothing and sends no transactions.
+
+## Data
 
 What the logger stores is not part of this repository. Run locally, it sits in `data/`. Our own collector keeps it on its server, with a private backup.
 
