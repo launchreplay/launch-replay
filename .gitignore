@@ -5,10 +5,11 @@
 *.keypair.json
 wallet/
 
-# Internal planning files: never public
+# Working notes and drafts
 PLAN.md
 NOTES.md
 CLAUDE.md
+SUBMISSION.md
 research/
 .claude/
 
