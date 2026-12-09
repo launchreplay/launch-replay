@@ -211,6 +211,20 @@ export const CONFIG = {
     traceBudgetMs: 8_000, // Solana time spent on who paid for the first buyers' wallets
     looksKept: 8, // earlier late reads of the same pool shown with the newest
     noneKeepMin: 10, // "nothing at that address" is remembered this long, so it is not asked again and again
+    // Asking Solana what a pasted address is (a wallet, or something to read) costs one read and no late read. It
+    // has an allowance of its own; past any of these the address is read as a token, as if nobody had asked.
+    sortsPerCallerPerHour: 30, sortsPerDay: 5000, sortMax: 4,
+    answersKept: 2000, // answers held in memory at once; the oldest go first
+  },
+  // A pasted wallet: its tokens are read from Solana and set against the record. No check is run here.
+  wallet: {
+    perDay: 400, // wallets read in one UTC day, whoever asked
+    perCallerPerHour: 20, queueMax: 4, // one caller's share, and how many may wait in line
+    keepMin: 10, keepMax: 500, // an answer is reused this long; at most this many are held in memory
+    perCall: 50, // tokens priced in one CoinGecko call (the Analyst plan's limit)
+    maxPriced: 150, // so a wallet costs at most three CoinGecko calls
+    maxListed: 300, // tokens sent to the page; a wallet holding more is told how many were left out
+    foldUnderUsd: 1, // an unchecked token worth less than this is folded away
   },
 
   budget: {

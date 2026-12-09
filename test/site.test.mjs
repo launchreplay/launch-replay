@@ -527,6 +527,16 @@ test('the build reads the store it is given wherever the flags sit, shows a name
     const row = card.split('id="graded-rows"')[1].split('launch.html?p=PoolTwinAAAA')[1].split('</a>')[0];
     assert.ok(row.includes('<span class="lt">First hour</span><b>1.5x</b>'), row.slice(0, 600));
     assert.ok(row.includes(' · 1 of 2 with this name'));
+    // A wallet can only be read by the site's own server. Without one there is no wallet page and no box offers it.
+    assert.ok(!existsSync(join(full, 'wallet.html')) && !index.includes('wallet'));
+    assert.ok(index.includes('placeholder="Paste a token address"'));
+    const served = join(dir, 'served');
+    assert.equal(spawnSync(process.execPath, [BUILD, path, '--out', served, '--api', 'api'], { encoding: 'utf8' }).status, 0);
+    const home = readFileSync(join(served, 'index.html'), 'utf8'), wallet = readFileSync(join(served, 'wallet.html'), 'utf8');
+    assert.ok(home.includes('<body data-api="api">') && !home.includes('placeholder="Paste a token address"'));
+    assert.equal(home.split('placeholder="Paste a token or wallet address"').length - 1, 3); // the top bar and both boxes on the landing page
+    assert.ok(home.includes('<a class="way" href="wallet.html"><b>Check a wallet</b>'));
+    assert.ok(wallet.includes('id="walletform"') && wallet.includes('id="wallet-out"') && wallet.includes('Nothing is connected or signed.'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

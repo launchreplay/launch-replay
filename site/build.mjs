@@ -16,7 +16,7 @@ import { CHECK_ORDER } from '../src/screener.mjs';
 import { lateDoc } from '../src/late.mjs';
 import { kindOf, firstHour, cohortStats } from './cohort.mjs';
 import { lookView, bornView, liquidityView, makerView, buyersView, tapeOf, whyOf, safeTokenImage, tokenName, minutesIn as minutesBetween } from '../src/view.mjs';
-import { layout, landingPage, boardPage, reportPage, judgePage, launchShell, aboutChecks, agentsPage } from './pages.mjs';
+import { layout, landingPage, boardPage, reportPage, judgePage, launchShell, walletShell, aboutChecks, agentsPage } from './pages.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -562,6 +562,7 @@ if (SINGLE) {
   writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: the record on new Solana tokens', ctx, body: home }));
   writeFileSync(join(out, 'launches.html'), layout({ page: 'launches', title: 'Launches | Launch Replay', ctx, body: boardHtml }));
   writeFileSync(join(out, 'launch.html'), layout({ page: 'launch', title: 'One launch | Launch Replay', ctx, body: launchShell() }));
+  if (API) writeFileSync(join(out, 'wallet.html'), layout({ page: 'wallet', title: 'Check a wallet | Launch Replay', ctx, body: walletShell() }));
   writeFileSync(join(out, 'feed.json'), JSON.stringify(feed));
   writeFileSync(join(out, 'judge.html'), layout({ page: 'judge', title: 'The AI judge | Launch Replay', ctx, body: judgeHtml }));
   writeFileSync(join(out, 'agents.html'), layout({ page: 'agents', title: 'For agents | Launch Replay', ctx, body: agentsPage({ feed, ctx }) }));

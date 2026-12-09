@@ -82,7 +82,7 @@ The judge needs `ANTHROPIC_API_KEY` in `.env`. Nothing else in the project uses 
 
 ## A late read: paste any token
 
-Most new pools never get a first look. About half are too small at the start, and anything that launched before the logger was running was never seen. So the site's paste box takes any Solana token or pool address. If there's no page for it, the same nine checks are run on it right then, and the result gets a page of its own, marked as a late read.
+Most new pools never get a first look. About half are too small at the start, and anything that launched before the logger was running was never seen. So the site's paste box takes any Solana token or pool address (and a wallet: see the next section). If there's no page for it, the same nine checks are run on it right then, and the result gets a page of its own, marked as a late read.
 
 ```
 node src/cli.mjs late <token or pool address>
@@ -113,6 +113,24 @@ A late read can say less than a first look, never more. These rules take answers
 Limits: at most 150 late reads a day, 600 addresses looked up, and six reads an hour from one caller, one at a time. A token read in the last six hours is shown as it was read. Each wallet is counted as it stood two minutes after the pool opened, and it can only be traced back to who paid for it if it has made fewer than 100 transactions in all, so on an old token that check is usually unread. Who can take the money out is not read on Orca, on Raydium's ordinary pools or on Meteora's older pools, and on a PumpSwap pool with several liquidity providers we can't see who holds the most. So on the large, old tokens people are likeliest to paste, the check that matters most is often unread. Late reads stop when new looks stop, near the end of the call budget.
 
 The server listens on 127.0.0.1 unless told otherwise. Behind a proxy, pass `--caller-header` with the header the proxy writes the visitor's address into, or every visitor shares one caller's allowance.
+
+## A wallet: paste its address
+
+The same box takes a wallet address. The server asks Solana what the address is (30 such questions an hour from one caller; past that, an address is read as a token). For a wallet, it reads every token the wallet holds and sets each one against the record:
+
+- a token that had a look at launch shows what was said then, and how it ended;
+- a token with a late read on file shows that read;
+- any other token is listed as not checked. Tapping it runs the nine checks on it, one token at a time.
+
+```
+node src/cli.mjs wallet <wallet address>
+```
+
+Nothing is connected and nothing is signed. The address is pasted and only public balances are read. The wallet read writes the address to neither the store nor its log. An answer is kept in memory for 10 minutes, so asking twice reads nothing.
+
+Wallets collect leftovers: tokens sent to them unasked, and tokens that went to nothing. So a token with no record is folded away when CoinGecko lists no pool for it, or when the holding is worth under $1. A price times a balance can be far more than anyone could sell for, so a holding is never counted as worth more than the token's pools hold of it. A token that was checked is always shown, even when it's worth nothing: that is the reason to look. NFTs, SOL and the dollar coins are counted and not listed.
+
+A wallet costs three Solana reads and one CoinGecko call for every 50 tokens: three at most, before any retry. When a price can't be read, nothing is folded on it. Limits: 400 wallets a day, 20 an hour from one caller, and 300 tokens listed for one wallet.
 
 ## The wider fingerprint
 
@@ -173,6 +191,7 @@ node src/cli.mjs tick     # one pass: find new pools, check them, store everythi
 node src/cli.mjs report   # what is in the local store
 node src/cli.mjs card     # each check against what happened to the launches
 node src/cli.mjs late <address>   # one late read of a token or pool that never had a look
+node src/cli.mjs wallet <address> # the tokens in a wallet, set against the record
 node src/cli.mjs serve    # the built site on 127.0.0.1:8787, answering pasted addresses
 ```
 
@@ -195,6 +214,7 @@ CoinGecko's on-chain endpoints are where every launch starts. The logger finds n
 | The biggest holders, from the 30-minute look on | `/onchain/networks/solana/tokens/{mint}/top_holders` |
 | What the five biggest first-minute buyers have traded before, and what they made | `/onchain/wallets/{wallet}/pnl` |
 | Price by the minute for a launch's first hour (its page), and by the hour up to day three (the judge) | `/onchain/networks/solana/pools/{pool}/ohlcv/{minute,hour}` |
+| A name and a price for the tokens in a pasted wallet, 50 to a call | `/onchain/networks/solana/tokens/multi/{mints}` |
 | The 250 biggest coins, once a day, so a token borrowing a big coin's name and ticker is caught | `/coins/markets` |
 | The venue list, and the key's own call meter | `/onchain/networks/solana/dexes`, `/key` |
 
@@ -209,6 +229,7 @@ A launch can be emptied within minutes, often before CoinGecko's figures for it 
 - **What early buyers hold now.** Token balances of the first-minute buyers and the curve's biggest buyers, read in batches of 100 (`getMultipleAccounts`).
 - **Who paid for a wallet.** For a fresh wallet, the oldest transaction is read to see who paid for it (`getSignaturesForAddress`, `getTransaction`). Three early buyers paid for by one wallet means one group.
 - **What kind of account a holder is.** A person's wallet, or an address only a program can move, such as a pool or a locker.
+- **A pasted wallet.** What kind of account the address is, then its token accounts under both token programs (`getTokenAccountsByOwner`). That is the whole of the wallet page's Solana side: balances only.
 - **The watch.** Every PumpSwap and Meteora DAMM v2 pool whose money a wallet can take out is read again on every two-minute pass, for six hours: the pool's own liquidity count and its money account. The first pass that finds half of both gone fixes when the money left, to within one pass. When CoinGecko's figure for an emptied pool hasn't moved, these reads set its grade right.
 
 These are read-only calls to the public endpoint (or `SOLANA_RPC_URL`), at most about 33 every 10 seconds, and each one is logged with its timing. Launch Replay holds no wallet, signs nothing and sends no transactions.

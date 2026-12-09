@@ -221,12 +221,98 @@
       if (!a) return;
       if (a.state === 'reading') { if (++tries > 48) say('The read is taking too long.', 'Try again in a minute.'); else setTimeout(ask, 2500); return; }
       if (a.state === 'done' && a.look) { render(a.look); return; }
+      if (a.state === 'wallet') { location.replace(`wallet.html?a=${encodeURIComponent(address)}`); return; }
       if (a.state === 'page') { if (a.has_page) location.replace(`launch.html?p=${encodeURIComponent(a.pool)}`); else if (a.brief) renderBrief(a.brief); else say('No page for this launch.'); return; }
       const [head, more] = (NOTHING[a.why] ?? (() => ['The read failed.', 'Try again in a minute.']))(a.name);
       say(head, more);
     }).catch(() => say('The read failed.', 'Try again in a minute.'));
     ask();
   }
+  // ---- a wallet: the tokens it holds, set against the record. The site's server reads the balances from Solana.
+  // Nothing is connected and nothing is signed: the address is pasted, and only what is public is read.
+  const wout = $('#wallet-out');
+  const WALLET_NO = {
+    'not-an-address': ['That isn\'t a Solana address.', 'Paste the wallet\'s address: the long string of letters and numbers.'],
+    'nothing-there': ['Nothing on Solana at that address.', 'Check the address and try again.'],
+    'daily-limit': ['Today\'s wallet reads are all taken.', 'Try again after midnight UTC.'],
+    busy: ['Too many reads are waiting.', 'Try again in a minute.'],
+    'slow-down': ['That\'s a lot of wallets from one place.', 'Try again in an hour.'],
+  };
+  const PICTURE = /^(https:\/\/(assets\.geckoterminal\.com|coin-images\.coingecko\.com)\/[\w\-./~]+|assets\/tok\/[\w.]+)$/;
+  const shortAddr = (a) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+  const GONE = ['emptied', 'pulled', 'dumped'];
+  const endShort = (o) => (o.class === 'emptied' ? (o.cause === 'pulled' ? 'Money pulled out' : o.cause === 'sold-out' ? 'Sold down to nothing' : 'Pool emptied')
+    : o.class === 'pulled' ? 'Half the money pulled out' : o.class === 'dumped' ? 'Price down 80% or more' : o.class === 'standing' ? 'Still standing'
+    : o.class === 'quiet' ? 'Gone quiet' : o.class === 'delisted' ? 'Dropped by CoinGecko' : 'Couldn\'t be graded');
+  // What the record says about one holding: the ending if there is one, else the call.
+  function walletSays(t) {
+    const r = t.rec;
+    if (!r) return t.sale ? { cls: 'wait', text: 'In its launchpad sale', small: 'no pool to check yet' } : { cls: 'wait', text: 'Not checked yet', small: 'tap to run the checks' };
+    const call = r.status === 'flagged' ? (r.kind === 'look' ? `Flagged at minute ${minute(r.flagged_min)}` : 'Flagged') : r.status === 'passed' ? 'No red flags' : 'Couldn\'t check everything';
+    if (r.kind === 'late') return { cls: r.status === 'flagged' ? 'dead' : '', text: call, small: `late read, ${when(r.at).split(',')[0]}` };
+    if (!r.outcome) return { cls: r.status === 'flagged' ? 'dead' : '', text: call, small: 'too new to grade' };
+    return { cls: GONE.includes(r.outcome.class) ? 'dead' : r.outcome.class === 'standing' ? 'alive' : '', text: endShort(r.outcome), small: `${call.replace(/^./, (c) => c.toLowerCase())}${GONE.includes(r.outcome.class) ? '' : `, ${H_AT[r.outcome.horizon] ?? ''} in`}` };
+  }
+  const walletWorth = (t) => (t.usd === null || t.usd === undefined ? (t.no_pool ? 'no pool on CoinGecko' : 'price not read')
+    : t.capped ? (t.usd === 0 ? 'its pools are empty' : t.usd < 1 ? 'its pools hold under $1 of it' : `its pools hold about ${usd(t.usd)} of it`) : t.usd < 1 ? 'worth under $1' : `worth about ${usd(t.usd)}`);
+  function walletRow(t) {
+    const s = walletSays(t), name = t.name || shortAddr(t.mint);
+    const pic = typeof t.image === 'string' && PICTURE.test(t.image) ? `<img class="ti" src="${esc(t.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '';
+    const letter = window.LR_CARD ? window.LR_CARD.initial(name) : String(name).charAt(0).toUpperCase();
+    return `<a class="lr" href="launch.html?a=${encodeURIComponent(t.mint)}"><span class="tok"><span class="av">${esc(letter)}${pic}</span><span><span class="nm"><bdi>${esc(name)}</bdi></span><span class="meta">${esc(walletWorth(t))}</span></span></span><span class="lr-o ${s.cls}">${esc(s.text)}<small>${esc(s.small)}</small></span></a>`;
+  }
+  function renderWallet(w) {
+    const all = Array.isArray(w.tokens) ? w.tokens.filter((t) => t && typeof t.mint === 'string' && ADDRESS.test(t.mint)) : [], c = w.counts ?? {};
+    const shown = all.filter((t) => !t.fold), folded = all.filter((t) => t.fold);
+    const checked = all.filter((t) => t.rec), flagged = checked.filter((t) => t.rec.status === 'flagged'), open = all.filter((t) => !t.rec && !t.sale);
+    const held = c.held ?? all.length;
+    const say = !held ? 'No tokens in this wallet.'
+      : !checked.length ? (held === 1 ? 'The one token here hasn\'t been checked yet.' : `None of the ${held} tokens here has been checked yet.`)
+      : flagged.length ? `${flagged.length} of the ${held} token${held === 1 ? '' : 's'} here ${flagged.length === 1 ? 'was' : 'were'} flagged.`
+      : `None of the ${checked.length} checked token${checked.length === 1 ? '' : 's'} here was flagged.`;
+    const more = !held ? 'NFTs, SOL and dollar coins aren\'t counted.' : open.length ? `${open.length} ${open.length === 1 ? 'hasn\'t' : 'haven\'t'} been checked. Tap ${open.length === 1 ? 'it' : 'one'} to run the nine checks${open.length === 1 ? '' : ' on it'}.` : '';
+    const count = (k, label, cls = '') => `<span class="wc ${cls}"><b>${k}</b>${label}</span>`;
+    const left = [c.nfts ? `${c.nfts} NFT${c.nfts === 1 ? '' : 's'}` : '', c.money ? 'SOL and dollar coins' : ''].filter(Boolean);
+    const notes = [left.length ? `Not listed: ${left.join(', ')}.` : '', c.not_listed ? `This wallet holds ${c.not_listed} more tokens than are listed here.` : '',
+      c.unread ? `${c.unread} token account${c.unread === 1 ? '' : 's'} couldn't be read.` : '', w.priced !== 'all' && held ? 'Prices weren\'t read for every token, so nothing was folded away for those.' : ''].filter(Boolean);
+    document.title = `Wallet ${shortAddr(w.wallet)} | Launch Replay`;
+    wout.innerHTML = `<div class="say-wrap"><p class="stamp"><i aria-hidden="true"></i>Wallet ${esc(shortAddr(w.wallet))}, read ${esc(when(w.at))}</p><p class="say" role="status">${esc(say)}</p>${more ? `<p class="lede">${esc(more)}</p>` : ''}</div>
+      ${held ? `<div class="wcounts">${count(flagged.length, 'flagged', 'stop')}${count(checked.length - flagged.length, 'not flagged')}${count(Math.max(0, held - checked.length), 'not checked')}</div>` : ''}
+      ${shown.length ? `<div class="lrs">${shown.map(walletRow).join('')}</div>` : ''}
+      ${folded.length ? `<details class="more-rows"><summary>Show ${folded.length} more${folded.every((t) => t.no_pool) ? ' with no pool' : folded.some((t) => t.no_pool) ? ': under $1 or no pool' : ' worth under $1'}</summary><div class="lrs">${folded.map(walletRow).join('')}</div></details>` : ''}
+      ${held ? '<p class="caveat">Not flagged isn\'t a pass. Most new tokens lose their money, flagged or not.</p>' : ''}
+      ${notes.length ? `<p class="boardnote">${esc(notes.join(' '))}</p>` : ''}
+      <p class="boardnote">Balances from Solana. Names and prices: ${CG}. Not financial advice.</p>`;
+  }
+  function openWallet(address) {
+    wout.innerHTML = '<div class="say-wrap"><p class="stamp"><i aria-hidden="true"></i>Reading now</p><p class="say" role="status">Reading this wallet. A few seconds.</p></div>';
+    const say = (head, more = '', link = '') => { wout.innerHTML = `<div class="say-wrap"><p class="say" role="status">${esc(head)}</p><p class="lede">${esc(more)}${link}</p></div>`; };
+    if (!ADDRESS.test(address ?? '')) { say(...WALLET_NO['not-an-address']); return; }
+    if (!API) { say('This copy of the site can\'t read a wallet.', 'A wallet read needs the site\'s own server.'); return; }
+    fetch(`${API}/wallet?a=${encodeURIComponent(address)}`, { cache: 'no-store' }).then((r) => {
+      if (!/json/i.test(r.headers.get('content-type') ?? '')) { say('This copy of the site can\'t read a wallet.', 'A wallet read needs the site\'s own server.'); return null; }
+      return r.json();
+    }).then((a) => {
+      if (!a) return;
+      if (a.state === 'done') { renderWallet(a); return; }
+      if (a.why === 'not-a-wallet') { say('That isn\'t an ordinary wallet.', 'It may be a token, a pool or an account a program controls.', ` <a href="launch.html?a=${encodeURIComponent(address)}">Look it up as a token.</a>`); return; }
+      say(...(WALLET_NO[a.why] ?? ['The read failed.', 'Try again in a minute.']));
+    }).catch(() => say('The read failed.', 'Try again in a minute.'));
+  }
+  if (wout) {
+    const form = $('#walletform'), input = $('#walletinput'), note = $('#wallet-note');
+    form?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const v = input.value.trim();
+      if (!v) return;
+      if (!ADDRESS.test(v)) { note.textContent = WALLET_NO['not-an-address'].join(' '); return; }
+      location.href = `wallet.html?a=${encodeURIComponent(v)}`;
+    });
+    // With a wallet to show, the page's own introduction steps aside so the answer is the first thing on screen.
+    const asked = new URLSearchParams(location.search).get('a');
+    if (asked) { if (input) input.value = asked; $('#wallet')?.classList.add('has-wallet'); openWallet(asked); }
+  }
+
   // A launch that was checked at the time, whose full page is no longer kept: what was said, and what happened.
   function renderBrief(b) {
     document.title = `${b.name} | Launch Replay`;

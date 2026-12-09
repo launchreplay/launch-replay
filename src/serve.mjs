@@ -1,5 +1,6 @@
-// The site, served, with one question it can answer live: "what about this token?" for an address that has no page.
-//   GET /api/look?a=<token or pool address>
+// The site, served, with two questions it can answer live.
+//   GET /api/look?a=<token or pool address>     "what about this token?" for an address that has no page
+//   GET /api/wallet?a=<wallet address>          "what is in this wallet?": its tokens, set against the record
 // Everything else is a file from the built site. The CoinGecko key never leaves this process.
 //
 // A late read takes about half a minute, so the answer comes in two steps: the first request starts the read and
@@ -15,28 +16,41 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 
 // callerHeader: behind a proxy every request comes from the proxy's address, so one visitor's share would be
 // everybody's. Name the header the proxy writes the visitor's address into (its last entry is used).
-export function createSite({ dir, late, cfg, now = Date.now, log = () => {}, callerHeader = null }) {
-  const L = cfg.late, root = resolve(dir);
+// wallet: optional (src/wallet.mjs). With it, a pasted address is first asked of Solana. A wallet gets its own
+// page, and so does an address with no account at it: that is an emptied wallet or a mistyped address, and the
+// wallet's page tells which. Neither costs a CoinGecko call.
+export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log = () => {}, callerHeader = null }) {
+  const L = cfg.late, W = cfg.wallet, root = resolve(dir);
   const jobs = new Map(); // address -> { reading: true } | { at, answer }
   const asks = new Map(); // caller -> times it started a read
+  const walletAsks = new Map(); // caller -> times it asked for a wallet
+  const walletJobs = new Map(); // wallet -> the read under way
+  const sorting = new Set(); // addresses being asked of Solana, before any read
+  const sortAsks = new Map(); // caller -> times an address of its was asked of Solana
+  let sortDay = '', sortsToday = 0;
   let line = Promise.resolve(), waiting = 0;
+  let walletLine = Promise.resolve(), walletWaiting = 0;
 
   // What goes to the page: never the facts behind a read, only the page's own fields.
   const send = (r) => (r.state === 'done' ? { state: 'done', pool: r.pool, look: r.look } : r.state === 'page' ? page(r.pool) : { state: r.state, why: r.why ?? null, name: r.name ?? null });
   // A launch that had a look of its own. Its page may have been taken down since; then a few fields stand in for it.
   const page = (pool) => ({ state: 'page', pool, has_page: existsSync(join(root, 'data', 'launch', `${pool}.json`)), brief: late.brief(pool) });
 
-  function allowed(caller) {
+  function allowed(caller, book = asks, max = L.perCallerPerHour) {
     const hourAgo = now() - 3_600_000;
-    const times = (asks.get(caller) ?? []).filter((t) => t > hourAgo);
-    if (times.length >= L.perCallerPerHour) { asks.set(caller, times); return false; }
-    times.push(now()); asks.set(caller, times);
+    const times = (book.get(caller) ?? []).filter((t) => t > hourAgo);
+    if (times.length >= max) { book.set(caller, times); return false; }
+    times.push(now()); book.set(caller, times);
     return true;
   }
+  // An ask that turned out to cost no read is handed back.
+  const refund = (caller) => { asks.get(caller)?.pop(); };
   function tidy() {
     const old = now() - L.noneKeepMin * 60_000, hourAgo = now() - 3_600_000;
     for (const [k, j] of jobs) if (!j.reading && j.at < old) jobs.delete(k);
-    for (const [k, t] of asks) if (!t.some((x) => x > hourAgo)) asks.delete(k);
+    // Never more answers in memory than this, however many addresses are thrown at the site: the oldest go first.
+    if (jobs.size > (L.answersKept ?? Infinity)) for (const [k, j] of jobs) { if (!j.reading) jobs.delete(k); if (jobs.size <= L.answersKept) break; }
+    for (const book of [asks, walletAsks, sortAsks]) for (const [k, t] of book) if (!t.some((x) => x > hourAgo)) book.delete(k);
   }
 
   // Returns [http status, body].
@@ -55,7 +69,7 @@ export function createSite({ dir, late, cfg, now = Date.now, log = () => {}, cal
     if (!allowed(caller)) return [429, { state: 'refused', why: 'slow-down' }];
     jobs.set(address, { reading: true });
     waiting++;
-    line = line.then(() => late.read(address)).catch((e) => { log(`late read crashed: ${e?.message ?? e}`); return { state: 'failed', why: 'error' }; }).then((r) => {
+    const queue = () => { line = line.then(() => late.read(address)).catch((e) => { log(`late read crashed: ${e?.message ?? e}`); return { state: 'failed', why: 'error' }; }).then((r) => {
       waiting--;
       // A new read that did not come off leaves the earlier one standing.
       const answer = r.state !== 'done' && r.state !== 'page' && have?.look ? send(have) : send(r);
@@ -65,8 +79,47 @@ export function createSite({ dir, late, cfg, now = Date.now, log = () => {}, cal
       // Whatever went wrong after the read, the line goes on and the address can be asked again.
       log(`late read could not be answered: ${e?.message ?? e}`);
       jobs.set(address, { at: now(), answer: { state: 'failed', why: 'error', name: null } });
-    });
+    }); };
+    // An address with a late read on file is a token: nothing to ask.
+    if (!wallet || have) { queue(); return [202, { state: 'reading' }]; }
+    // Asking has its own allowance: a few at once, so many an hour from one caller, so many a day in all. Past any
+    // of them the address is read as a token, exactly as it was before wallets could be pasted, and nothing is
+    // handed back. So pasting addresses that lead nowhere can never be free.
+    const day = new Date(now()).toISOString().slice(0, 10);
+    if (day !== sortDay) { sortDay = day; sortsToday = 0; }
+    if (sorting.size >= L.sortMax || sortsToday >= L.sortsPerDay || !allowed(caller, sortAsks, L.sortsPerCallerPerHour)) { queue(); return [202, { state: 'reading' }]; }
+    sortsToday++;
+    // What is at the address? One Solana read, outside the line, so a wallet never waits behind a token's read.
+    // A wallet costs no late read, so the place in line and the caller's ask are handed back. A token and a pool
+    // always have an account, so an address with none is never one of those.
+    const sort = wallet.kind(address).then((k) => {
+      if (k?.ok && (k.kind === 'wallet' || k.kind === 'none')) { waiting--; refund(caller); jobs.set(address, { at: now(), answer: { state: 'wallet' } }); }
+      else queue(); // a token, a pool, or no answer from Solana: read it as before
+    }).catch(() => queue()).finally(() => sorting.delete(sort));
+    sorting.add(sort);
     return [202, { state: 'reading' }];
+  }
+
+  // A wallet's tokens. Reads run one at a time; an answer is reused for a few minutes, whoever asks.
+  // Returns [http status, body].
+  async function walletLook(address, caller = 'local') {
+    if (!wallet) return [404, { state: 'none', why: 'no-such-question' }];
+    if (typeof address !== 'string' || !ADDRESS.test(address)) return [400, { state: 'none', why: 'not-an-address' }];
+    tidy();
+    const have = wallet.cached(address);
+    if (have) return [200, have];
+    let job = walletJobs.get(address);
+    if (!job) {
+      if (walletWaiting >= W.queueMax) return [429, { state: 'refused', why: 'busy' }];
+      if (!allowed(caller, walletAsks, W.perCallerPerHour)) return [429, { state: 'refused', why: 'slow-down' }];
+      walletWaiting++;
+      job = walletLine.then(() => wallet.read(address)).catch((e) => { log(`wallet read crashed: ${e?.message ?? e}`); return { state: 'failed', why: 'error' }; })
+        .finally(() => { walletWaiting--; walletJobs.delete(address); });
+      walletJobs.set(address, job);
+      walletLine = job;
+    }
+    const r = await job;
+    return [r.state === 'refused' ? 429 : 200, r];
   }
 
   async function file(pathname) {
@@ -97,6 +150,13 @@ export function createSite({ dir, late, cfg, now = Date.now, log = () => {}, cal
         json(status, body);
         return;
       }
+      if (url.pathname === '/api/wallet') {
+        if (req.method === 'HEAD') { res.writeHead(wallet ? 200 : 404, { ...head, 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }); res.end(); return; }
+        const named = callerHeader ? String(req.headers[callerHeader.toLowerCase()] ?? '').split(',').pop().trim() : '';
+        const [status, body] = await walletLook(url.searchParams.get('a') ?? '', named || req.socket?.remoteAddress || 'unknown');
+        json(status, body);
+        return;
+      }
       if (url.pathname.startsWith('/api/')) { json(404, { state: 'none', why: 'no-such-question' }); return; }
       const f = await file(url.pathname);
       if (!f) { res.writeHead(404, { ...head, 'Content-Type': TYPES['.txt'] }); res.end('Not found'); return; }
@@ -108,5 +168,7 @@ export function createSite({ dir, late, cfg, now = Date.now, log = () => {}, cal
     }
   }
 
-  return { look, handler, idle: () => line, listen: (port, host = '127.0.0.1') => new Promise((ok, bad) => { const s = createServer(handler); s.once('error', bad); s.listen(port, host, () => ok(s)); }) };
+  // Everything under way has finished: addresses being sorted, the line of late reads, and the line of wallet reads.
+  const idle = async () => { while (sorting.size) await Promise.all([...sorting]); await line; await walletLine; };
+  return { look, walletLook, handler, idle, listen: (port, host = '127.0.0.1') => new Promise((ok, bad) => { const s = createServer(handler); s.once('error', bad); s.listen(port, host, () => ok(s)); }) };
 }

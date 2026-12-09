@@ -70,6 +70,8 @@ export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fet
     dexes: (network, page = 1) => get('dexes', `${net(network)}/dexes`, { page }),
     megafilter: (params) => get('megafilter', '/onchain/pools/megafilter', params),
     poolsMulti: (network, addresses) => get('pools_multi', `${net(network)}/pools/multi/${addresses.join(',')}`, { include_composition: true, include_volume_breakdown: true }),
+    // Name, price and reserve for up to 50 tokens in one call. A token CoinGecko doesn't know is left out of the answer.
+    tokensMulti: (network, mints) => get('tokens_multi', `${net(network)}/tokens/multi/${mints.join(',')}`),
     tokenInfo: (network, mint) => get('token_info', `${net(network)}/tokens/${mint}/info`),
     topHolders: (network, mint, holders = 'max') => get('top_holders', `${net(network)}/tokens/${mint}/top_holders`, { holders }),
     // Every pool a token trades in. A launchpad's bonding curve is listed as a pool of its own.

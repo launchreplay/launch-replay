@@ -82,7 +82,7 @@ ${FLOW}
   <header class="mast">
     <a class="brand" href="index.html"><span class="mk" aria-hidden="true" style="-webkit-mask-image: url(assets/img/mark.png); mask-image: url(assets/img/mark.png)"></span>Launch Replay</a>
     <nav class="nav" aria-label="Pages">${nav('launches', 'launches.html', 'Launches')}${nav('report', 'report-card.html', 'Report card')}${nav('judge', 'judge.html', 'Judge')}${nav('agents', 'agents.html', 'Agents')}</nav>
-    <form class="search" id="search"><input id="searchinput" type="text" aria-label="Find a token" autocomplete="off" spellcheck="false" placeholder="Paste a token address"></form>
+    <form class="search" id="search"><input id="searchinput" type="text" aria-label="${ctx.api ? 'Find a token or a wallet' : 'Find a token'}" autocomplete="off" spellcheck="false" placeholder="${ctx.api ? 'Paste a token or wallet address' : 'Paste a token address'}"></form>
     <button class="themebtn" type="button" id="themebtn" aria-label="Switch between light and dark" title="Light or dark">◐</button>
   </header>
   <p class="searchnote" id="searchnote" role="status" hidden></p>
@@ -292,7 +292,8 @@ const scene = (id, head, sub, vis, tag = 'h2') => `<section class="scene" id="${
       <div class="sc-text"><${tag}>${head}</${tag}>${sub ? `<p class="sc-sub">${sub}</p>` : ''}</div>
       ${vis ? `<div class="sc-vis">${vis}</div>` : ''}
     </section>`;
-const pasteBox = (id) => `<form class="lookup" id="${id}"><input id="${id}input" type="text" aria-label="Token or pool address" autocomplete="off" spellcheck="false" placeholder="Paste a token address"><button class="btn" type="submit">Look it up</button></form>
+// With a server behind the site (ctx.api), the same box takes a wallet too: the server tells which it was given.
+const pasteBox = (id, api = null) => `<form class="lookup" id="${id}"><input id="${id}input" type="text" aria-label="${api ? 'Token, pool or wallet address' : 'Token or pool address'}" autocomplete="off" spellcheck="false" placeholder="${api ? 'Paste a token or wallet address' : 'Paste a token address'}"><button class="btn" type="submit">Look it up</button></form>
         <p class="lookup-note" id="${id}-note" role="status">Not a buy signal. Most new tokens lose their money, flagged or not.</p>`;
 export function landingPage({ board, hero = null, claims = null, gap = null, judge = null, ctx }) {
   const c = claims ?? {};
@@ -346,8 +347,8 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
         </div>`));
   }
   // 6. try it
-  scenes.push(scene('s-look', 'Look up any token.', 'See who made it, who bought first, and how it ended.',
-    `${pasteBox('lookup')}${hero ? `<p class="eg">For example, <a href="launch.html?p=${esc(hero.pool)}"><bdi>${esc(hero.name)}</bdi></a>: ${esc(CARD.story(hero))}</p>` : ''}`));
+  scenes.push(scene('s-look', ctx.api ? 'Look up any token, or a whole wallet.' : 'Look up any token.', ctx.api ? 'See who made a token, who bought first, and how it ended. Paste a wallet to see that for every token in it.' : 'See who made it, who bought first, and how it ended.',
+    `${pasteBox('lookup', ctx.api)}${hero ? `<p class="eg">For example, <a href="launch.html?p=${esc(hero.pool)}"><bdi>${esc(hero.name)}</bdi></a>: ${esc(CARD.story(hero))}</p>` : ''}`));
   // 7. the judge
   if (judge?.n) {
     const k = judge.judge, total = KINDS.reduce((s, x) => s + k[x].n, 0) || 1;
@@ -356,7 +357,8 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
       `<div class="jbars">${KINDS.map((x) => `<span class="jbr ${x}"><span class="jbr-l">${JUDGE_WORDS[x]}</span><span class="jbr-t"><i style="--w:${((k[x].n / total) * 100).toFixed(1)}%"></i></span><b>${n(k[x].n)}</b></span>`).join('')}</div>`));
   }
   const pages = [['launches.html', 'Launches', 'Today\'s launches that weren\'t flagged.'], ['report-card.html', 'Report card', 'How often a flag meant the launch died.'],
-    ...(judge?.n ? [['judge.html', 'The judge', 'Its calls on launches that lasted, and how they turn out.']] : []), ['agents.html', 'For agents', 'Every call as a feed an agent can read.']];
+    ...(judge?.n ? [['judge.html', 'The judge', 'Its calls on launches that lasted, and how they turn out.']] : []), ['agents.html', 'For agents', 'Every call as a feed an agent can read.'],
+    ...(ctx.api ? [['wallet.html', 'Check a wallet', 'Which of its tokens were flagged, and how they ended.']] : [])];
   // The deck: every scene is one screen, and the page snaps from one to the next (site.css). The bar of short lines is
   // the progress along the top, lit by app.js.
   return `  <main class="view story" id="home">
@@ -364,7 +366,7 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
     ${scenes.join('\n    ')}
     <section class="scene end" id="s-end">
       <div class="sc-text"><h2>See for yourself.</h2>
-        ${pasteBox('lookup2')}
+        ${pasteBox('lookup2', ctx.api)}
       </div>
       <nav class="ways" aria-label="Pages">${pages.map(([href, t, say]) => `<a class="way" href="${href}"><b>${t}</b><span>${say}</span></a>`).join('')}</nav>
     </section>
@@ -450,6 +452,20 @@ export function launchShell() {
     <a class="back" href="index.html">← Back to launches</a>
     <p class="lede" id="launch-wait" role="status">Loading this launch…</p>
     <noscript><p class="caveat">A launch's page is drawn by a script, and scripts are off in this browser. The <a href="launches.html">list of launches</a> and the <a href="report-card.html">report card</a> work without one.</p></noscript>
+  </main>`;
+}
+
+// ---------- a wallet (filled in by app.js from the site's own server). Only built when there is a server to ask.
+export function walletShell() {
+  return `  <main class="view" id="wallet">
+    <div class="sec-head">
+      <h2>Check a wallet</h2>
+      <p class="what">Paste a Solana wallet address. You'll see which of its tokens were flagged at launch, and how they ended.</p>
+    </div>
+    <form class="lookup" id="walletform"><input id="walletinput" type="text" aria-label="Wallet address" autocomplete="off" spellcheck="false" placeholder="Paste a wallet address"><button class="btn" type="submit">Check it</button></form>
+    <p class="lookup-note" id="wallet-note" role="status">Only public balances are read. Nothing is connected or signed.</p>
+    <div id="wallet-out"></div>
+    <noscript><p class="caveat">This page is drawn by a script, and scripts are off in this browser.</p></noscript>
   </main>`;
 }
 

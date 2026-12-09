@@ -10,6 +10,7 @@
 //   judge --cap-sonnet <dollars> [--cap-haiku <dollars>] [--cards data/judge.db] [--max N] [--dry]   the judge's card for each launch with a day-three look and no card yet
 //                    Each model spends against its own cap, counted over every run. A model given no cap is not used.
 //                    --dry shows what would be read and sends nothing. With no cap nothing is sent: there is no default.
+//   wallet <address> [--json]   the tokens in a wallet, set against the record
 //   serve [--dir site/dist] [--port 8787] [--host 127.0.0.1] [--caller-header x-forwarded-for]   the built site, answering late reads for pasted addresses
 import { fileURLToPath } from 'node:url';
 import { CONFIG, VERSION } from './config.mjs';
@@ -22,6 +23,7 @@ import { createCandles } from './candles.mjs';
 import { buildCard, cardText } from './card.mjs';
 import { createLate } from './late.mjs';
 import { createSite } from './serve.mjs';
+import { createWallet } from './wallet.mjs';
 import { createWatch } from './watch.mjs';
 import { createJudge, judgePacket, plainRule } from './judge.mjs';
 import { createAnthropic } from './anthropic.mjs';
@@ -49,7 +51,8 @@ const lateReader = () => {
   const cg = createCoinGecko({ apiKey: process.env.COINGECKO_API_KEY, db, budget: CONFIG.budget, onWarn: (m) => log('WARNING', m) });
   const sol = createSolana({ rpcUrl: process.env.SOLANA_RPC_URL ?? 'https://api.mainnet-beta.solana.com', db, minIntervalMs: CONFIG.budget.rpcMinIntervalMs * 2 });
   const logger = createLogger({ cg, sol, db, cfg: CONFIG, version: VERSION, log });
-  return { cg, late: createLate({ cg, sol, db, cfg: CONFIG, version: VERSION, logger, log }) };
+  const late = createLate({ cg, sol, db, cfg: CONFIG, version: VERSION, logger, log });
+  return { cg, late, wallet: createWallet({ sol, cg, db, cfg: CONFIG, late, log }) };
 };
 // Our own count starts at zero on a fresh store. CoinGecko's meter knows about calls made elsewhere with the same
 // key, so the count is moved up to it. Returns false when the meter could not be read.
@@ -148,6 +151,23 @@ try {
       }
       console.log('CoinGecko calls so far:', cg.calls());
     }
+  } else if (cmd === 'wallet') {
+    // The tokens in a wallet, set against the record. Reads Solana, and CoinGecko once for every 50 tokens.
+    const address = args.find((a) => !a.startsWith('--'));
+    if (!address) { console.error('wallet needs a wallet address'); process.exitCode = 2; }
+    else {
+      const { cg, wallet } = lateReader();
+      if (!(await syncMeter(cg))) log('WARNING could not read the CoinGecko meter; relying on our own count of', cg.calls());
+      const r = await wallet.read(address);
+      if (args.includes('--json')) console.log(JSON.stringify(r, null, 2));
+      else if (r.state !== 'done') console.log(r.state, r.why ?? '');
+      else {
+        const said = (t) => (t.rec ? `${t.rec.kind}: ${t.rec.status}${t.rec.outcome ? `, ${t.rec.outcome.class} at ${t.rec.outcome.horizon}` : ''}` : t.sale ? 'in its launchpad sale' : 'not checked');
+        console.log(`${r.counts.held} tokens (${r.tokens.filter((t) => t.rec).length} on record, ${r.tokens.filter((t) => t.fold).length} folded away), ${r.counts.nfts} NFTs, ${r.counts.money} money coins, prices: ${r.priced}`);
+        for (const t of r.tokens.filter((x) => !x.fold).slice(0, 40)) console.log(`  ${String(t.name ?? t.mint.slice(0, 8)).padEnd(16)} ${(t.usd === null ? 'no price' : `$${t.usd.toFixed(2)}`).padStart(12)}${t.capped ? ' (capped)' : ''}  ${said(t)}`);
+      }
+      console.log('CoinGecko calls so far:', cg.calls());
+    }
   } else if (cmd === 'judge') {
     // Every launch with a day-three look, oldest look first, with the looks and grades the judge is shown. A launch
     // whose day-seven reading is due or in gets no card: it would not be a forecast.
@@ -183,9 +203,9 @@ try {
     cards.close();
   } else if (cmd === 'serve') {
     const dir = flag('--dir', root + 'site/dist'), port = Number(flag('--port', 8787)), host = flag('--host', '127.0.0.1');
-    const { cg, late } = lateReader();
+    const { cg, late, wallet } = lateReader();
     if (!(await syncMeter(cg))) log('WARNING could not read the CoinGecko meter; relying on our own count of', cg.calls());
-    const site = createSite({ dir, late, cfg: CONFIG, log, callerHeader: flag('--caller-header', null) });
+    const site = createSite({ dir, late, wallet, cfg: CONFIG, log, callerHeader: flag('--caller-header', null) });
     const server = await site.listen(port, host);
     keepOpen = true;
     log(`serving ${dir} on http://${host}:${port}`);

@@ -809,3 +809,16 @@ html:has(#home.story:not([hidden])) .foot { scroll-snap-align: end; }
 /* loose snapping with motion off, and while typing in a card, so the keyboard opening does not throw the page to another card */
 @media (prefers-reduced-motion: reduce) { html:has(#home.story:not([hidden])) { scroll-snap-type: y proximity; } }
 html:has(#home.story:not([hidden]) input:focus) { scroll-snap-type: y proximity; }
+
+/* ---------- a wallet: three counts, then its tokens as rows like the launches list */
+#wallet .lookup { margin-top: 4px; }
+#wallet-out { margin-top: 26px; }
+#wallet-out .say-wrap .say { font-size: clamp(26px, 6.6vw, 40px); }
+#wallet.has-wallet .sec-head, #wallet.has-wallet #wallet-note { display: none; }
+#wallet.has-wallet #wallet-out { margin-top: 20px; }
+.wcounts { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 8px 30px; margin: 20px 0 16px; }
+.wc { font-size: 14px; color: var(--ink-2); display: grid; gap: 3px; }
+.wc b { font-family: var(--display); font-weight: 700; font-size: 30px; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; }
+.wc.stop b { color: var(--stop); }
+#wallet-out .caveat { margin-top: 18px; }
+#wallet-out .boardnote a { color: inherit; text-underline-offset: 3px; }
