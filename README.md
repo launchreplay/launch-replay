@@ -192,8 +192,16 @@ node src/cli.mjs report   # what is in the local store
 node src/cli.mjs card     # each check against what happened to the launches
 node src/cli.mjs late <address>   # one late read of a token or pool that never had a look
 node src/cli.mjs wallet <address> # the tokens in a wallet, set against the record
+node site/build.mjs --api api     # build the site from the store, into site/dist. No network
 node src/cli.mjs serve    # the built site on 127.0.0.1:8787, answering pasted addresses
 ```
+
+What to expect from a fresh copy:
+
+- **The first `tick` is slow.** It catches up on the last hour of new pools and reads Solana at a polite pace. On a clean clone on 2026-12-10 a pass took about three minutes, and the first two passes used about 200 CoinGecko calls between them.
+- **`card` has nothing to grade at first.** A launch is graded an hour after its pool opens, by a later `tick`. Run `tick` again after an hour and the first outcomes appear.
+- **`serve` needs a built site.** Run `node site/build.mjs --api api` after a `tick`. Both commands say so if you skip a step.
+- **With no key in `.env`**, every command that needs the network stops with one line saying so. `npm test`, `report`, `card` and the site build work with no key.
 
 `node src/cli.mjs run` repeats a pass every two minutes. It only starts when `LONGTAIL_HOST=remote` is set, so it cannot be left running on a laptop by accident.
 

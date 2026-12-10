@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../src/db.mjs';
-import { createCoinGecko, BudgetError } from '../src/coingecko.mjs';
+import { createCoinGecko, BudgetError, KeyError } from '../src/coingecko.mjs';
 import { memoryDbClock } from './helpers.mjs';
 
 const KEY = 'CG-test-key-not-real';
@@ -115,4 +115,9 @@ test('a definite "no" from CoinGecko means it is up; an answer we cannot parse d
   for (let k = 0; k < 6; k++) assert.equal((await cg.get('x', '/x')).skipped, undefined); // 503 503 404(clears) 503 503 200-unparseable(does not clear)
   await cg.get('x', '/x'); // the third failure in a row since the 404
   assert.equal((await cg.get('x', '/x')).skipped, 'outage');
+});
+
+// A first run with no key in .env gets its own kind of error, which the command line turns into one plain line.
+test('with no key the client refuses to start, with an error the command line can name', () => {
+  for (const apiKey of [undefined, '']) assert.throws(() => createCoinGecko({ apiKey, db: openDb(':memory:'), budget: {} }), KeyError);
 });

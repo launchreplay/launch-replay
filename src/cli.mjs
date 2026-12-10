@@ -13,9 +13,10 @@
 //   wallet <address> [--json]   the tokens in a wallet, set against the record
 //   serve [--dir site/dist] [--port 8787] [--host 127.0.0.1] [--caller-header x-forwarded-for]   the built site, answering late reads for pasted addresses
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
 import { CONFIG, VERSION } from './config.mjs';
 import { openDb } from './db.mjs';
-import { createCoinGecko, BudgetError } from './coingecko.mjs';
+import { createCoinGecko, BudgetError, KeyError } from './coingecko.mjs';
 import { createSolana } from './solana.mjs';
 import { createLogger } from './logger.mjs';
 import { createGrader } from './outcomes.mjs';
@@ -116,11 +117,12 @@ try {
     }
     log('stopped');
   } else if (cmd === 'report') {
-    const q = (sql) => db.raw.prepare(sql).all();
-    console.log('calls by endpoint:', q(`SELECT vendor, endpoint, COUNT(*) n, SUM(status BETWEEN 200 AND 299) ok FROM api_calls GROUP BY 1, 2 ORDER BY n DESC`));
-    console.log('pools:', q(`SELECT admitted, reason, COUNT(*) n FROM pools GROUP BY 1, 2 ORDER BY n DESC`));
-    console.log('screens:', q(`SELECT stage, screener_version v, status, reason, COUNT(*) n FROM screens GROUP BY 1, 2, 3, 4 ORDER BY n DESC`));
-    console.log('ticks:', q(`SELECT COUNT(*) n, SUM(capped) capped, SUM(errors) errors, MIN(at) first, MAX(at) last FROM ticks`));
+    // Each count as a small table. A fresh store has nothing in it yet, and says so.
+    const show = (label, sql) => { const rows = db.raw.prepare(sql).all().map((r) => ({ ...r })); console.log(label); if (rows.length) console.table(rows); else console.log('  nothing yet'); };
+    show('calls by endpoint:', `SELECT vendor, endpoint, COUNT(*) n, SUM(status BETWEEN 200 AND 299) ok FROM api_calls GROUP BY 1, 2 ORDER BY n DESC`);
+    show('pools:', `SELECT admitted, reason, COUNT(*) n FROM pools GROUP BY 1, 2 ORDER BY n DESC`);
+    show('screens:', `SELECT stage, screener_version v, status, reason, COUNT(*) n FROM screens GROUP BY 1, 2, 3, 4 ORDER BY n DESC`);
+    show('passes:', `SELECT COUNT(*) n, SUM(capped) capped, SUM(errors) errors, MIN(at) first, MAX(at) last FROM ticks`);
     // Looks that never happened. They are gaps in coverage and are reported as such, never filled in later.
     const late = new Date(Date.now() - 60 * 60_000).toISOString();
     console.log('missed first looks:', db.raw.prepare(`SELECT COUNT(*) n FROM pools p WHERE admitted = 1 AND first_seen_at < ?
@@ -203,6 +205,11 @@ try {
     cards.close();
   } else if (cmd === 'serve') {
     const dir = flag('--dir', root + 'site/dist'), port = Number(flag('--port', 8787)), host = flag('--host', '127.0.0.1');
+    // The site is built from the store, and a fresh copy has neither. Say what to run instead of serving nothing.
+    if (!existsSync(`${dir.replace(/[\\/]+$/, '')}/index.html`)) {
+      console.error(`There is no built site in ${dir}.\nRun "node src/cli.mjs tick" to fill the store, then "node site/build.mjs --api api" to build the site from it.`);
+      process.exitCode = 2;
+    } else {
     const { cg, late, wallet } = lateReader();
     if (!(await syncMeter(cg))) log('WARNING could not read the CoinGecko meter; relying on our own count of', cg.calls());
     const site = createSite({ dir, late, wallet, cfg: CONFIG, log, callerHeader: flag('--caller-header', null) });
@@ -212,11 +219,13 @@ try {
     const stop = () => { server.close(); site.idle().finally(() => { db.close(); process.exit(0); }); };
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
+    }
   } else {
-    console.log('commands: usage | dexes | tick [--max N] | run | report | card [--horizon h1] [--version v0.6] [--json] | late <address> [--json] | serve [--dir site/dist] [--port 8787] [--host 127.0.0.1]');
+    console.log('commands: usage | dexes | tick [--max N] | run | report | card [--horizon h1] [--version v0.6] [--json] | late <address> [--json] | wallet <address> [--json] | judge --cap-sonnet <dollars> [--dry] | serve [--dir site/dist] [--port 8787] [--host 127.0.0.1]');
   }
 } catch (e) {
   if (e instanceof BudgetError) { console.error(e.message); process.exitCode = 3; }
+  else if (e instanceof KeyError) { console.error('No CoinGecko API key. Copy .env.example to .env and put your key after COINGECKO_API_KEY=.'); process.exitCode = 2; }
   else throw e;
 } finally {
   if (!keepOpen) db.close(); // the server closes the store itself, when it stops

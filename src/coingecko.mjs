@@ -4,12 +4,16 @@
 export class BudgetError extends Error {
   constructor(n, stop) { super(`CoinGecko call budget reached: ${n} of ${stop}. No call was sent.`); this.name = 'BudgetError'; }
 }
+// No key at all: the one mistake a first run makes. Said in a line, not thrown as a stack trace (see cli.mjs).
+export class KeyError extends Error {
+  constructor() { super('COINGECKO_API_KEY is not set'); this.name = 'KeyError'; }
+}
 
 const BASE = 'https://pro-api.coingecko.com/api/v3';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fetch, sleep = pause, now = Date.now, onWarn = () => {} }) {
-  if (!apiKey) throw new Error('COINGECKO_API_KEY is not set');
+  if (!apiKey) throw new KeyError();
   let lastAt = 0;
   let warned = false;
   let failStreak = 0, outageUntil = 0;
