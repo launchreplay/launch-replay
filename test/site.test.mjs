@@ -215,6 +215,7 @@ test('the site builds from a store, counts what is there, and never prints a hol
     // and at minute 12 it did.
     const egLine = index.split('<p class="eg">')[1].split('</p>')[0];
     assert.ok(egLine.includes('href="launch.html?p=PoolFlagged') && egLine.includes('taken out at minute 12'), egLine);
+    assert.ok(!egLine.includes('&lt;') && !/<p\b/.test(egLine), 'the example reads as a sentence, with no markup showing: ' + egLine);
     // The same launch drawn as a card (card.js), from the file the build wrote for it.
     await import('../site/assets/card.js');
     const example = globalThis.LR_CARD.card(JSON.parse(readFileSync(join(out, 'data', 'launch', 'PoolFlaggedAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.json'), 'utf8')), { href: 'launch.html?p=PoolFlagged' });

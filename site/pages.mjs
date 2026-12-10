@@ -346,9 +346,9 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
           <span class="tl-pt gone" style="--x:88%"><b>Money leaves</b><small>median</small></span>
         </div>`));
   }
-  // 6. try it
+  // 6. try it. The card's story comes wrapped in its own paragraph; here it is one sentence inside this one.
   scenes.push(scene('s-look', ctx.api ? 'Look up any token, or a whole wallet.' : 'Look up any token.', ctx.api ? 'See who made a token, who bought first, and how it ended. Paste a wallet to see that for every token in it.' : 'See who made it, who bought first, and how it ended.',
-    `${pasteBox('lookup', ctx.api)}${hero ? `<p class="eg">For example, <a href="launch.html?p=${esc(hero.pool)}"><bdi>${esc(hero.name)}</bdi></a>: ${esc(CARD.story(hero))}</p>` : ''}`));
+    `${pasteBox('lookup', ctx.api)}${hero ? `<p class="eg">For example, <a href="launch.html?p=${esc(hero.pool)}"><bdi>${esc(hero.name)}</bdi></a>: ${esc(CARD.story(hero).replace(/<[^>]+>/g, ''))}</p>` : ''}`));
   // 7. the judge
   if (judge?.n) {
     const k = judge.judge, total = KINDS.reduce((s, x) => s + k[x].n, 0) || 1;
