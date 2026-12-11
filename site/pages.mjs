@@ -391,7 +391,7 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
     scenes.push(scene('s-judge', 'The few that last are read again.', `${judge.models.map((m) => esc(MODEL_NAMES[m] ?? m)).join(' and ')} reads launches still standing at day 3${of} and says how each will stand at day 7. Each call is graded when its launch reaches day 7. Not a buy signal.`,
       `<div class="jbars">${KINDS.map((x) => `<span class="jbr ${x}"><span class="jbr-l">${JUDGE_WORDS[x]}</span><span class="jbr-t"><i style="--w:${((k[x].n / total) * 100).toFixed(1)}%"></i></span><b>${n(k[x].n)}</b></span>`).join('')}</div>`));
   }
-  const pages = [['launches.html', 'Launches', 'Today\'s launches that weren\'t flagged.'], ['report-card.html', 'Report card', 'How often a flag meant the launch died.'],
+  const pages = [['launches.html', 'Launches', board.cant?.n ? 'Today\'s launches that one wallet can\'t empty.' : 'Today\'s launches that weren\'t flagged.'], ['report-card.html', 'Report card', dayOn ? 'Which launches were still trading a day later.' : 'How often a flag meant the launch died.'],
     ...(judge?.n ? [['judge.html', 'The judge', 'Its calls on launches that lasted, and how they turn out.']] : []), ['agents.html', 'For agents', 'Every call as a feed an agent can read.'],
     ...(ctx.api ? [['wallet.html', 'Check a wallet', 'Which of its tokens were flagged, and how they ended.']] : [])];
   // The deck: every scene is one screen, and the page snaps from one to the next (site.css). The bar of short lines is
@@ -458,7 +458,7 @@ const shortRow = (r, nowIso) => {
   const cls = o ? o.cls : r.g === 'gone' ? 'dead' : 'wait';
   return `<a class="lr" href="launch.html?p=${esc(r.p)}"><span class="tok">${avatar(r.n, r.i)}<span><span class="nm"><bdi>${esc(r.n)}</bdi></span><br><span class="meta">${ago(r.c, nowIso)}, pool ${usd(r.m)}</span></span></span><span class="lr-o ${cls}">${esc(say)}${o?.small ? `<small>${esc(o.small.split(' · ')[0])}</small>` : ''}</span></a>`;
 };
-export function boardPage({ board, rows, ctx }) {
+function boardPageFlags({ board, rows }) {
   const FIRST = 12;
   const list = rows.filter((r) => r.g !== 'flagged');
   const later = board.later?.n >= 30 ? `Before today, ${n(board.later.standing)} of ${n(board.later.n)} launches listed here were still trading six hours in.` : '';
@@ -477,6 +477,48 @@ ${list.slice(FIRST).map((r) => `        ${shortRow(r, board.exported_at)}`).join
       </div></details>` : ''}` : '<p class="empty">No launch in the last 24 hours got through without a flag.</p>'}
       <p class="caveat">Not flagged isn't a pass. ${later || 'Most new tokens lose their money, flagged or not.'}</p>
       <p class="boardnote">${board.flagged ? `${n(board.flagged)} flagged launch${board.flagged === 1 ? " isn't" : "es aren't"} listed. ` : ''}Paste any token at the top to look one up. Pool data: ${CG}.</p>
+    </section>
+  </main>`;
+}
+
+// The Launches page. With launches nobody can empty in the day, it lists those: the ones that still had half their money
+// at minute 30 or are too new to say, newest first, and the ones that had lost more than half folded under them. Each
+// row says what the first look found. Launches one wallet can empty are nearly all gone within the day, so they are a
+// count. With none to list, the page is the earlier one: the launches no check flagged.
+export function boardPage({ board, rows, cant = [], ctx }) {
+  if (!cant.length) return boardPageFlags({ board, rows, ctx });
+  const FIRST = 12, keep = board.keep ?? 0.5;
+  const lost = cant.filter((r) => r.k !== null && r.k !== undefined && r.k < keep), list = cant.filter((r) => !lost.includes(r));
+  const tag = (r) => (!r.f?.length ? (r.s === 'unknown' ? 'Not everything could be read' : 'Passed every check') : `Flag: ${CHECK_SHORT[r.f[0]].replace(/^./, (ch) => ch.toLowerCase())}${r.f.length > 1 ? `, and ${r.f.length - 1} more` : ''}`);
+  const line = (r) => {
+    const o = r.o ? outcomeWords(r.o) : null, k = r.k, hasK = k !== null && k !== undefined;
+    // No later reading yet: what the 30-minute look found, or that it hasn't come. A flagged launch has no place of its
+    // own for that, so its age says whether the second look is still due.
+    const due = (Date.parse(board.exported_at) - Date.parse(r.c)) / 60_000 <= 65;
+    const say = o ? o.text : hasK ? (k < keep ? STATUS.gone : k >= 1.05 ? `${k.toFixed(1)}x the money it started with` : `${Math.round(Math.min(1, k) * 100)}% of its money left`) : STATUS[r.g] ?? (due ? STATUS.wait : STATUS.unjudged);
+    const small = o?.small ? o.small.split(' · ')[0] : !o && hasK && k >= keep ? 'at minute 30' : '';
+    const cls = o ? o.cls : hasK && k < keep ? 'dead' : 'wait';
+    return `<a class="lr" href="launch.html?p=${esc(r.p)}"><span class="tok">${avatar(r.n, r.i)}<span><span class="nm"><bdi>${esc(r.n)}</bdi></span><br><span class="meta">${ago(r.c, board.exported_at)}, pool ${usd(r.m)}</span><span class="lr-f${r.f?.length ? ' flag' : ''}">${esc(tag(r))}</span></span></span><span class="lr-o ${cls}">${esc(say)}${small ? `<small>${esc(small)}</small>` : ''}</span></a>`;
+  };
+  const rest = board.checked - cant.length, later = board.cant_later?.n >= 30 ? board.cant_later : null;
+  return `  <main class="view" id="board-page">
+    <section id="board">
+      <div class="sec-head">
+        <h2>Launches</h2>
+        <p class="what"><b>${n(cant.length)}</b> of the ${n(board.checked)} launches checked in the last 24 hours can't be emptied by one wallet. ${list.length ? `${list.length === cant.length ? (list.length === 1 ? 'Here it is.' : 'Here they are, newest first.') : `${n(list.length)} still had at least half their money at minute 30, or are too new to say. Here ${list.length === 1 ? 'it is' : 'they are, newest first'}.`}` : 'Every one of them had lost more than half its money by minute 30.'}</p>
+        <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span></p>
+      </div>
+      ${list.length ? `<div class="lrs">
+${list.slice(0, FIRST).map((r) => `        ${line(r)}`).join('\n')}
+      </div>
+      ${list.length > FIRST ? `<details class="more-rows"><summary>Show ${n(list.length - FIRST)} more</summary><div class="lrs">
+${list.slice(FIRST).map((r) => `        ${line(r)}`).join('\n')}
+      </div></details>` : ''}` : ''}
+      ${lost.length ? `<details class="more-rows"><summary>Show ${n(lost.length)} that lost more than half by minute 30</summary><div class="lrs">
+${lost.map((r) => `        ${line(r)}`).join('\n')}
+      </div></details>` : ''}
+      <p class="caveat">Not a buy signal. ${later ? `Before today, ${n(later.k)} of ${n(later.n)} launches like the ones listed first were still trading a day later.` : 'Most new tokens lose their money, flagged or not.'}</p>
+      <p class="boardnote">${rest > 0 ? `The other ${n(rest)} ${rest === 1 ? 'launch isn\'t' : 'launches aren\'t'} listed: one wallet could empty ${rest === 1 ? 'it' : 'them'}, or that couldn't be read. ` : ''}Paste any token at the top to look one up. Pool data: ${CG}.</p>
     </section>
   </main>`;
 }

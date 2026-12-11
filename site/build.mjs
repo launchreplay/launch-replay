@@ -289,10 +289,16 @@ const board = {
 const watchGone = (s) => { const v = watchView(s.pool); return v && v.gone_min !== null ? v : null; };
 const row = (s) => ({ ...(!s.outcome && watchGone(s) ? { wg: Math.max(1, Math.round(watchGone(s).gone_min)), ...((watchGone(s).money ?? watchGone(s).lp ?? 0) > CONFIG.outcomes.emptiedRatio ? { wh: 1 } : {}) } : {}), p: s.pool, n: s.name, d: s.dex, c: s.created_at, i: imageBy.get(s.pool) ?? undefined, q: sparkFor(s.pool, s.created_at, wasPulled(s) ? removedAt(s) : null) ?? undefined, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
   o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
-const boardRow = (s) => ({ ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30 });
+const boardRow = (s) => ({ ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30,
+  // e: what the first look read on who can empty the pool. f: the checks that failed, at the look that said the most.
+  e: s.first.checks?.liquidity_pullable?.state ?? null, f: CHECK_ORDER.filter((c) => s.said.checks?.[c]?.state === 'fail') });
 const SHOWN_FLAGGED = SINGLE ? 120 : 300;
 // Launches lists only what no check flagged: flagged launches are a count there.
 const boardRows = day.filter((s) => s.place !== 'flagged').map(boardRow);
+// What the Launches page lists when there are any: the day's launches nobody can empty, flagged for something else or
+// not. Launches one wallet can empty are nearly all gone within the day, so they are a count there.
+const cantRows = day.filter((s) => s.first.checks?.liquidity_pullable?.state === 'pass').map(boardRow);
+board.cant = { n: cantRows.length, lost: cantRows.filter((r) => r.k !== null && r.k < BOARD_KEEP).length };
 
 // ---------- one launch to open the page with: the biggest pool we flagged in that day that then lost its money
 const emptied = day.filter((s) => s.status === 'flagged' && s.outcome?.class === 'emptied' && s.money !== null && s.flagged_min !== null && s.flagged_min < 15);
@@ -430,6 +436,8 @@ const BIG_POOL_USD = 30_000;
     through: grp(cant.filter((r) => r.place === 'through')) };
   // "Quiet" (under five trades in the hour) counts as no longer standing at the reading it is graded at. It is not
   // always the end, and the report card says how often it wasn't.
+  // for the Launches page: how launches like the ones it lists went on, a day later
+  board.cant_later = claims.day.kept;
   const quiet = record.filter((r) => r.six?.class === 'quiet' && r.day);
   claims.quiet = { n: quiet.length, back: quiet.filter((r) => r.day === 'standing').length };
 }
@@ -536,7 +544,7 @@ const readBy = firstVersions.length ? `The launches here were first read by chec
 // that came off a launchpad sale. Counted over every launch on record that was graded then.
 const goneBy = (kind) => { const g = cohortRows.filter((r) => r.kind === kind && ['gone', 'dumped', 'kept'].includes(r.six)); return wilson(g.filter((r) => r.six === 'gone').length, g.length); };
 claims.kinds = { pullable: goneBy('pullable'), launchpad: goneBy('launchpad') };
-const boardHtml = boardPage({ board, rows: boardRows, ctx });
+const boardHtml = boardPage({ board, rows: boardRows, cant: cantRows, ctx });
 // The judge so far: its calls, and how each kind stood at day seven once that reading is in. Launches on the site only.
 // Counted: a launch that was standing at the judge's own reading (as the site grades it, set right where it was),
 // with a card written before its day-seven mark. Graded: against a day-seven reading made after the card.
@@ -567,7 +575,7 @@ if (SINGLE) {
   // Every view in one page. Only launches that have a row on it get their data, in one file beside the page.
   mkdirSync(out, { recursive: true });
   copyImages();
-  const shown = new Set([...boardRows.map((r) => r.p), ...(mainCard ? gradedRecent(mainCard.version).map((r) => r.p) : []), ...(hero ? [hero.pool] : []), ...picks.map((p) => p.doc.pool), ...judgeRows.map((r) => r.p), ...feed.calls.slice(0, 15).map((c) => c.pool), ...feed.calls.filter((c) => c.call === 'flagged' && c.outcome).slice(0, 1).map((c) => c.pool)]);
+  const shown = new Set([...boardRows.map((r) => r.p), ...cantRows.map((r) => r.p), ...(mainCard ? gradedRecent(mainCard.version).map((r) => r.p) : []), ...(hero ? [hero.pool] : []), ...picks.map((p) => p.doc.pool), ...judgeRows.map((r) => r.p), ...feed.calls.slice(0, 15).map((c) => c.pool), ...feed.calls.filter((c) => c.call === 'flagged' && c.outcome).slice(0, 1).map((c) => c.pool)]);
   const byPool = new Map(all.map((s) => [s.pool, s]));
   const launches = {}, index = {};
   for (const pool of shown) { const s = byPool.get(pool); if (!s) continue; launches[pool] = launchFile(s); index[pool] = pool; if (s.mint) index[s.mint] = pool; }

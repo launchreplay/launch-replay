@@ -166,27 +166,33 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.ok(!card.includes('id="record"') && !card.includes('class="claims"') && !card.includes('When the money') && !card.includes('class="gbar'));
     assert.ok(!card.includes('How far ahead of a money pull'));
 
-    // Launches lists only the launches no check flagged, one short row each, and every checked launch is in exactly
-    // one place: the feed says where, the list shows the ones not flagged, and the flagged ones are a count.
+    // Launches lists the launches nobody can empty, one short row each, flagged for something else or not. The one a
+    // single wallet could empty is a count. Every checked launch is still in exactly one place in the feed.
     const places = {};
     for (const c of feed) places[c.place] = (places[c.place] ?? 0) + 1;
     assert.deepEqual(places, { flagged: 2, lost_its_money: 2, second_look_missed: 1, too_new: 1, got_through: 2 });
     assert.equal(feed.length, 8);
     const listed = [...board.matchAll(/<a class="lr" href="launch\.html\?p=([A-Za-z0-9]+)"/g)].map((m) => m[1]);
-    assert.deepEqual([...listed].sort(), feed.filter((c) => c.place !== 'flagged').map((c) => c.pool).sort());
-    assert.equal(listed.length, 6);
-    for (const pool of ['PoolFlagged', 'PoolLateFlag']) assert.ok(!board.includes(`launch.html?p=${pool}`), pool);
+    assert.deepEqual([...listed].sort(), feed.filter((c) => !c.pool.startsWith('PoolFlagged')).map((c) => c.pool).sort());
+    assert.equal(listed.length, 7);
+    assert.ok(!board.includes('launch.html?p=PoolFlagged'), 'the launch one wallet could empty is not listed');
+    // a launch flagged for something else is listed, and its row says what for
+    assert.ok(/class="lr-f flag">Flag: [a-z]/.test(rowOf(board, 'PoolLateFlag')), rowOf(board, 'PoolLateFlag'));
+    assert.ok(rowOf(board, 'PoolPassed').includes('<span class="lr-f">Passed every check</span>'));
     assert.ok(!board.includes('class="lrow"') && !board.includes('id="filters"') && !board.includes('class="funnel"'));
-    assert.ok(board.includes('<p class="what"><b>6</b> of the 8 launches checked in the last 24 hours weren\'t flagged.'));
-    assert.ok(board.includes('<p class="boardnote">2 flagged launches aren\'t listed.'));
-    // not flagged is never said as a pass
-    assert.ok(board.includes('<p class="caveat">Not flagged isn\'t a pass. Most new tokens lose their money, flagged or not.</p>'));
+    assert.ok(board.includes('<p class="what"><b>7</b> of the 8 launches checked in the last 24 hours can\'t be emptied by one wallet.'));
+    assert.ok(board.includes('<p class="boardnote">The other 1 launch isn\'t listed: one wallet could empty it, or that couldn\'t be read.'));
+    // being listed is never said as a pass, and with too few launches a day on there is no figure for how they went
+    assert.ok(board.includes('<p class="caveat">Not a buy signal. Most new tokens lose their money, flagged or not.</p>'));
+    // the ones that had lost more than half by minute 30 are folded under the rest
+    assert.ok(/<summary>Show 2 that lost more than half by minute 30<\/summary>/.test(board));
     // of the two listed as through, one had no red flags and one couldn't be fully checked (an unread check at its second look)
     assert.deepEqual(feed.filter((c) => c.place === 'got_through').map((c) => c.call).sort(), ['could_not_check_everything', 'no_red_flags']);
     // each row says where its launch sits
     assert.ok(rowOf(board, 'PoolPassed').includes('1.1x the money it started with<small>after 1 hour</small>'));
     assert.ok(rowOf(board, 'PoolPassed').includes('pool $15k'));
-    assert.ok(rowOf(board, 'PoolHalf').includes('Too new to tell'));
+    // exactly half the money left at minute 30 is kept, and with no later reading yet the row says what that look found
+    assert.ok(rowOf(board, 'PoolHalf').includes('50% of its money left<small>at minute 30</small>'), rowOf(board, 'PoolHalf'));
     // two looks by different versions of the checks are still compared: a hair under half is gone
     assert.ok(rowOf(board, 'PoolMixed').includes('Lost its money by minute 30') && callOf('PoolMixed').place === 'lost_its_money');
     assert.ok(rowOf(board, 'PoolDrained').includes('Lost its money by minute 30') && callOf('PoolDrained').place === 'lost_its_money');
@@ -529,7 +535,7 @@ test('the build reads the store it is given wherever the flags sit, shows a name
     assert.ok(row.includes('<span class="lt">First hour</span><b>1.5x</b>'), row.slice(0, 600));
     assert.ok(row.includes(' · 1 of 2 with this name'));
     // A wallet can only be read by the site's own server. Without one there is no wallet page and no box offers it.
-    assert.ok(!existsSync(join(full, 'wallet.html')) && !index.includes('wallet'));
+    assert.ok(!existsSync(join(full, 'wallet.html')) && !index.includes('wallet.html') && !/Check a wallet|wallet address/i.test(index));
     assert.ok(index.includes('placeholder="Paste a token address"'));
     const served = join(dir, 'served');
     assert.equal(spawnSync(process.execPath, [BUILD, path, '--out', served, '--api', 'api'], { encoding: 'utf8' }).status, 0);
