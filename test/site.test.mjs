@@ -726,3 +726,20 @@ test('a judge card shows on its launch and on the report card, with the model\'s
     assert.equal(JSON.parse(readFileSync(join(bare, 'data', 'launch', `${A}.json`), 'utf8')).judge, null);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// The landing's fifth card. Nearly every launch is flagged, so "the flag came first" is no finding. When the record
+// has both sides of the one check a pull depends on, the card shows that comparison; with too few on either side it
+// falls back to the flag and the pull, as before.
+test('the landing sets the launches one wallet could empty beside those none could', async () => {
+  const { landingPage } = await import('../site/pages.mjs');
+  const base = { flagged_first: 40, timed: 41, lead_median: 9.6 };
+  const page = (split) => landingPage({ board: { checked: 8 }, claims: { ...base, split }, ctx: { api: null, record_since: '2026-12-03T00:00:00Z' } });
+  const both = page({ can_n: 4649, can_pulled: 4348, cant_n: 1393, cant_pulled: 0, unread_n: 294, unread_pulled: 237 });
+  const card = both.split('id="s-split"')[1].split('</section>')[0], text = card.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(text.includes('Where one wallet could take the money out, it was taken out in 4,348 of 4,649 launches. Where no single wallet could, it was taken out in 0 of 1,393.'), text);
+  assert.ok(card.includes('style="--w:93.5%"') && card.includes('style="--w:0.0%"'), 'each bar is its own share, and the second is empty');
+  assert.ok(!both.includes('id="s-warn"') && !/warning comes first|flag came first/i.test(both), 'the old claim is not made beside it');
+  // 12 launches on one side is too few to set against the other
+  const thin = page({ can_n: 4649, can_pulled: 4348, cant_n: 12, cant_pulled: 0, unread_n: 0, unread_pulled: 0 });
+  assert.ok(!thin.includes('id="s-split"') && thin.includes('id="s-warn"'));
+});

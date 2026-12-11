@@ -238,8 +238,12 @@ function claimsSection(c, ctx, { led = false } = {}) {
   }
   if (c.flagged_first >= 30 && c.lead_median !== null) {
     const m = Math.max(1, Math.round(c.lead_median)), flaggedShare = c.launches ? c.flagged_any / c.launches : 0;
-    items.push([`${m}<small>minute${m === 1 ? '' : 's'}</small>`, 'is how far ahead the flag came, at the median, when the money was taken out.',
-      `A flag came first in ${n(c.flagged_first)} of ${n(c.timed)}. ${n(c.not_flagged_in_time)} ${c.not_flagged_in_time === 1 ? 'wasn\'t' : 'weren\'t'} flagged in time.${c.untimed ? ` In ${n(c.untimed)} more, money had started leaving before the first look, so ${c.untimed === 1 ? 'it isn\'t' : 'they aren\'t'} timed.` : ''}${c.clean_since ? ` Every miss was read by checks ${esc(c.clean_since.before)} or earlier; checks ${esc(c.clean_since.from)}${c.clean_since.to !== c.clean_since.from ? ` to ${esc(c.clean_since.to)}` : ''} flagged all ${n(c.clean_since.n)} of theirs first.` : ''}${c.late_looks ? ` ${n(c.late_looks)} more whose money was taken out ${c.late_looks === 1 ? 'was' : 'were'} first read more than ten minutes in, and ${c.late_looks === 1 ? 'is' : 'are'} left out.` : ''}${flaggedShare >= 0.5 ? ` ${flaggedShare >= 0.9 ? 'Nearly every launch gets' : 'Most launches get'} flagged (${n(c.flagged_any)} of ${n(c.launches)}), so read what a flag says: each launch's page gives the reason.` : ''}`]);
+    // Where the record has both sides of the one check a pull depends on, that comparison is the figure, and the lead
+    // time is a detail under it. Nearly every launch is flagged, so "a flag came first" is not a finding by itself.
+    const sp = c.split && c.split.can_n >= 30 && c.split.cant_n >= 30 ? c.split : null;
+    items.push([sp ? pct(sp.can_pulled / sp.can_n) : `${m}<small>minute${m === 1 ? '' : 's'}</small>`,
+      sp ? 'of the launches one wallet could empty had the money taken out.' : 'is how far ahead the flag came, at the median, when the money was taken out.',
+      `${sp ? `${n(sp.can_pulled)} of ${n(sp.can_n)}. Where no single wallet could take it out, it was taken out in ${n(sp.cant_pulled)} of ${n(sp.cant_n)}. When it was taken out after the first look, the flag came a median ${m} minute${m === 1 ? '' : 's'} before. ` : ''}A flag came first in ${n(c.flagged_first)} of ${n(c.timed)}. ${n(c.not_flagged_in_time)} ${c.not_flagged_in_time === 1 ? 'wasn\'t' : 'weren\'t'} flagged in time.${c.untimed ? ` In ${n(c.untimed)} more, money had started leaving before the first look, so ${c.untimed === 1 ? 'it isn\'t' : 'they aren\'t'} timed.` : ''}${c.clean_since ? ` Every miss was read by checks ${esc(c.clean_since.before)} or earlier; checks ${esc(c.clean_since.from)}${c.clean_since.to !== c.clean_since.from ? ` to ${esc(c.clean_since.to)}` : ''} flagged all ${n(c.clean_since.n)} of theirs first.` : ''}${c.late_looks ? ` ${n(c.late_looks)} more whose money was taken out ${c.late_looks === 1 ? 'was' : 'were'} first read more than ten minutes in, and ${c.late_looks === 1 ? 'is' : 'are'} left out.` : ''}${flaggedShare >= 0.5 ? ` ${flaggedShare >= 0.9 ? 'Nearly every launch gets' : 'Most launches get'} flagged (${n(c.flagged_any)} of ${n(c.launches)}), so read what a flag says: each launch's page gives the reason.` : ''}`]);
   }
   if (led && c.six_n >= 30) {
     const rest = [c.six_quiet ? `${n(c.six_quiet)} more had gone quiet (under five trades in the last hour) without being emptied` : '', c.six_dumped ? `${n(c.six_dumped)} had fallen 80% or more in price` : ''].filter(Boolean).join(', and ');
@@ -335,8 +339,19 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
           <div class="maxis" aria-hidden="true"><span>pool opens</span><span>30 min</span><span>60 min</span></div>
         </div>`));
   }
-  // 5. the warning. Only the gap between the flag and the pull is drawn: it is the one median of the same launches.
-  if (c.flagged_first >= 30 && c.timed && c.lead_median !== null) {
+  // 5. which ones. Nearly every launch is flagged for something, so "the flag came first" would say little. What the
+  // record can show is the one check a pull depends on, with both of its sides: where one wallet could take the money
+  // out, and where none could. Shown only when both sides have 30 launches old enough to grade.
+  const sp = c.split && c.split.can_n >= 30 && c.split.cant_n >= 30 ? c.split : null;
+  if (sp) {
+    const row = (cls, label, k, of) => `<div class="sp-row ${cls}"><span class="sp-l">${label}</span><b>${n(k)} of ${n(of)}</b><span class="sp-t"><i style="--w:${((k / of) * 100).toFixed(1)}%"></i></span></div>`;
+    scenes.push(scene('s-split', 'One check tells you which.', `Where one wallet could take the money out, it was taken out in ${n(sp.can_pulled)} of ${n(sp.can_n)} launches. Where no single wallet could, it was taken out in ${n(sp.cant_pulled)} of ${n(sp.cant_n)}.`,
+      `<div class="sp" role="img" aria-label="Money taken out: ${n(sp.can_pulled)} of ${n(sp.can_n)} launches where one wallet could, ${n(sp.cant_pulled)} of ${n(sp.cant_n)} where no single wallet could.">
+          <p class="sp-h">Launches where the money was taken out</p>
+          ${row('can', 'One wallet could', sp.can_pulled, sp.can_n)}
+          ${row('cant', 'No single wallet could', sp.cant_pulled, sp.cant_n)}
+        </div>`));
+  } else if (c.flagged_first >= 30 && c.timed && c.lead_median !== null) {
     const lead = Math.max(1, Math.round(c.lead_median)), first = c.flagged_first / c.timed >= 0.5;
     scenes.push(scene('s-warn', first ? 'The warning comes first.' : 'When the warning comes.', `A launch is flagged when one of its checks fails. The flag came first in ${n(c.flagged_first)} of the ${n(c.timed)} pulls that started after a first look made in the first ${mins(LATE_LOOK_MIN)}. The median gap was about ${mins(lead)}.`,
       `<div class="tl" role="img" aria-label="Flagged, then about ${mins(lead)} later at the median, the money leaves.">
@@ -580,10 +595,13 @@ export function reportPage({ card, newest, others, recent, ctx, judge = null, cl
   const tile = (label, value, sub, cls = '', pic = '') => `<div class="tile ${cls}"><span class="tlab">${label}</span><b>${value}</b><span class="ts">${sub}</span>${pic}</div>`;
   const squares = (rate) => { const k = rate >= 1 ? 20 : rate <= 0 ? 0 : Math.min(19, Math.max(1, Math.round(rate * 20))); return `<span class="tv sq" aria-hidden="true">${'<i class="on"></i>'.repeat(k)}${'<i></i>'.repeat(20 - k)}</span>`; };
   const leadPic = `<span class="tv lead" aria-hidden="true"><span class="lp-f">Flag</span><span class="lp-ln"></span><span class="lp-p">Money out</span></span>`;
+  const split = claims?.split && claims.split.can_n >= 30 && claims.split.cant_n >= 30 ? claims.split : null;
   const tiles = [
     fl?.n ? tile(`Flagged launches that died ${within}`, pct(died(fl).rate), `${n(died(fl).k)} of ${n(fl.n)}`, 'stop', squares(died(fl).rate)) : '',
     ps?.n ? tile(`Launches with no red flags that died ${within}`, pct(died(ps).rate), `${n(died(ps).k)} of ${n(ps.n)}${firm(ps) ? '' : ', too few to go on yet'}`, 'ok', squares(died(ps).rate)) : '',
-    claims?.flagged_first >= 30 && claims.lead_median !== null ? tile('How far ahead of a money pull the flag came', `${Math.max(1, Math.round(claims.lead_median))} min`, `median, over the ${n(claims.flagged_first)} pulls where the flag came first`, '', leadPic) : '',
+    // the third number is the comparison the first two can't give: the one check a pull depends on, on the side that passed it
+    split ? tile('Money taken out, where no single wallet could take it', pct(split.cant_pulled / split.cant_n), `${n(split.cant_pulled)} of ${n(split.cant_n)}. Where one wallet could: ${n(split.can_pulled)} of ${n(split.can_n)}`, '', squares(split.cant_pulled / split.cant_n))
+      : claims?.flagged_first >= 30 && claims.lead_median !== null ? tile('How far ahead of a money pull the flag came', `${Math.max(1, Math.round(claims.lead_median))} min`, `median, over the ${n(claims.flagged_first)} pulls where the flag came first`, '', leadPic) : '',
   ].filter(Boolean);
 
   // ---- each flag: how many of the launches it caught died. Only flags with 30 or more caught and graded.

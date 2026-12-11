@@ -377,7 +377,8 @@ const record = all.map((s) => {
   const outs = outcomesBy.get(s.pool) ?? [], six = outs.find((o) => o.horizon === 'h6') ?? null;
   const flaggedAt = s.looks.find((l) => l.status === 'flagged') ?? null, p = pools.get(s.pool);
   return { six: six && !['missed', 'unknown', 'delisted'].includes(six.class) ? six : null, look: s.first_look_min, flag: flaggedAt ? minutesIn(p, flaggedAt.at) : null, place: s.place,
-    pulled: wasPulled(s), start: wasPulled(s) ? removedAt(s) : null, v: s.version }; // start: the minute the first money left a pool that was pulled
+    pulled: wasPulled(s), start: wasPulled(s) ? removedAt(s) : null, v: s.version, // start: the minute the first money left a pool that was pulled
+    can: s.first.checks?.liquidity_pullable?.state ?? null }; // what the first look read on who can take the money out
 });
 const graded6 = record.filter((r) => r.six), gone6 = graded6.filter((r) => GONE.has(r.six.class));
 const taken6 = (r) => r.six.cause === 'pulled' || r.six.class === 'pulled';
@@ -397,6 +398,16 @@ const claims = {
   // Money had started leaving before the first look, so the pull has no minute on record and nothing is timed from it.
   untimed: pulled.length - timed.length, late_looks: pulledAll.length - pulled.length,
 };
+// The one check a pull depends on, set against what happened. Counted over launches first looked at within ten
+// minutes and old enough to have a six-hour grade, so a launch too young to have been pulled yet is in neither count.
+// "Pulled" is at any reading. Nearly every launch is flagged for something, so "a flag came first" says little by
+// itself; this split has a side that was not flagged for it, and that is the comparison.
+{
+  const old = record.filter((r) => r.six && r.look !== null && r.look <= LATE_LOOK_MIN);
+  const can = old.filter((r) => r.can === 'fail'), cant = old.filter((r) => r.can === 'pass'), unread = old.filter((r) => r.can !== 'fail' && r.can !== 'pass');
+  claims.split = { can_n: can.length, can_pulled: can.filter((r) => r.pulled).length, cant_n: cant.length, cant_pulled: cant.filter((r) => r.pulled).length,
+    unread_n: unread.length, unread_pulled: unread.filter((r) => r.pulled).length };
+}
 // Which versions of the checks the misses came from: the newest run of versions with timed pulls and no miss among them.
 {
   const flaggedSet = new Set(flaggedFirst), byV = new Map();
