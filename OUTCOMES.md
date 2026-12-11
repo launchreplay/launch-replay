@@ -31,7 +31,7 @@ The rules are applied in this order. The first one that fits is the outcome.
 | **Pulled** | The pool still holds more than a tenth, and half or more of its money was taken out as liquidity after our first look. Money added back as liquidity is taken off first. "Its money" is what it held at our first look, or what it held before the removals if that was more. |
 | **Unknown** | The liquidity events came back incomplete and what we saw was short of a pull, or the price didn't come back. |
 | **Dumped** | The price is a fifth or less of where it started. |
-| **Quiet** | Fewer than five trades in the last hour. If the trade count didn't come back, the launch is not called quiet. |
+| **Quiet** | Fewer than five trades in the last hour. If the trade count didn't come back, the launch is not called quiet, and it is not called standing either: it is Unknown (see the amendment below). |
 | **Standing** | None of the above. |
 
 Unknown is never counted as dead or alive. The count of passes a pool has been left out of is kept in memory, so it starts again if the collector restarts.
@@ -73,3 +73,9 @@ We read a pool's liquidity events once its money has fallen to half or less of w
 - Who sold in a dump comes from our own looks at minute 2 and minute 30. It is kept beside the outcome and is not part of the rule.
 
 Market data is from the [CoinGecko API](https://www.coingecko.com/en/api). The outcomes are ours.
+
+## Amendment, 11 December 2026
+
+As first written, a reading whose trade count didn't come back fell through to Standing. That turned a failed read into the best outcome, which the rest of these rules never allow. From 11 December 2026 such a reading is Unknown.
+
+No launch had been graded on that case: in the record as it stood that day, none of the 41,865 grades was a Standing, Quiet or Dumped grade with a missing trade count. So no stored grade changed, and no figure on the site changed. Because nothing already graded is affected, the version stays `o1`. Any change that would alter a grade already given still gets a new version.
