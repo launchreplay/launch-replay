@@ -201,15 +201,16 @@ export const CONFIG = {
   // One costs about 10 CoinGecko calls, and up to 25 with a long launchpad sale, so the day's counts and the page
   // limits keep it out of the watching's way.
   late: {
-    perDay: 80, // late reads made in one UTC day, whoever asked
-    asksPerDay: 400, // addresses looked up in a day, most of which lead to no read (two or three calls each)
-    perCallerPerHour: 6, perCallerPerDay: 20, queueMax: 4, // one caller's share, and how many may wait in line
+    perDay: 60, // late reads made in one UTC day, whoever asked
+    asksPerDay: 300, // addresses looked up in a day, most of which lead to no read (two or three calls each)
+    perCallerPerHour: 6, perCallerPerDay: 10, queueMax: 4, // one caller's share, and how many may wait in line
     // Asks over the wire in a minute, wallets and checks on a read under way included: one caller's, and everybody's.
     // A page asks again every 2.5 seconds while a read runs, so one open page is 24 a minute.
     asksPerCallerPerMin: 120, asksPerMin: 600, callersKept: 5000,
-    // Everything the live server sends in a day, in bytes. Past it every ask is turned away until midnight UTC.
-    // It bounds what leaves the box, which is the one charge on it that grows with use.
-    bytesPerDay: 1_500_000_000,
+    // What the live server sends in answer to asks in a day, in bytes: in all, and to one caller. Past either the
+    // ask is turned away until midnight UTC. It bounds what leaves the box, which is the one charge on it that
+    // grows with use. One caller's share is a thirtieth of the day's, so no one caller can use the day up.
+    bytesPerDay: 1_500_000_000, bytesPerCallerPerDay: 50_000_000,
     refreshHours: 6, // a token read this recently is shown as it was read, not read again
     minAgeSec: 180, // younger than this, the first minute is not settled yet
     curvePages: 4, // pages of a launchpad sale read (the watching reads up to 10)
@@ -239,7 +240,10 @@ export const CONFIG = {
     coingeckoHardStop: 420_000, // of the 500k on the key; the client refuses to call past this
     coingeckoWarn: 320_000,
     looksStop: 390_000, // past this, no new looks are taken; what is left is kept for reading how earlier launches ended
-    visitorCallsPerDay: 1500, // CoinGecko calls the live server may make in one UTC day, for everything visitors ask
+    // CoinGecko calls the live server may make in one UTC day, for everything visitors ask. It is deliberately
+    // under what the day's reads could add up to at their worst: when visitors and the collector want the same
+    // calls, the collector gets them.
+    visitorCallsPerDay: 1500,
     outageAfter: 4, outageMs: 90_000, // this many calls failing in a row: stop calling for this long, so an outage cannot eat the budget or a whole pass
     meterEveryTicks: 30, // how often our own count is checked against CoinGecko's meter
     minIntervalMs: 260, // about 230 calls a minute, under half the plan's limit

@@ -144,7 +144,8 @@ export function createWallet({ sol, cg, db, cfg, late, now = Date.now, log = () 
     const rows = [];
     for (const programId of [TOKEN_PROGRAM, TOKEN_2022_PROGRAM]) {
       const r = await sol.rpc('getTokenAccountsByOwner', [address, { programId }, { encoding: 'jsonParsed', commitment: 'confirmed' }], { maxBytes: W.maxAnswerBytes });
-      if (!r.ok && r.error === 'too big') return { state: 'none', why: 'too-many' }; // more token accounts than are read here
+      // More token accounts than are read here. The answer is kept like any other, so asking again costs nothing.
+      if (!r.ok && r.error === 'too big') { const answer = { state: 'none', why: 'too-many' }; keep(cache, address, { answer }); return answer; }
       if (!r.ok || !Array.isArray(r.result?.value)) return { state: 'failed', why: 'solana' };
       rows.push(...r.result.value);
     }

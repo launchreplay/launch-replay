@@ -247,8 +247,23 @@ test('one caller has a day\'s share of reads as well as an hour\'s, and the day 
     for (let i = 0; i < 6; i++) seen.push(await ask());
     const firstNo = seen.findIndex((s) => s[0] === 429);
     assert.ok(firstNo >= 1 && firstNo <= 3, `refused from ask ${firstNo}`); // each answer is about 50 bytes
-    assert.deepEqual(seen[5], [429, 'busy']);
+    assert.deepEqual(seen[5], [429, 'daily-limit']);
     b.clock.advance(24 * 3_600_000);
     assert.equal((await ask())[0], 200);
   } finally { server.close(); b.done(); }
+
+  // One caller's share of the bytes is used up long before the day's: they are turned away, nobody else is.
+  const shared = { ...cfg, late: { ...cfg.late, bytesPerDay: 1_000_000, bytesPerCallerPerDay: 100 } };
+  const c = world({ callerHeader: 'x-lr-caller', cfg: shared });
+  c.state.found.set(TOKEN, { state: 'none', why: 'not-listed' });
+  const server2 = await c.site.listen(0);
+  const port2 = server2.address().port;
+  const askAs = (who) => fetch(`http://127.0.0.1:${port2}/api/look?a=${TOKEN}`, { headers: { 'x-lr-caller': who } }).then(async (r) => [r.status, (await r.json()).why]);
+  try {
+    const mine = [];
+    for (let i = 0; i < 6; i++) mine.push(await askAs('greedy'));
+    assert.deepEqual(mine[0], [200, 'not-listed']);
+    assert.deepEqual(mine[5], [429, 'daily-limit']);
+    assert.deepEqual(await askAs('someone-else'), [200, 'not-listed']);
+  } finally { server2.close(); c.done(); }
 });

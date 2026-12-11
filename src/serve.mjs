@@ -61,9 +61,12 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
     }
     e.n = Math.max(0, e.n + by);
   }
-  // Everything sent in answer to an ask today, in bytes. Past the day's allowance every ask is turned away.
+  // What has been sent in answer to asks today, in bytes: by everybody, and to each caller. An answer already in
+  // hand costs no read but still costs bytes, so one caller asking for it over and over is stopped at their own
+  // share long before the day's allowance is touched. Past the day's allowance every ask is turned away.
   let bytesDay = '', bytesToday = 0;
-  const sent = (n) => { const d = today(); if (d !== bytesDay) { bytesDay = d; bytesToday = 0; } bytesToday += n; };
+  const dayBytes = new Map();
+  const sent = (n, caller) => { const d = today(); if (d !== bytesDay) { bytesDay = d; bytesToday = 0; } bytesToday += n; if (caller) dayAdd(dayBytes, caller, n); };
   // Every ask over the wire counts here, the ones that only check on a read under way included: so many a minute
   // from one caller, and so many from everybody. Past either, the ask is turned away before anything is looked up.
   // This is the exact count. The Worker in front keeps a rougher one (deploy/cloudflare/api-worker.mjs).
@@ -71,7 +74,8 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
   let allFrom = 0, allN = 0;
   function tooMany(caller) {
     const t = now();
-    if (bytesDay === today() && bytesToday >= (L.bytesPerDay ?? Infinity)) return 'busy';
+    if (bytesDay === today() && bytesToday >= (L.bytesPerDay ?? Infinity)) return 'daily-limit';
+    if (dayFull(dayBytes, caller, L.bytesPerCallerPerDay)) return 'daily-limit';
     if (t - allFrom >= 60_000) { allFrom = t; allN = 0; }
     if (++allN > (L.asksPerMin ?? Infinity)) return 'busy';
     let h = hits.get(caller);
@@ -182,7 +186,8 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
 
   async function handler(req, res) {
     const head = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
-    const json = (status, body) => { const text = JSON.stringify(body); sent(Buffer.byteLength(text)); res.writeHead(status, { ...head, 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }); res.end(text); };
+    let who = null; // the caller, once it is known: what is sent counts against their day
+    const json = (status, body) => { const text = JSON.stringify(body); sent(Buffer.byteLength(text), who); res.writeHead(status, { ...head, 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }); res.end(text); };
     try {
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { ...head, Allow: 'GET, HEAD' }); res.end(); return; }
       const url = new URL(req.url, 'http://site');
@@ -191,6 +196,7 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
         if (req.method === 'HEAD') { res.writeHead(200, { ...head, 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }); res.end(); return; }
         const named = callerHeader ? String(req.headers[callerHeader.toLowerCase()] ?? '').split(',').pop().trim() : '';
         const caller = named || req.socket?.remoteAddress || 'unknown', no = tooMany(caller);
+        who = caller;
         if (no) { json(429, { state: 'refused', why: no }); return; }
         const [status, body] = look(url.searchParams.get('a') ?? '', caller);
         json(status, body);
@@ -200,6 +206,7 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
         if (req.method === 'HEAD') { res.writeHead(wallet ? 200 : 404, { ...head, 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }); res.end(); return; }
         const named = callerHeader ? String(req.headers[callerHeader.toLowerCase()] ?? '').split(',').pop().trim() : '';
         const caller = named || req.socket?.remoteAddress || 'unknown', no = tooMany(caller);
+        who = caller;
         if (no) { json(429, { state: 'refused', why: no }); return; }
         const [status, body] = await walletLook(url.searchParams.get('a') ?? '', caller);
         json(status, body);

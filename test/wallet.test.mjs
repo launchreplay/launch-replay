@@ -179,6 +179,10 @@ test('asking what is at an address has a day\'s allowance of its own, and a wall
   const rpc4 = w4.sol.rpc;
   w4.sol.rpc = async (method, params, opts) => (method === 'getTokenAccountsByOwner' ? { ok: false, status: 200, error: 'too big' } : rpc4(method, params, opts));
   assert.deepEqual(await w4.wallet.read(WALLET), { state: 'none', why: 'too-many' });
+  // Asked again, the same answer comes from memory: no further read of Solana, and no further wallet off the day's count.
+  const before = [w4.state.rpc.length, w4.state.days.get('wallet:2026-12-10')];
+  assert.deepEqual(await w4.wallet.read(WALLET), { state: 'none', why: 'too-many' });
+  assert.deepEqual([w4.state.rpc.length, w4.state.days.get('wallet:2026-12-10')], before);
   // Asking what is at an address asks for none of the account's data, with a small limit on the answer.
   const w5 = world();
   const asked = [];

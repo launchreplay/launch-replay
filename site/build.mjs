@@ -407,6 +407,8 @@ const claims = {
   launches: record.length, flagged_any: record.filter((r) => r.flag !== null).length,
   six_n: graded6.length, six_gone: gone6.length, six_taken: gone6.filter(taken6).length, six_sold: gone6.filter((r) => !taken6(r) && r.six.cause === 'sold-out').length,
   six_standing: graded6.filter((r) => r.six.class === 'standing').length, six_quiet: graded6.filter((r) => r.six.class === 'quiet').length, six_dumped: graded6.filter((r) => r.six.class === 'dumped').length,
+  // No longer listed by CoinGecko at six hours: counted, as not standing. With gone, standing, quiet and dumped it makes up six_n.
+  six_delisted: graded6.filter((r) => r.six.class === 'delisted').length,
   timed: timed.length, flagged_first: flaggedFirst.length, not_flagged_in_time: timed.length - flaggedFirst.length, lead_median: median(flaggedFirst.map((r) => r.start - r.flag)),
   // Money had started leaving before the first look, so the pull has no minute on record and nothing is timed from it.
   untimed: pulled.length - timed.length, late_looks: pulledAll.length - pulled.length,
