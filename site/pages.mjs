@@ -536,6 +536,18 @@ export function launchShell() {
   </main>`;
 }
 
+// ---------- an address on the site that names nothing. A file host with no such page answers with the landing
+// page instead, for every path there is, the live server's included.
+export function notFoundShell() {
+  return `  <main class="view" id="notfound">
+    <div class="sec-head">
+      <h2>There's no page here.</h2>
+      <p class="what">The address may be mistyped, or the page may have been taken down. A launch's page stays up for two days, or longer if the launch wasn't flagged.</p>
+    </div>
+    <p><a class="btn" href="index.html">Go to the front page</a></p>
+  </main>`;
+}
+
 // ---------- a wallet (filled in by app.js from the site's own server). Only built when there is a server to ask.
 export function walletShell() {
   return `  <main class="view" id="wallet">

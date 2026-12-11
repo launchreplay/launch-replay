@@ -31,6 +31,8 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
   let line = Promise.resolve(), waiting = 0;
   let walletLine = Promise.resolve(), walletWaiting = 0;
 
+  // An error's words for the log, with the pasted address taken out: it may be somebody's wallet, and no log keeps one.
+  const quiet = (e, address) => String(e?.message ?? e).replaceAll(address, '<address>');
   // What goes to the page: never the facts behind a read, only the page's own fields.
   const send = (r) => (r.state === 'done' ? { state: 'done', pool: r.pool, look: r.look } : r.state === 'page' ? page(r.pool) : { state: r.state, why: r.why ?? null, name: r.name ?? null });
   // A launch that had a look of its own. Its page may have been taken down since; then a few fields stand in for it.
@@ -69,7 +71,7 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
     if (!allowed(caller)) return [429, { state: 'refused', why: 'slow-down' }];
     jobs.set(address, { reading: true });
     waiting++;
-    const queue = () => { line = line.then(() => late.read(address)).catch((e) => { log(`late read crashed: ${e?.message ?? e}`); return { state: 'failed', why: 'error' }; }).then((r) => {
+    const queue = () => { line = line.then(() => late.read(address)).catch((e) => { log(`late read crashed: ${quiet(e, address)}`); return { state: 'failed', why: 'error' }; }).then((r) => {
       waiting--;
       // A new read that did not come off leaves the earlier one standing.
       const answer = r.state !== 'done' && r.state !== 'page' && have?.look ? send(have) : send(r);
@@ -77,7 +79,7 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
       else jobs.set(address, { at: now(), answer });
     }).catch((e) => {
       // Whatever went wrong after the read, the line goes on and the address can be asked again.
-      log(`late read could not be answered: ${e?.message ?? e}`);
+      log(`late read could not be answered: ${quiet(e, address)}`);
       jobs.set(address, { at: now(), answer: { state: 'failed', why: 'error', name: null } });
     }); };
     // An address with a late read on file is a token: nothing to ask.
@@ -113,7 +115,7 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
       if (walletWaiting >= W.queueMax) return [429, { state: 'refused', why: 'busy' }];
       if (!allowed(caller, walletAsks, W.perCallerPerHour)) return [429, { state: 'refused', why: 'slow-down' }];
       walletWaiting++;
-      job = walletLine.then(() => wallet.read(address)).catch((e) => { log(`wallet read crashed: ${e?.message ?? e}`); return { state: 'failed', why: 'error' }; })
+      job = walletLine.then(() => wallet.read(address)).catch((e) => { log(`wallet read crashed: ${quiet(e, address)}`); return { state: 'failed', why: 'error' }; })
         .finally(() => { walletWaiting--; walletJobs.delete(address); });
       walletJobs.set(address, job);
       walletLine = job;

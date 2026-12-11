@@ -295,7 +295,8 @@ export function createLate({ cg, sol, db, cfg, version, logger, now = Date.now, 
       return { state: 'done', pool: ref.pool, look: lateDoc(db.lateFor(ref.pool, L.looksKept)), facts };
     } catch (e) {
       if (e instanceof BudgetError) return { state: 'refused', why: 'budget' };
-      log(`late read of ${address} failed: ${e?.message ?? e}`);
+      // The address is left out, and taken out of the error's own words: it may be somebody's wallet.
+      log(`late read failed: ${String(e?.message ?? e).replaceAll(address, '<address>')}`);
       return { state: 'failed', why: 'error' };
     }
   }

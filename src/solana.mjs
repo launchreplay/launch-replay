@@ -10,19 +10,41 @@ export function onCurve(address) {
 
 const TOKEN_2022 = TOKEN_2022_PROGRAM;
 
+// An answer's body as JSON, given up on once it is bigger than maxBytes. A wallet can be made with any number of
+// token accounts and the whole list comes back as one answer, so a reader that takes whatever arrives can be made
+// to run out of memory.
+async function readJson(res, maxBytes) {
+  const tooBig = () => Object.assign(new Error('answer too big'), { name: 'TooBig' });
+  const said = Number(res.headers?.get?.('content-length'));
+  if (Number.isFinite(said) && said > maxBytes) throw tooBig();
+  const reader = res.body?.getReader?.();
+  if (!reader) return res.json(); // a stand-in with no stream to count
+  const parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    n += value.byteLength;
+    if (n > maxBytes) { await reader.cancel().catch(() => {}); throw tooBig(); }
+    parts.push(value);
+  }
+  return JSON.parse(Buffer.concat(parts).toString('utf8'));
+}
+
+// maxBytes: the biggest answer read, unless a call names its own (see wallet.mjs).
 export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeoutMs = 12_000, now = Date.now, minIntervalMs = 0,
-  sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)), maxBytes = 64_000_000 }) {
   let lastAt = 0;
 
   // The public endpoint limits requests per 10 seconds. Calls are spaced out, and a "too many requests" answer
   // gets one more try after a pause. A second refusal is a failed read.
-  async function rpc(method, params) {
-    let r = await once(method, params);
-    if (!r.ok && r.status === 429) { await sleep(2500); r = await once(method, params); }
+  async function rpc(method, params, { maxBytes: most = maxBytes } = {}) {
+    let r = await once(method, params, most);
+    if (!r.ok && r.status === 429) { await sleep(2500); r = await once(method, params, most); }
     return r;
   }
 
-  async function once(method, params) {
+  async function once(method, params, most) {
     const wait = lastAt + minIntervalMs - now();
     if (wait > 0) await sleep(wait);
     lastAt = now();
@@ -36,8 +58,8 @@ export function createSolana({ rpcUrl, db, fetchImpl = globalThis.fetch, timeout
         signal: AbortSignal.timeout(timeoutMs),
       });
       status = res.status;
-      body = await res.json();
-    } catch (e) { note = e?.name === 'TimeoutError' ? 'timeout' : 'network error'; }
+      body = await readJson(res, most);
+    } catch (e) { note = e?.name === 'TimeoutError' ? 'timeout' : e?.name === 'TooBig' ? 'too big' : 'network error'; }
     db?.logCall({ at: new Date(t0).toISOString(), vendor: 'solana-rpc', endpoint: method, status, ms: now() - t0, note });
     if (status !== 200 || !body || body.error) return { ok: false, status: body?.error?.code === 429 ? 429 : status, error: body?.error?.message ?? note ?? 'rpc error' };
     return { ok: true, result: body.result };

@@ -1,0 +1,10 @@
+# The site on Cloudflare Pages. Copy to a folder of its own as wrangler.toml, with a copy of the functions folder
+# beside it, and run "wrangler pages deploy" there. The built site is made by: node site/build.mjs <store> --api api
+name = "<PAGES_PROJECT>"
+pages_build_output_dir = "<PATH_TO>/site/dist"
+compatibility_date = "2026-12-01"
+
+# /api goes to the Worker that can reach the live server (wrangler.api.example.jsonc).
+[[services]]
+binding = "API"
+service = "lr-api"

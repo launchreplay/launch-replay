@@ -1,0 +1,16 @@
+// The Worker that passes /api to the live server. Copy to a folder of its own as wrangler.jsonc, beside a copy of
+// api-worker.mjs, fill in the service id, and run "wrangler deploy" there.
+{
+  "name": "lr-api",
+  "main": "api-worker.mjs",
+  "compatibility_date": "2026-12-01",
+  // No address of its own: only the site's /api function can call it, through a service binding.
+  "workers_dev": false,
+  "preview_urls": false,
+  // Off on purpose: Cloudflare's request logs keep each request's address line, and that holds the wallet a visitor pasted.
+  "observability": { "enabled": false },
+  // The live server on the box, reached through the box's own tunnel (wrangler vpc service create).
+  "vpc_services": [{ "binding": "BOX", "service_id": "<VPC_SERVICE_ID>", "remote": true }],
+  // One visitor's asks a minute, counted in each Cloudflare location. A page asks again every 2.5 seconds while a read runs.
+  "ratelimits": [{ "name": "ASKS", "namespace_id": "4101", "simple": { "limit": 90, "period": 60 } }]
+}

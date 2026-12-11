@@ -1,16 +1,24 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   Launch Replay collector. One small box that runs the logger around the clock, a private bucket for
-  releases and database backups, and a role that lets the box read its own API key. Delete the stack to remove it all.
+  releases and database backups, and a role that lets the box read its own API key and tunnel token. Delete the stack to remove it all.
 
 Parameters:
   AmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+    Description: >-
+      Where the box's system image is looked up. The default is Amazon's newest, which is right for a new stack.
+      On an UPDATE it must be a parameter that holds the image the box already runs, or the update replaces the box
+      and the store on it.
   KeyParameterName:
     Type: String
     Default: /longtail/coingecko-api-key
     Description: Parameter Store name (SecureString) that holds the CoinGecko API key. Created by the account owner, not by this stack.
+  TunnelParameterName:
+    Type: String
+    Default: /longtail/tunnel-token
+    Description: Parameter Store name (SecureString) that holds the Cloudflare tunnel token, for the live server (deploy/box-serve.sh). Not created by this stack.
   StopOn:
     Type: String
     Default: '2026-12-23 00:30:00 UTC'
@@ -40,6 +48,7 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - { Effect: Allow, Action: ssm:GetParameter, Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${KeyParameterName}' }
+              - { Effect: Allow, Action: ssm:GetParameter, Resource: !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${TunnelParameterName}' }
               - { Effect: Allow, Action: s3:GetObject, Resource: !Sub '${Bucket.Arn}/release/*' }
               - { Effect: Allow, Action: s3:PutObject, Resource: !Sub '${Bucket.Arn}/backups/*' }
 

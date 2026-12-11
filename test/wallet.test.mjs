@@ -47,7 +47,7 @@ function world({ accounts = null, tokens2022 = [], kinds = {}, prices = null, ca
     brief: () => ({ name: 'FLAGGY', status: 'flagged', why: 'One wallet can take the money out', flagged_min: 2.2, created_at: '2026-12-08T10:00:00Z', outcome: { horizon: 'h1', class: 'emptied', cause: 'pulled' } }),
   };
   const wallet = createWallet({ sol, cg, db, cfg, late, now: clock.now, log: (m) => state.logs.push(m) });
-  return { wallet, state, clock };
+  return { wallet, state, clock, sol };
 }
 
 test('token accounts are added up by token; empty ones, NFTs and the money coins are counted apart', () => {
@@ -150,6 +150,30 @@ test('only so many wallets are read in a day, and a failed Solana read is a fail
   assert.deepEqual(await w2.wallet.read(WALLET), { state: 'failed', why: 'solana' });
   assert.deepEqual(await w2.wallet.kind(WALLET), { ok: false });
   assert.equal(w2.wallet.cached(WALLET), null);
+});
+
+test('asking what is at an address has a day\'s allowance of its own, and a wallet\'s list is read with a size limit', async () => {
+  // Past the allowance nothing is asked of Solana: a wallet read is refused, and the bare question gets no answer.
+  const w = world();
+  w.state.days.set('wallet-kind:2026-12-10', cfg.wallet.kindsPerDay);
+  assert.deepEqual(await w.wallet.read(WALLET), { state: 'refused', why: 'daily-limit' });
+  assert.deepEqual(await w.wallet.kind(addr('PairThing')), { ok: false, why: 'daily-limit' });
+  assert.deepEqual(w.state.rpc, []);
+  // An address that is not a wallet costs a read, and is counted: it is never free to ask.
+  const w2 = world();
+  assert.deepEqual(await w2.wallet.read(addr('PairThing')), { state: 'none', why: 'not-a-wallet' });
+  assert.equal(w2.state.days.get('wallet-kind:2026-12-10'), 1);
+  assert.equal(w2.state.days.get('wallet:2026-12-10'), undefined);
+  // The same address asked again inside its keep time is answered from memory and counted once.
+  await w2.wallet.kind(addr('PairThing'));
+  assert.equal(w2.state.days.get('wallet-kind:2026-12-10'), 1);
+  // The list of a wallet's token accounts is asked for with the limit from the settings.
+  const w3 = world();
+  const limits = [];
+  const rpc = w3.sol.rpc;
+  w3.sol.rpc = async (method, params, opts) => { if (method === 'getTokenAccountsByOwner') limits.push(opts?.maxBytes); return rpc(method, params, opts); };
+  assert.equal((await w3.wallet.read(WALLET)).state, 'done');
+  assert.deepEqual(limits, [cfg.wallet.maxAnswerBytes, cfg.wallet.maxAnswerBytes]);
 });
 
 test('rows sort with checked tokens first, flagged leading, then by what they are worth', () => {

@@ -219,6 +219,8 @@ export const CONFIG = {
   // A pasted wallet: its tokens are read from Solana and set against the record. No check is run here.
   wallet: {
     perDay: 400, // wallets read in one UTC day, whoever asked
+    kindsPerDay: 6000, // "what is at this address?" reads in a day (one Solana read each), wallet or not
+    maxAnswerBytes: 8_000_000, // a wallet's list of token accounts bigger than this is not read (about 10,000 tokens)
     perCallerPerHour: 20, queueMax: 4, // one caller's share, and how many may wait in line
     keepMin: 10, keepMax: 500, // an answer is reused this long; at most this many are held in memory
     perCall: 50, // tokens priced in one CoinGecko call (the Analyst plan's limit)

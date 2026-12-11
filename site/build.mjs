@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the static site from the collector's store. It only reads the store, and it makes no network calls.
-//   node site/build.mjs [path/to/store.db] [--out site/dist] [--api api]
+//   node site/build.mjs [path/to/store.db] [--out site/dist] [--api api] [--noindex]
 // --api: where the served site answers a pasted address that has no page (src/serve.mjs). Without it the pages only
 // know what was built.
 // Every number on the pages is counted here from what the logger stored. Nothing is estimated or filled in.
@@ -8,6 +8,7 @@ import { mkdirSync, writeFileSync, copyFileSync, rmSync, existsSync, readFileSyn
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../src/db.mjs';
 import { CONFIG } from '../src/config.mjs';
@@ -16,7 +17,7 @@ import { CHECK_ORDER } from '../src/screener.mjs';
 import { lateDoc } from '../src/late.mjs';
 import { kindOf, firstHour, cohortStats } from './cohort.mjs';
 import { lookView, bornView, liquidityView, makerView, buyersView, tapeOf, whyOf, safeTokenImage, tokenName, minutesIn as minutesBetween } from '../src/view.mjs';
-import { layout, landingPage, boardPage, reportPage, judgePage, launchShell, walletShell, aboutChecks, agentsPage } from './pages.mjs';
+import { layout, landingPage, boardPage, reportPage, judgePage, launchShell, walletShell, notFoundShell, aboutChecks, agentsPage } from './pages.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -608,11 +609,29 @@ if (SINGLE) {
   writeFileSync(join(out, 'launches.html'), layout({ page: 'launches', title: 'Launches | Launch Replay', ctx, body: boardHtml }));
   writeFileSync(join(out, 'launch.html'), layout({ page: 'launch', title: 'One launch | Launch Replay', ctx, body: launchShell() }));
   if (API) writeFileSync(join(out, 'wallet.html'), layout({ page: 'wallet', title: 'Check a wallet | Launch Replay', ctx, body: walletShell() }));
+  // For a file host (Cloudflare Pages reads both). The not-found page can be shown at any depth of path, so its
+  // links start from the top of the site. --noindex is for a test copy: it asks search engines to leave it out.
+  writeFileSync(join(out, '404.html'), layout({ page: 'none', title: 'Not found | Launch Replay', ctx, body: notFoundShell() }).replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<base href="/">\n<meta name="robots" content="noindex">'));
+  // Only the two live questions are ever handed to a function; every other path is a file or the not-found page.
+  if (API) writeFileSync(join(out, '_routes.json'), JSON.stringify({ version: 1, include: ['/api/look', '/api/wallet'], exclude: [] }));
   writeFileSync(join(out, 'feed.json'), JSON.stringify(feed));
   writeFileSync(join(out, 'judge.html'), layout({ page: 'judge', title: 'The AI judge | Launch Replay', ctx, body: judgeHtml }));
   writeFileSync(join(out, 'agents.html'), layout({ page: 'agents', title: 'For agents | Launch Replay', ctx, body: agentsPage({ feed, ctx }) }));
   for (const c of cards) writeFileSync(join(out, cardFile(c)), layout({ page: 'report', title: `Report card ${c.version} | Launch Replay`, ctx, body: cardBody(c) }));
   if (!cards.length) writeFileSync(join(out, 'report-card.html'), layout({ page: 'report', title: 'Report card | Launch Replay', ctx, body: reportPage({ card: null, others: [], recent: [], ctx }) }));
+  // The headers every file goes out with. The policy lets a page run the site's own two scripts and the small
+  // inline ones the pages carry (named by their hash), and nothing else: a token's name is somebody else's text,
+  // and if one ever got past the escaping it still could not run. Pictures come from CoinGecko's two hosts only.
+  const inline = new Set();
+  for (const f of readdirSync(out).filter((n) => n.endsWith('.html'))) {
+    for (const m of readFileSync(join(out, f), 'utf8').matchAll(/<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/g)) {
+      if (/\btype="(?!text\/javascript|module)/.test(m[1])) continue; // a block of data, not a script
+      inline.add(`'sha256-${createHash('sha256').update(m[2]).digest('base64')}'`);
+    }
+  }
+  const policy = ["default-src 'none'", `script-src 'self' ${[...inline].join(' ')}`.trim(), "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", 'font-src https://fonts.gstatic.com',
+    "img-src 'self' data: https://assets.geckoterminal.com https://coin-images.coingecko.com", "connect-src 'self'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'"].join('; ');
+  writeFileSync(join(out, '_headers'), ['/*', `  Content-Security-Policy: ${policy}`, '  X-Content-Type-Options: nosniff', '  Referrer-Policy: no-referrer', '  X-Frame-Options: DENY', '  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()', ...(args.includes('--noindex') ? ['  X-Robots-Tag: noindex, nofollow'] : []), ''].join('\n'));
 }
 console.log(`site built in ${out}`);
 console.log(`  store ${storePath}, last written ${lastTick}`);

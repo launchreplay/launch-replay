@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -544,6 +545,23 @@ test('the build reads the store it is given wherever the flags sit, shows a name
     assert.equal(home.split('placeholder="Paste a token or wallet address"').length - 1, 3); // the top bar and both boxes on the landing page
     assert.ok(home.includes('<a class="way" href="wallet.html"><b>Check a wallet</b>'));
     assert.ok(wallet.includes('id="walletform"') && wallet.includes('id="wallet-out"') && wallet.includes('Nothing is connected or signed.'));
+    // For a file host: a page for an address that names nothing, whose links work at any depth of path, and the
+    // headers every file goes out with. A test copy asks search engines to leave it out; the real one does not.
+    const none = readFileSync(join(served, '404.html'), 'utf8'), headers = readFileSync(join(served, '_headers'), 'utf8');
+    assert.ok(none.includes('<base href="/">') && none.includes('There&#39;s no page here.') === false && none.includes("There's no page here.") && none.includes('<meta name="robots" content="noindex">'));
+    assert.ok(headers.startsWith('/*\n') && headers.includes('X-Content-Type-Options: nosniff') && headers.includes('X-Frame-Options: DENY') && !/robots/i.test(headers));
+    // The policy names each page's own inline script by its hash, so that script runs and no other inline one can.
+    const policy = /Content-Security-Policy: (.*)/.exec(headers)[1];
+    const inlineScript = /<script>([\s\S]*?)<\/script>/.exec(home)[1];
+    assert.ok(policy.includes(`'sha256-${createHash('sha256').update(inlineScript).digest('base64')}'`));
+    assert.ok(policy.includes("default-src 'none'") && policy.includes("connect-src 'self'") && policy.includes("frame-ancestors 'none'") && !/script-src[^;]*unsafe/.test(policy));
+    // Only the two live questions are handed to a function. A site with no server has no such file.
+    assert.deepEqual(JSON.parse(readFileSync(join(served, '_routes.json'), 'utf8')), { version: 1, include: ['/api/look', '/api/wallet'], exclude: [] });
+    assert.ok(!existsSync(join(full, '_routes.json')) && existsSync(join(full, '_headers')) && existsSync(join(full, '404.html')));
+    assert.ok(!home.includes('<base ') && !home.includes('name="robots"'));
+    const hidden = join(dir, 'hidden');
+    assert.equal(spawnSync(process.execPath, [BUILD, path, '--out', hidden, '--api', 'api', '--noindex'], { encoding: 'utf8' }).status, 0);
+    assert.ok(readFileSync(join(hidden, '_headers'), 'utf8').includes('X-Robots-Tag: noindex, nofollow'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

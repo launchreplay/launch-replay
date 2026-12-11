@@ -78,6 +78,9 @@ export function createWallet({ sol, cg, db, cfg, late, now = Date.now, log = () 
     if (typeof address !== 'string' || !ADDRESS.test(address)) return { ok: true, kind: 'none' };
     const have = kinds.get(address);
     if (fresh(have)) return { ok: true, kind: have.kind };
+    // Every one of these reads is counted against the day, whoever asked and whatever the answer: an address that
+    // turns out not to be a wallet costs a read all the same, and would otherwise be free to ask without end.
+    if (!db.bumpDay('wallet-kind', new Date(now()).toISOString().slice(0, 10), W.kindsPerDay).allowed) return { ok: false, why: 'daily-limit' };
     const r = await sol.rpc('getAccountInfo', [address, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
     if (!r.ok || r.result === null || typeof r.result !== 'object' || !('value' in r.result)) return { ok: false };
     const v = r.result.value;
@@ -132,14 +135,14 @@ export function createWallet({ sol, cg, db, cfg, late, now = Date.now, log = () 
     const have = cache.get(address);
     if (fresh(have)) return have.answer;
     const k = await kind(address);
-    if (!k.ok) return { state: 'failed', why: 'solana' };
+    if (!k.ok) return k.why === 'daily-limit' ? { state: 'refused', why: 'daily-limit' } : { state: 'failed', why: 'solana' };
     if (k.kind === 'other') return { state: 'none', why: 'not-a-wallet' };
     const at = new Date(now()).toISOString();
     if (!db.bumpDay('wallet', at.slice(0, 10), W.perDay).allowed) return { state: 'refused', why: 'daily-limit' };
 
     const rows = [];
     for (const programId of [TOKEN_PROGRAM, TOKEN_2022_PROGRAM]) {
-      const r = await sol.rpc('getTokenAccountsByOwner', [address, { programId }, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
+      const r = await sol.rpc('getTokenAccountsByOwner', [address, { programId }, { encoding: 'jsonParsed', commitment: 'confirmed' }], { maxBytes: W.maxAnswerBytes });
       if (!r.ok || !Array.isArray(r.result?.value)) return { state: 'failed', why: 'solana' };
       rows.push(...r.result.value);
     }

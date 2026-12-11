@@ -731,3 +731,27 @@ test('whole-curve reads stop at their daily allowance, and the curve is then unr
   assert.equal(g.facts.graduation.error, 'daily-cap');
   assert.equal(g.status, 'unknown');
 });
+
+test('an answer from Solana that is too big to hold is a failed read, and is not read to the end', async () => {
+  const big = JSON.stringify({ result: { value: 'x'.repeat(5000) } });
+  let pulled = 0;
+  const streamed = (text, headers = {}) => async () => new Response(new ReadableStream({ pull(c) { pulled++; const piece = text.slice((pulled - 1) * 100, pulled * 100); if (piece) c.enqueue(new TextEncoder().encode(piece)); else c.close(); } }), { status: 200, headers });
+  // Within the limit: read whole, from the stream.
+  const ok = await createSolana({ rpcUrl: 'http://x', fetchImpl: streamed(big), maxBytes: 10_000 }).rpc('getAccountInfo', ['A']);
+  assert.deepEqual(ok, { ok: true, result: { value: 'x'.repeat(5000) } });
+  // Past the limit: given up on part-way, whatever the answer said about its own size.
+  pulled = 0;
+  const cut = await createSolana({ rpcUrl: 'http://x', fetchImpl: streamed(big), maxBytes: 1000 }).rpc('getAccountInfo', ['A']);
+  assert.equal(cut.ok, false);
+  assert.equal(cut.error, 'too big');
+  assert.ok(pulled <= 13, `read ${pulled} pieces of 51`);
+  // An answer that says up front it is too big is not read at all.
+  pulled = 0;
+  const said = await createSolana({ rpcUrl: 'http://x', fetchImpl: streamed(big, { 'content-length': '999999' }), maxBytes: 1000 }).rpc('getAccountInfo', ['A']);
+  assert.equal(said.error, 'too big');
+  assert.ok(pulled <= 1, `read ${pulled} pieces`); // a stream readies its first piece by itself; none is asked for
+  // One call can name a tighter limit than the client's own.
+  pulled = 0;
+  const tight = await createSolana({ rpcUrl: 'http://x', fetchImpl: streamed(big) }).rpc('getAccountInfo', ['A'], { maxBytes: 500 });
+  assert.equal(tight.error, 'too big');
+});
