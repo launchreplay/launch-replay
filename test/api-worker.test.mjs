@@ -1,7 +1,7 @@
 // The door between the site on Cloudflare and the live server: what it lets through, and what it never does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answer, callerKey, ADDRESS, CALLER_HEADER } from '../deploy/cloudflare/api-worker.mjs';
+import defaultExport, { answer, callerKey, localLimiter, ADDRESS, CALLER_HEADER } from '../deploy/cloudflare/api-worker.mjs';
 import { ADDRESS as LATE_ADDRESS } from '../src/late.mjs';
 
 const A = 'So11111111111111111111111111111111111111112';
@@ -82,13 +82,44 @@ test('a visitor past the allowance is told to slow down, and the box hears nothi
   assert.equal((await go()).status, 200);
   const r = await go();
   assert.equal(r.status, 429);
-  assert.deepEqual(await r.json(), { state: 'refused', why: 'slow-down' });
+  assert.deepEqual(await r.json(), { state: 'refused', why: 'too-fast' });
   assert.equal(r.headers.get('retry-after'), '60');
   assert.equal(box.seen.length, 2);
   assert.deepEqual(keys, ['198.51.100.9', '198.51.100.9', '198.51.100.9']);
   // A limiter that breaks does not take the site down with it: the box's own limits still stand.
   const broken = { limit: async () => { throw new Error('down'); } };
   assert.equal((await answer(ask(`/api/look?a=${A}`), { box, limiter: broken })).status, 200);
+});
+
+test('the Worker\'s own counts: so many asks a period for a key, forgotten when the period is over', async () => {
+  let t = 1_000_000;
+  const l = localLimiter({ limit: 3, periodMs: 60_000, maxKeys: 2, now: () => t });
+  const ask1 = (key) => l.limit({ key }).success;
+  assert.deepEqual([ask1('a'), ask1('a'), ask1('a'), ask1('a'), ask1('a')], [true, true, true, false, false]);
+  assert.equal(ask1('b'), true); // another visitor has a share of their own
+  t += 59_999;
+  assert.equal(ask1('a'), false);
+  t += 1;
+  assert.deepEqual([ask1('a'), ask1('a'), ask1('a'), ask1('a')], [true, true, true, false]); // a new period
+  // Never more keys held than asked for: the oldest is let go, and starts again if it comes back.
+  assert.equal(ask1('c'), true);
+  assert.equal(ask1('d'), true);
+  assert.equal(ask1('a'), true);
+});
+
+test('everybody together has a count as well, and past it the answer is "busy"', async () => {
+  const box = boxOf(() => jsonReply(200, {}));
+  const everyone = localLimiter({ limit: 2, maxKeys: 1 });
+  const from = (ip) => answer(ask(`/api/look?a=${A}`, { headers: { 'cf-connecting-ip': ip } }), { box, limiter: localLimiter({ limit: 5 }), everyone });
+  assert.equal((await from('203.0.113.1')).status, 200);
+  assert.equal((await from('203.0.113.2')).status, 200);
+  const r = await from('203.0.113.3');
+  assert.equal(r.status, 429);
+  assert.deepEqual(await r.json(), { state: 'refused', why: 'busy' });
+  assert.equal(box.seen.length, 2);
+  // The Worker as deployed: with no box bound it fails plainly, and it never throws.
+  const bare = await defaultExport.fetch(ask(`/api/look?a=${A}`), {});
+  assert.equal(bare.status, 503);
 });
 
 test('the box\'s own answers pass through; anything else becomes one plain failure', async () => {

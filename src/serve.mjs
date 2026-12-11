@@ -45,6 +45,24 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
     times.push(now()); book.set(caller, times);
     return true;
   }
+  // Every ask over the wire counts here, the ones that only check on a read under way included: so many a minute
+  // from one caller, and so many from everybody. Past either, the ask is turned away before anything is looked up.
+  // This is the exact count. The Worker in front keeps a rougher one (deploy/cloudflare/api-worker.mjs).
+  const hits = new Map(); // caller -> { from, n }, oldest first
+  let allFrom = 0, allN = 0;
+  function tooMany(caller) {
+    const t = now();
+    if (t - allFrom >= 60_000) { allFrom = t; allN = 0; }
+    if (++allN > (L.asksPerMin ?? Infinity)) return 'busy';
+    let h = hits.get(caller);
+    if (!h || t - h.from >= 60_000) {
+      hits.delete(caller);
+      h = { from: t, n: 0 };
+      hits.set(caller, h);
+      if (hits.size > (L.callersKept ?? Infinity)) hits.delete(hits.keys().next().value);
+    }
+    return ++h.n > (L.asksPerCallerPerMin ?? Infinity) ? 'too-fast' : null;
+  }
   // An ask that turned out to cost no read is handed back.
   const refund = (caller) => { asks.get(caller)?.pop(); };
   function tidy() {
@@ -148,14 +166,18 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
         // Asking whether the question exists must not start a read.
         if (req.method === 'HEAD') { res.writeHead(200, { ...head, 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }); res.end(); return; }
         const named = callerHeader ? String(req.headers[callerHeader.toLowerCase()] ?? '').split(',').pop().trim() : '';
-        const [status, body] = look(url.searchParams.get('a') ?? '', named || req.socket?.remoteAddress || 'unknown');
+        const caller = named || req.socket?.remoteAddress || 'unknown', no = tooMany(caller);
+        if (no) { json(429, { state: 'refused', why: no }); return; }
+        const [status, body] = look(url.searchParams.get('a') ?? '', caller);
         json(status, body);
         return;
       }
       if (url.pathname === '/api/wallet') {
         if (req.method === 'HEAD') { res.writeHead(wallet ? 200 : 404, { ...head, 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }); res.end(); return; }
         const named = callerHeader ? String(req.headers[callerHeader.toLowerCase()] ?? '').split(',').pop().trim() : '';
-        const [status, body] = await walletLook(url.searchParams.get('a') ?? '', named || req.socket?.remoteAddress || 'unknown');
+        const caller = named || req.socket?.remoteAddress || 'unknown', no = tooMany(caller);
+        if (no) { json(429, { state: 'refused', why: no }); return; }
+        const [status, body] = await walletLook(url.searchParams.get('a') ?? '', caller);
         json(status, body);
         return;
       }

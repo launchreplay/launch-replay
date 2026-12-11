@@ -7,9 +7,10 @@
 // a service binding.
 //
 // It lets through as little as it can: two paths, GET only, one address, nothing else from the visitor's request.
-// A visitor gets so many asks a minute before any of them reach the box. The box keeps its own limits as well
-// (src/config.mjs, late and wallet): so many reads an hour for one visitor, and so many a day in all, which is
-// what bounds the CoinGecko calls a visitor can cause.
+// A visitor gets so many asks a minute before any of them reach the box, and so does everybody together. Those two
+// counts are a brake, kept in memory here (see localLimiter). The limits that are exact are the box's own
+// (src/config.mjs, late and wallet): so many reads an hour for one visitor, and so many a day in all, counted in
+// the store. Those are what bound the CoinGecko calls a visitor can cause.
 
 export const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/; // the same test as src/late.mjs
 const QUESTIONS = new Set(['/api/look', '/api/wallet']);
@@ -36,12 +37,35 @@ export function callerKey(ip) {
   return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':')}::/64`;
 }
 
+// So many asks in a period for each key, counted in this one running copy of the Worker. Cloudflare runs several
+// copies at once (seven answered 30 asks in a test on 2026-12-11) and starts fresh ones when it likes, so this
+// only slows a source that hammers. The exact count is kept on the box, which is one process (src/serve.mjs,
+// tooMany). Cloudflare's own rate-limit binding counts per copy in the same way: set to 90 a minute, it let 540
+// asks in a row through from one address, so it is not used.
+export function localLimiter({ limit, periodMs = 60_000, maxKeys = 5000, now = Date.now }) {
+  const seen = new Map(); // key -> { from, n }, oldest first
+  return { limit({ key }) {
+    const t = now();
+    let e = seen.get(key);
+    if (!e || t - e.from >= periodMs) {
+      seen.delete(key);
+      e = { from: t, n: 0 };
+      seen.set(key, e);
+      for (const k of seen.keys()) { if (seen.size <= maxKeys) break; seen.delete(k); } // never more keys than this
+    }
+    if (e.n >= limit) return { success: false };
+    e.n++;
+    return { success: true };
+  } };
+}
+
 const HEAD = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 const json = (status, body, more = {}) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { ...HEAD, ...more } });
 
-// request: what the visitor sent. box: something with fetch() that reaches the live server. limiter: optional,
-// something with limit({ key }) that says whether this visitor may ask again yet.
-export async function answer(request, { box, limiter = null, log = () => {} } = {}) {
+// request: what the visitor sent. box: something with fetch() that reaches the live server. limiter, everyone:
+// optional, each something with limit({ key }) that says whether this visitor, and all visitors together, may ask
+// again yet.
+export async function answer(request, { box, limiter = null, everyone = null, log = () => {} } = {}) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return json(405, null, { Allow: 'GET, HEAD' });
   let url;
   try { url = new URL(request.url); } catch { return json(400, { state: 'none', why: 'not-an-address' }); }
@@ -57,7 +81,12 @@ export async function answer(request, { box, limiter = null, log = () => {} } = 
   if (limiter) {
     let ok = true;
     try { ok = (await limiter.limit({ key: caller })).success !== false; } catch (e) { log(`limiter failed: ${e?.message ?? e}`); }
-    if (!ok) return json(429, { state: 'refused', why: 'slow-down' }, { 'Retry-After': '60' });
+    if (!ok) return json(429, { state: 'refused', why: 'too-fast' }, { 'Retry-After': '60' });
+  }
+  if (everyone) {
+    let ok = true;
+    try { ok = (await everyone.limit({ key: 'all' })).success !== false; } catch (e) { log(`limiter failed: ${e?.message ?? e}`); }
+    if (!ok) return json(429, { state: 'refused', why: 'busy' }, { 'Retry-After': '60' });
   }
 
   let r;
@@ -77,6 +106,8 @@ export async function answer(request, { box, limiter = null, log = () => {} } = 
 }
 
 // Nothing is logged here that names an address: not the visitor's, and not the one they pasted.
+// A page asks again every 2.5 seconds while a read runs, which is 24 asks a minute for each open page.
+const ASKS = localLimiter({ limit: 60 }), EVERYONE = localLimiter({ limit: 600, maxKeys: 1 });
 export default {
-  fetch: (request, env) => answer(request, { box: env.BOX, limiter: env.ASKS ?? null, log: (m) => console.log(m) }),
+  fetch: (request, env) => answer(request, { box: env.BOX, limiter: ASKS, everyone: EVERYONE, log: (m) => console.log(m) }),
 };

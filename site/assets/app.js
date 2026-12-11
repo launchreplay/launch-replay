@@ -202,6 +202,7 @@
     'daily-limit': () => ['Today\'s late reads are all taken.', 'Try again after midnight UTC.'],
     busy: () => ['Too many reads are waiting.', 'Try again in a minute.'],
     'slow-down': () => ['That\'s a lot of reads from one place.', 'Try again in an hour.'],
+    'too-fast': () => ['That\'s too many asks at once.', 'Try again in a minute.'],
     budget: () => ['Late reads are paused.', 'The data calls left go to the launches being watched.'],
   };
   function openLook(address) {
@@ -237,6 +238,7 @@
     'daily-limit': ['Today\'s wallet reads are all taken.', 'Try again after midnight UTC.'],
     busy: ['Too many reads are waiting.', 'Try again in a minute.'],
     'slow-down': ['That\'s a lot of wallets from one place.', 'Try again in an hour.'],
+    'too-fast': ['That\'s too many asks at once.', 'Try again in a minute.'],
   };
   const PICTURE = /^(https:\/\/(assets\.geckoterminal\.com|coin-images\.coingecko\.com)\/[\w\-./~]+|assets\/tok\/[\w.]+)$/;
   const shortAddr = (a) => `${a.slice(0, 4)}…${a.slice(-4)}`;

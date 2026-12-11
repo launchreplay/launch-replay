@@ -98,6 +98,7 @@ Restart=always
 RestartSec=30
 MemoryMax=160M
 CPUWeight=40
+CPUQuota=15%
 NoNewPrivileges=true
 ProtectSystem=strict
 PrivateTmp=true

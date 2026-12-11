@@ -204,6 +204,9 @@ export const CONFIG = {
     perDay: 150, // late reads made in one UTC day, whoever asked
     asksPerDay: 600, // addresses looked up in a day, most of which lead to no read (two or three calls each)
     perCallerPerHour: 6, queueMax: 4, // one caller's share, and how many may wait in line
+    // Asks over the wire in a minute, wallets and checks on a read under way included: one caller's, and everybody's.
+    // A page asks again every 2.5 seconds while a read runs, so one open page is 24 a minute.
+    asksPerCallerPerMin: 120, asksPerMin: 1200, callersKept: 5000,
     refreshHours: 6, // a token read this recently is shown as it was read, not read again
     minAgeSec: 180, // younger than this, the first minute is not settled yet
     curvePages: 4, // pages of a launchpad sale read (the watching reads up to 10)

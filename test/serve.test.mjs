@@ -188,3 +188,27 @@ test('over http: the built files and nothing else', async () => {
     w.done();
   }
 });
+
+test('every ask over the wire is counted: so many a minute from one caller, and so many from everybody', async () => {
+  const tight = { ...cfg, late: { ...cfg.late, asksPerCallerPerMin: 3, asksPerMin: 7, callersKept: 2 } };
+  const w = world({ callerHeader: 'x-lr-caller', cfg: tight });
+  const server = await w.site.listen(0);
+  const { port } = server.address();
+  const ask = (path, from) => fetch(`http://127.0.0.1:${port}${path}`, { headers: { 'x-lr-caller': from } }).then(async (r) => [r.status, (await r.json()).why ?? null]);
+  try {
+    w.state.found.set(TOKEN, { state: 'none', why: 'not-listed' }); // an answer that costs no read
+    const a = [];
+    for (let i = 0; i < 5; i++) a.push(await ask(`/api/look?a=${TOKEN}`, 'one'));
+    assert.deepEqual(a.map((x) => x[0]), [200, 200, 200, 429, 429]);
+    assert.equal(a[4][1], 'too-fast');
+    // A wallet ask counts against the same minute, and another caller has a share of their own.
+    assert.deepEqual(await ask(`/api/wallet?a=${TOKEN}`, 'one'), [429, 'too-fast']);
+    assert.equal((await ask(`/api/look?a=${TOKEN}`, 'two'))[0], 200);
+    // Everybody together: the eighth ask of the minute is turned away as "busy", whoever sends it.
+    assert.deepEqual(await ask(`/api/look?a=${TOKEN}`, 'three'), [429, 'busy']);
+    assert.equal(w.state.reads.length, 0);
+    // A minute on, the counts start again.
+    w.clock.advance(60_000);
+    assert.equal((await ask(`/api/look?a=${TOKEN}`, 'one'))[0], 200);
+  } finally { server.close(); w.done(); }
+});

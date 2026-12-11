@@ -10,7 +10,5 @@
   // Off on purpose: Cloudflare's request logs keep each request's address line, and that holds the wallet a visitor pasted.
   "observability": { "enabled": false },
   // The live server on the box, reached through the box's own tunnel (wrangler vpc service create).
-  "vpc_services": [{ "binding": "BOX", "service_id": "<VPC_SERVICE_ID>", "remote": true }],
-  // One visitor's asks a minute, counted in each Cloudflare location. A page asks again every 2.5 seconds while a read runs.
-  "ratelimits": [{ "name": "ASKS", "namespace_id": "4101", "simple": { "limit": 90, "period": 60 } }]
+  "vpc_services": [{ "binding": "BOX", "service_id": "<VPC_SERVICE_ID>", "remote": true }]
 }
