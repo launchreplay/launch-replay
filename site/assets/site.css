@@ -681,7 +681,7 @@ a.jrow:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; borde
 .dots { display: grid; grid-template-columns: repeat(10, 1fr); gap: 7px; max-width: 360px; }
 .dots i { aspect-ratio: 1; border-radius: 50%; background: var(--s-price); }
 .dots i.lost { background: var(--stop); opacity: 0.85; }
-.dots i.out { background: var(--neutral-bar); }
+.dots i.rest { background: var(--neutral-bar); }
 .anim .scene:not(.in) .dots i { background: var(--neutral-bar); transform: scale(0.55); opacity: 0.5; }
 .anim .scene.in .dots i { transition: background 0.35s ease, transform 0.35s ease, opacity 0.35s ease; transition-delay: calc(var(--i) * 14ms); }
 /* 3: one bar, split */

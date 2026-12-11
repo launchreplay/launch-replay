@@ -204,7 +204,7 @@ try {
     }
     cards.close();
   } else if (cmd === 'serve') {
-    const dir = flag('--dir', root + 'site/dist'), port = Number(flag('--port', 8787)), host = flag('--host', '127.0.0.1');
+    const dir = flag('--dir', root + 'site/dist') ?? root + 'site/dist', port = Number(flag('--port', 8787)), host = flag('--host', '127.0.0.1');
     // The site is built from the store, and a fresh copy has neither. Say what to run instead of serving nothing.
     if (!existsSync(`${dir.replace(/[\\/]+$/, '')}/index.html`)) {
       console.error(`There is no built site in ${dir}.\nRun "node src/cli.mjs tick" to fill the store, then "node site/build.mjs --api api" to build the site from it.`);

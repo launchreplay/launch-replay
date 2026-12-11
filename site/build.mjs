@@ -386,8 +386,9 @@ const record = all.map((s) => {
     pulled: wasPulled(s), start: wasPulled(s) ? removedAt(s) : null, v: s.version, // start: the minute the first money left a pool that was pulled
     can: s.first.checks?.liquidity_pullable?.state ?? null, // what the first look read on who can take the money out
     // a day on, and what the first two looks read: for the launches nobody can empty (see claims.day)
-    day: (() => { const o = outs.find((x) => x.horizon === 'h24'); return o && !['missed', 'unknown', 'delisted'].includes(o.class) ? o.class : null; })(),
-    kept: s.kept, money: s.money, status: s.first.status, creator: s.first.checks?.creator_bought?.state ?? null, sale: s.first.checks?.curve_holders?.state === 'fail' ? s.first.checks.curve_holders.reason : null };
+    // A pool that was no longer listed a day on is counted, as not standing: leaving it out would flatter the rest.
+    day: (() => { const o = outs.find((x) => x.horizon === 'h24'); return o && !['missed', 'unknown'].includes(o.class) ? o.class : null; })(),
+    kept: s.kept, status: s.first.status, sale: s.first.checks?.curve_holders?.state === 'fail' ? s.first.checks.curve_holders.reason : null };
 });
 const graded6 = record.filter((r) => r.six), gone6 = graded6.filter((r) => GONE.has(r.six.class));
 const taken6 = (r) => r.six.cause === 'pulled' || r.six.class === 'pulled';
@@ -407,37 +408,37 @@ const claims = {
   // Money had started leaving before the first look, so the pull has no minute on record and nothing is timed from it.
   untimed: pulled.length - timed.length, late_looks: pulledAll.length - pulled.length,
 };
-// The one check a pull depends on, set against what happened. Counted over launches first looked at within ten
-// minutes and old enough to have a six-hour grade, so a launch too young to have been pulled yet is in neither count.
-// "Pulled" is at any reading. Nearly every launch is flagged for something, so "a flag came first" says little by
-// itself; this split has a side that was not flagged for it, and that is the comparison.
+// The one check a pull depends on, set against what happened, over every launch with a six-hour grade: the same
+// launches as the "gone within six hours" count, so the three groups add up to it. "Pulled" is at any reading.
+// Where every liquidity token is burned nobody can pull, so that side is zero by construction: it says the reading
+// is consistent, not that the check predicts anything. The launches where the check could not be read are the third
+// group, and the pages show them.
 {
-  const old = record.filter((r) => r.six && r.look !== null && r.look <= LATE_LOOK_MIN);
+  const old = record.filter((r) => r.six);
   const can = old.filter((r) => r.can === 'fail'), cant = old.filter((r) => r.can === 'pass'), unread = old.filter((r) => r.can !== 'fail' && r.can !== 'pass');
-  claims.split = { can_n: can.length, can_pulled: can.filter((r) => r.pulled).length, cant_n: cant.length, cant_pulled: cant.filter((r) => r.pulled).length,
+  claims.split = { n: old.length, can_n: can.length, can_pulled: can.filter((r) => r.pulled).length, cant_n: cant.length, cant_pulled: cant.filter((r) => r.pulled).length,
     unread_n: unread.length, unread_pulled: unread.filter((r) => r.pulled).length };
 }
-// A day on. Launches one wallet can empty are nearly all gone by then, so what a person might still care about is in
-// the rest: the launches nobody can empty. Each group below is one fact read at the first look or the 30-minute look,
-// with how many of its launches were still standing a day after the pool opened ({ n, k }). Same launches as above,
-// but old enough for a one-day grade. BIG_POOL_USD was picked after looking at the first five days of the record, so
-// it is a description of those days until later days bear it out; the pages say so.
-const BIG_POOL_USD = 30_000;
+// A day on. Launches one wallet can pull are nearly all gone by then. The rest are pools nobody can pull, which is not
+// the same as safe: most of them are sold down to nothing by their own holders, and the pages say so. Each group
+// below is something read at the first look or the second look, with how many of its launches were still standing a
+// day after the pool opened ({ n, k }). Every launch with a one-day grade counts.
+// Two groups an earlier version showed are left out on purpose. "A bigger pool" and "the creator bought in" turned
+// out to be one pattern, a creator who bought most of their own launchpad sale, repeated under a handful of names;
+// counted once per name they sat at the baseline.
 {
-  const D = record.filter((r) => r.day && r.look !== null && r.look <= LATE_LOOK_MIN);
+  const D = record.filter((r) => r.day);
   const grp = (rows) => ({ n: rows.length, k: rows.filter((r) => r.day === 'standing').length });
   const cant = D.filter((r) => r.can === 'pass'), has = (v) => v !== null && v !== undefined;
-  claims.day = { n: D.length, can: grp(D.filter((r) => r.can === 'fail')), cant: grp(cant), big_usd: BIG_POOL_USD,
+  claims.day = { n: D.length, can: grp(D.filter((r) => r.can === 'fail')), cant: grp(cant), cant_gone: cant.filter((r) => GONE.has(r.day)).length,
     kept: grp(cant.filter((r) => has(r.kept) && r.kept >= BOARD_KEEP)), lost: grp(cant.filter((r) => has(r.kept) && r.kept < BOARD_KEEP)),
-    big: grp(cant.filter((r) => has(r.money) && r.money >= BIG_POOL_USD)), small: grp(cant.filter((r) => has(r.money) && r.money < BIG_POOL_USD)),
-    creator_in: grp(cant.filter((r) => r.creator === 'fail')), creator_out: grp(cant.filter((r) => r.creator === 'pass')),
-    one_sale: grp(cant.filter((r) => r.sale === 'curve-one-wallet')),
+    other_held: grp(cant.filter((r) => r.sale === 'curve-one-wallet')),
     passed: grp(cant.filter((r) => r.status === 'passed')), flagged: grp(cant.filter((r) => r.status === 'flagged')),
-    through: grp(cant.filter((r) => r.place === 'through')) };
+    never_flagged: grp(cant.filter((r) => r.place === 'through')) };
+  // for the Launches page: how launches that still had half their money at the second look went on, a day later
+  board.cant_later = claims.day.kept;
   // "Quiet" (under five trades in the hour) counts as no longer standing at the reading it is graded at. It is not
   // always the end, and the report card says how often it wasn't.
-  // for the Launches page: how launches like the ones it lists went on, a day later
-  board.cant_later = claims.day.kept;
   const quiet = record.filter((r) => r.six?.class === 'quiet' && r.day);
   claims.quiet = { n: quiet.length, back: quiet.filter((r) => r.day === 'standing').length };
 }

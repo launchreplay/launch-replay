@@ -347,12 +347,16 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
   // out, and where none could. Shown only when both sides have 30 launches old enough to grade.
   const sp = c.split && c.split.can_n >= 30 && c.split.cant_n >= 30 ? c.split : null;
   if (sp) {
-    const row = (cls, label, k, of) => `<div class="sp-row ${cls}"><span class="sp-l">${label}</span><b>${n(k)} of ${n(of)}</b><span class="sp-t"><i style="--w:${((k / of) * 100).toFixed(1)}%"></i></span></div>`;
-    scenes.push(scene('s-split', 'One check tells you which.', `Where one wallet could take the money out, it was taken out in ${n(sp.can_pulled)} of ${n(sp.can_n)} launches. Where no single wallet could, it was taken out in ${n(sp.cant_pulled)} of ${n(sp.cant_n)}.`,
-      `<div class="sp" role="img" aria-label="Money taken out: ${n(sp.can_pulled)} of ${n(sp.can_n)} launches where one wallet could, ${n(sp.cant_pulled)} of ${n(sp.cant_n)} where no single wallet could.">
+    // "Nobody can" is zero by construction, and the card says why instead of presenting it as a finding. The launches
+    // where the check couldn't be read are shown too: most of them were pulled.
+    const row = (cls, label, k, of, note = '') => `<div class="sp-row ${cls}"><span class="sp-lab">${label}</span><b>${n(k)} of ${n(of)}${note ? ` <small>${note}</small>` : ''}</b><span class="sp-t"><i style="--w:${((k / of) * 100).toFixed(1)}%"></i></span></div>`;
+    const most = sp.n && sp.can_n / sp.n >= 0.5;
+    scenes.push(scene('s-split', most ? 'Most can be emptied by one wallet, and are.' : 'Where one wallet can take the money out, it does.', `One wallet could take the money out of ${n(sp.can_n)} of ${sp.n ? `those ${n(sp.n)}` : 'these'} launches, and in ${n(sp.can_pulled)} of them it was taken out. In ${n(sp.cant_n)} the pool's liquidity was burned, so nobody could.${sp.unread_n ? ` In ${n(sp.unread_n)} it couldn't be read.` : ''}`,
+      `<div class="sp" role="img" aria-label="Money taken out: ${n(sp.can_pulled)} of ${n(sp.can_n)} launches where one wallet could, ${n(sp.cant_pulled)} of ${n(sp.cant_n)} where the liquidity was burned${sp.unread_n ? `, ${n(sp.unread_pulled)} of ${n(sp.unread_n)} where it couldn't be read` : ''}.">
           <p class="sp-h">Launches where the money was taken out</p>
           ${row('can', 'One wallet could', sp.can_pulled, sp.can_n)}
-          ${row('cant', 'No single wallet could', sp.cant_pulled, sp.cant_n)}
+          ${row('cant', 'Liquidity burned: nobody can', sp.cant_pulled, sp.cant_n)}
+          ${sp.unread_n >= 30 ? row('unread', 'Couldn\'t be read', sp.unread_pulled, sp.unread_n) : ''}
         </div>`));
   } else if (c.flagged_first >= 30 && c.timed && c.lead_median !== null) {
     const lead = Math.max(1, Math.round(c.lead_median)), first = c.flagged_first / c.timed >= 0.5;
@@ -368,16 +372,16 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
   // the 30-minute look, shown only with 30 launches behind it. The bars share one scale, so they can be compared.
   if (dayOn) {
     const share = (g) => g.k / g.n, few = (g) => (share(g) < 0.01 && g.k > 0 ? 'Under 1%' : pct(share(g)));
-    const oneIn = Math.round(dayOn.cant.n / dayOn.cant.k), green = Math.round(share(dayOn.cant) * 100);
-    scenes.push(scene('s-rest', 'The rest can\'t be emptied that way.', `${oneIn >= 2 && oneIn <= 20 ? `About 1 in ${oneIn} of them was` : `${pct(share(dayOn.cant))} of them were`} still trading a day later: ${n(dayOn.cant.k)} of ${n(dayOn.cant.n)}. Of the launches one wallet could empty, ${n(dayOn.can.k)} of ${n(dayOn.can.n)} ${dayOn.can.k === 1 ? 'was' : 'were'}.`,
-      `<div class="dots" role="img" aria-label="${green} of every 100 launches nobody could empty were still trading a day later">${Array.from({ length: 100 }, (_, i) => `<i class="${i < green ? 'kept' : 'out'}" style="--i:${i}"></i>`).join('')}</div>`));
-    const rows = [[dayOn.kept, 'Kept at least half its money to minute 30'], [dayOn.lost, 'Lost more than half by minute 30'], [dayOn.big, `$${n(dayOn.big_usd / 1000)}k or more in the pool at the first look`],
-      [dayOn.creator_in, 'The creator bought in the first minute'], [dayOn.one_sale, 'One wallet left the launchpad sale with a big share']].filter(([g]) => g && g.n >= 30);
+    const oneIn = Math.round(dayOn.cant.n / dayOn.cant.k), green = Math.round(share(dayOn.cant) * 100), red = Math.min(100 - green, Math.round((dayOn.cant_gone / dayOn.cant.n) * 100));
+    // Nobody can pull these, which is not the same as safe: most are sold down by their own holders, and the card leads with that.
+    scenes.push(scene('s-rest', 'The rest can\'t be pulled. Most are sold down anyway.', `Of the ${n(dayOn.cant.n)} that are a day old, ${n(dayOn.cant_gone)} had lost their money by then. ${n(dayOn.cant.k)} were still trading${oneIn >= 2 && oneIn <= 20 ? `: about 1 in ${oneIn}` : ''}. Of the launches one wallet could empty, ${n(dayOn.can.k)} of ${n(dayOn.can.n)} ${dayOn.can.k === 1 ? 'was' : 'were'}.`,
+      `<div class="dots" role="img" aria-label="Of every 100 launches nobody could pull, ${green} were still trading a day later and ${red} had lost their money">${Array.from({ length: 100 }, (_, i) => `<i class="${i < green ? 'kept' : i < green + red ? 'lost' : 'rest'}" style="--i:${i}"></i>`).join('')}</div>`));
+    const rows = [[dayOn.kept, 'Still had half its money at the second look'], [dayOn.lost, 'Had lost more than half by then'], [dayOn.other_held, 'One wallet, not the creator, left the launchpad sale with a big share'],
+      [dayOn.never_flagged, 'Not flagged at either look, and still had half its money']].filter(([g]) => g && g.n >= 30);
     if (rows.length >= 3) {
-      const top = Math.max(...rows.map(([g]) => share(g)), share(dayOn.cant));
-      scenes.push(scene('s-last', 'What the ones that last had in common.', `Still trading a day later, among the launches nobody could empty. ${pct(share(dayOn.cant))} of all of them were. Not a buy signal.`,
+      scenes.push(scene('s-last', 'The first half hour says a lot.', `Share still trading a day later, among the launches nobody can pull. ${pct(share(dayOn.cant))} of all of them were. The second look comes about half an hour in. Not a buy signal.`,
         `<div class="sp keep" role="img" aria-label="${rows.map(([g, label]) => `${label}: ${few(g)}, ${n(g.k)} of ${n(g.n)}`).join('. ')}.">
-          ${rows.map(([g, label]) => `<div class="sp-row"><span class="sp-l">${label}</span><b>${few(g)} <small>${n(g.k)} of ${n(g.n)}</small></b><span class="sp-t"><i style="--w:${((share(g) / top) * 100).toFixed(1)}%"></i></span></div>`).join('\n          ')}
+          ${rows.map(([g, label]) => `<div class="sp-row"><span class="sp-lab">${label}</span><b>${few(g)} <small>${n(g.k)} of ${n(g.n)}</small></b><span class="sp-t"><i style="--w:${(share(g) * 100).toFixed(1)}%"></i></span></div>`).join('\n          ')}
         </div>`));
     }
   }
@@ -391,7 +395,7 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
     scenes.push(scene('s-judge', 'The few that last are read again.', `${judge.models.map((m) => esc(MODEL_NAMES[m] ?? m)).join(' and ')} reads launches still standing at day 3${of} and says how each will stand at day 7. Each call is graded when its launch reaches day 7. Not a buy signal.`,
       `<div class="jbars">${KINDS.map((x) => `<span class="jbr ${x}"><span class="jbr-l">${JUDGE_WORDS[x]}</span><span class="jbr-t"><i style="--w:${((k[x].n / total) * 100).toFixed(1)}%"></i></span><b>${n(k[x].n)}</b></span>`).join('')}</div>`));
   }
-  const pages = [['launches.html', 'Launches', board.cant?.n ? 'Today\'s launches that one wallet can\'t empty.' : 'Today\'s launches that weren\'t flagged.'], ['report-card.html', 'Report card', dayOn ? 'Which launches were still trading a day later.' : 'How often a flag meant the launch died.'],
+  const pages = [['launches.html', 'Launches', board.cant?.n ? 'Today\'s launches nobody can pull the money out of.' : 'Today\'s launches that weren\'t flagged.'], ['report-card.html', 'Report card', dayOn ? 'Which launches were still trading a day later.' : 'How often a flag meant the launch died.'],
     ...(judge?.n ? [['judge.html', 'The judge', 'Its calls on launches that lasted, and how they turn out.']] : []), ['agents.html', 'For agents', 'Every call as a feed an agent can read.'],
     ...(ctx.api ? [['wallet.html', 'Check a wallet', 'Which of its tokens were flagged, and how they ended.']] : [])];
   // The deck: every scene is one screen, and the page snaps from one to the next (site.css). The bar of short lines is
@@ -489,7 +493,7 @@ export function boardPage({ board, rows, cant = [], ctx }) {
   if (!cant.length) return boardPageFlags({ board, rows, ctx });
   const FIRST = 12, keep = board.keep ?? 0.5;
   const lost = cant.filter((r) => r.k !== null && r.k !== undefined && r.k < keep), list = cant.filter((r) => !lost.includes(r));
-  const tag = (r) => (!r.f?.length ? (r.s === 'unknown' ? 'Not everything could be read' : 'Passed every check') : `Flag: ${CHECK_SHORT[r.f[0]].replace(/^./, (ch) => ch.toLowerCase())}${r.f.length > 1 ? `, and ${r.f.length - 1} more` : ''}`);
+  const tag = (r) => (!r.f?.length ? (r.s === 'unknown' ? 'Not everything could be read' : 'Passed every check') : `Flag: ${(CHECK_SHORT[r.f[0]] ?? r.f[0]).replace(/^./, (ch) => ch.toLowerCase())}${r.f.length > 1 ? `, and ${r.f.length - 1} more` : ''}`);
   const line = (r) => {
     const o = r.o ? outcomeWords(r.o) : null, k = r.k, hasK = k !== null && k !== undefined;
     // No later reading yet: what the 30-minute look found, or that it hasn't come. A flagged launch has no place of its
@@ -505,7 +509,7 @@ export function boardPage({ board, rows, cant = [], ctx }) {
     <section id="board">
       <div class="sec-head">
         <h2>Launches</h2>
-        <p class="what"><b>${n(cant.length)}</b> of the ${n(board.checked)} launches checked in the last 24 hours can't be emptied by one wallet. ${list.length ? `${list.length === cant.length ? (list.length === 1 ? 'Here it is.' : 'Here they are, newest first.') : `${n(list.length)} still had at least half their money at minute 30, or are too new to say. Here ${list.length === 1 ? 'it is' : 'they are, newest first'}.`}` : 'Every one of them had lost more than half its money by minute 30.'}</p>
+        <p class="what"><b>${n(cant.length)}</b> of the ${n(board.checked)} launches checked in the last 24 hours are pools nobody can pull the money out of. ${list.length ? `${list.length === cant.length ? (list.length === 1 ? 'Here it is.' : 'Here they are, newest first.') : `${n(list.length)} still had at least half their money at the second look, or haven't had one. Here ${list.length === 1 ? 'it is' : 'they are, newest first'}.`}` : 'Every one of them had lost more than half its money by the second look.'}</p>
         <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span></p>
       </div>
       ${list.length ? `<div class="lrs">
@@ -514,10 +518,10 @@ ${list.slice(0, FIRST).map((r) => `        ${line(r)}`).join('\n')}
       ${list.length > FIRST ? `<details class="more-rows"><summary>Show ${n(list.length - FIRST)} more</summary><div class="lrs">
 ${list.slice(FIRST).map((r) => `        ${line(r)}`).join('\n')}
       </div></details>` : ''}` : ''}
-      ${lost.length ? `<details class="more-rows"><summary>Show ${n(lost.length)} that lost more than half by minute 30</summary><div class="lrs">
+      ${lost.length ? `<details class="more-rows"><summary>Show ${n(lost.length)} that had lost more than half by the second look</summary><div class="lrs">
 ${lost.map((r) => `        ${line(r)}`).join('\n')}
       </div></details>` : ''}
-      <p class="caveat">Not a buy signal. ${later ? `Before today, ${n(later.k)} of ${n(later.n)} launches like the ones listed first were still trading a day later.` : 'Most new tokens lose their money, flagged or not.'}</p>
+      <p class="caveat">Not a buy signal. Nobody can pull these pools, but most are sold down all the same. ${later ? `Before today, ${n(later.k)} of the ${n(later.n)} that still had half their money at the second look were trading a day later.` : 'Most new tokens lose their money, flagged or not.'}</p>
       <p class="boardnote">${rest > 0 ? `The other ${n(rest)} ${rest === 1 ? 'launch isn\'t' : 'launches aren\'t'} listed: one wallet could empty ${rest === 1 ? 'it' : 'them'}, or that couldn't be read. ` : ''}Paste any token at the top to look one up. Pool data: ${CG}.</p>
     </section>
   </main>`;
@@ -664,17 +668,16 @@ export function reportPage({ card, newest, others, recent, ctx, judge = null, cl
   const share = (g) => (g.n ? g.k / g.n : 0), few = (g) => (share(g) < 0.01 && g.k > 0 ? 'Under 1%' : pct(share(g)));
   const dayTiles = dayOn ? [
     tile('Launches one wallet could empty, still trading a day later', few(dayOn.can), `${n(dayOn.can.k)} of ${n(dayOn.can.n)}`, 'stop', squares(share(dayOn.can))),
-    tile('Launches nobody could empty, still trading a day later', few(dayOn.cant), `${n(dayOn.cant.k)} of ${n(dayOn.cant.n)}`, 'ok', squares(share(dayOn.cant))),
-    dayOn.kept.n >= 30 && dayOn.lost.n >= 30 ? tile('Of those, the ones that kept half their money to minute 30', few(dayOn.kept), `${n(dayOn.kept.k)} of ${n(dayOn.kept.n)}. Lost more than half: ${n(dayOn.lost.k)} of ${n(dayOn.lost.n)}`, 'ok', squares(share(dayOn.kept))) : '',
+    tile('Launches nobody could pull, still trading a day later', few(dayOn.cant), `${n(dayOn.cant.k)} of ${n(dayOn.cant.n)}. ${n(dayOn.cant_gone)} had lost their money`, 'ok', squares(share(dayOn.cant))),
+    dayOn.kept.n >= 30 && dayOn.lost.n >= 30 ? tile('Of those, the ones that still had half their money at the second look', few(dayOn.kept), `${n(dayOn.kept.k)} of ${n(dayOn.kept.n)}. Had lost more than half: ${n(dayOn.lost.k)} of ${n(dayOn.lost.n)}`, 'ok', squares(share(dayOn.kept))) : '',
   ].filter(Boolean) : null;
-  const lastRows = dayOn ? [[dayOn.through, 'Passed every check, and kept half its money to minute 30'], [dayOn.big, `$${n(dayOn.big_usd / 1000)}k or more in the pool at the first look`], [dayOn.creator_in, 'The creator bought in the first minute'],
-    [dayOn.kept, 'Kept at least half its money to minute 30'], [dayOn.passed, 'Passed every check at the first look'], [dayOn.flagged, 'Flagged at the first look'], [dayOn.small, `Under $${n(dayOn.big_usd / 1000)}k in the pool at the first look`],
-    [dayOn.creator_out, 'The creator didn\'t buy in the first minute'], [dayOn.one_sale, 'One wallet left the launchpad sale with a big share'], [dayOn.lost, 'Lost more than half its money by minute 30']].filter(([g]) => g && g.n >= 30).sort((a, b) => share(b[0]) - share(a[0])) : [];
+  const lastRows = dayOn ? [[dayOn.never_flagged, 'Not flagged at either look, and still had half its money at the second look'], [dayOn.kept, 'Still had half its money at the second look'], [dayOn.passed, 'Passed every check at the first look'],
+    [dayOn.flagged, 'Flagged at the first look'], [dayOn.other_held, 'One wallet, not the creator, left the launchpad sale with a big share'], [dayOn.lost, 'Had lost more than half its money by the second look']].filter(([g]) => g && g.n >= 30).sort((a, b) => share(b[0]) - share(a[0])) : [];
   const lasts = lastRows.length >= 3 ? `<section class="figure" id="lasts">
-      <h3>What the ones that last had in common</h3>
-      <p class="fsub">Launches nobody could empty: how many of each kind were still trading a day later. ${few(dayOn.cant)} of all of them were.</p>
+      <h3>Launches nobody could pull, a day later</h3>
+      <p class="fsub">How many of each kind were still trading a day after the pool opened. ${few(dayOn.cant)} of all of them were.</p>
       <div class="fg-list">${lastRows.map(([g, label]) => `<div class="fg ok"><span class="fg-name">${label}</span><span class="fg-bar" aria-hidden="true"><i style="width:${(share(g) * 100).toFixed(1)}%"></i></span><span class="fg-v"><b>${few(g)}</b><span class="fg-n">${n(g.k)} of ${n(g.n)}</span></span></div>`).join('')}</div>
-      <p class="fignote">Each line is one thing read at the first look or the 30-minute look. A launch can be on several lines. The lines and the $${n(dayOn.big_usd / 1000)}k mark were picked after looking at this record, so they describe it; later launches will show whether they hold. Not a buy signal.</p>
+      <p class="fignote">Nobody can pull these pools, because their liquidity is burned. They can still be sold down, and most are. Each line is something read at the first look or the second look, about half an hour in; a launch can be on several lines. Losing half the money that early mostly is the ending, seen early. The lines were picked after looking at this record, so they describe it. Not a buy signal.</p>
     </section>` : '';
   const oldTiles = [
     fl?.n ? tile(`Flagged launches that died ${within}`, pct(died(fl).rate), `${n(died(fl).k)} of ${n(fl.n)}`, 'stop', squares(died(fl).rate)) : '',
@@ -685,7 +688,7 @@ export function reportPage({ card, newest, others, recent, ctx, judge = null, cl
   ].filter(Boolean);
   // With a day of outcomes the three tiles are about who is still trading; the flag figures move to the line under them.
   const tiles = dayTiles ?? oldTiles;
-  const flagLine = dayTiles && fl?.n ? `<p class="define"><b>The flags, ${within}:</b> ${pct(died(fl).rate)} of flagged launches had died (${n(died(fl).k)} of ${n(fl.n)})${ps?.n ? `, and ${pct(died(ps).rate)} of launches with no red flags (${n(died(ps).k)} of ${n(ps.n)})` : ''}.${split ? ` The money was taken out of ${n(split.can_pulled)} of the ${n(split.can_n)} launches one wallet could empty, and ${n(split.cant_pulled)} of the ${n(split.cant_n)} nobody could.` : ''}</p>` : '';
+  const flagLine = dayTiles && fl?.n ? `<p class="define"><b>The flags, under checks ${esc(card.version)}, ${within}:</b> ${pct(died(fl).rate)} of flagged launches had died (${n(died(fl).k)} of ${n(fl.n)})${ps?.n ? `, and ${pct(died(ps).rate)} of launches with no red flags (${n(died(ps).k)} of ${n(ps.n)})` : ''}. Died includes gone quiet and a price down 80%.${split ? ` <b>Every version of the checks:</b> the money was taken out of ${n(split.can_pulled)} of the ${n(split.can_n)} launches one wallet could empty, and of ${n(split.cant_pulled)} of the ${n(split.cant_n)} whose liquidity was burned, where nobody can.` : ''}</p>` : '';
 
   // ---- each flag: how many of the launches it caught died. Only flags with 30 or more caught and graded.
   const rows = Object.entries(CHECK_SHORT).map(([key, title]) => ({ title, s: hc.checks?.[key]?.fail?.standing })).filter((r) => firm(r.s))
@@ -762,7 +765,7 @@ ${standardRows(main)}`;
       <p class="fresh"><span class="live">Updated ${when(ctx.exported_at)}</span></p>
     </div>
     ${tiles.length ? `<div class="tiles three">${tiles.join('')}</div>
-    ${dayTiles ? `<p class="define"><b>Still trading:</b> kept over a tenth of its money, price above a fifth of the start, and at least five trades in the last hour. <b>Empty:</b> take out half or more of the pool's money.</p>
+    ${dayTiles ? `<p class="define">The three numbers count every launch on record that is a day old, whichever version of the checks looked at it. <b>Still trading:</b> kept over a tenth of its money, price above a fifth of the start, and at least five trades in the last hour. <b>Empty</b> or <b>pull:</b> take half or more of the money out of the pool.</p>
     ${flagLine}` : `<p class="define"><b>Flagged:</b> a check failed at launch. <b>Died:</b> most of the money left, the price fell 80% or more, or trading slowed to under five trades an hour.</p>`}` : '<p class="lede">Nothing these checks looked at is old enough to grade yet. The first grades come an hour after a launch.</p>'}
     ${lasts}
     ${flags}

@@ -180,12 +180,12 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.ok(/class="lr-f flag">Flag: [a-z]/.test(rowOf(board, 'PoolLateFlag')), rowOf(board, 'PoolLateFlag'));
     assert.ok(rowOf(board, 'PoolPassed').includes('<span class="lr-f">Passed every check</span>'));
     assert.ok(!board.includes('class="lrow"') && !board.includes('id="filters"') && !board.includes('class="funnel"'));
-    assert.ok(board.includes('<p class="what"><b>7</b> of the 8 launches checked in the last 24 hours can\'t be emptied by one wallet.'));
+    assert.ok(board.includes('<p class="what"><b>7</b> of the 8 launches checked in the last 24 hours are pools nobody can pull the money out of.'));
     assert.ok(board.includes('<p class="boardnote">The other 1 launch isn\'t listed: one wallet could empty it, or that couldn\'t be read.'));
     // being listed is never said as a pass, and with too few launches a day on there is no figure for how they went
-    assert.ok(board.includes('<p class="caveat">Not a buy signal. Most new tokens lose their money, flagged or not.</p>'));
+    assert.ok(board.includes('<p class="caveat">Not a buy signal. Nobody can pull these pools, but most are sold down all the same. Most new tokens lose their money, flagged or not.</p>'));
     // the ones that had lost more than half by minute 30 are folded under the rest
-    assert.ok(/<summary>Show 2 that lost more than half by minute 30<\/summary>/.test(board));
+    assert.ok(/<summary>Show 2 that had lost more than half by the second look<\/summary>/.test(board));
     // of the two listed as through, one had no red flags and one couldn't be fully checked (an unread check at its second look)
     assert.deepEqual(feed.filter((c) => c.place === 'got_through').map((c) => c.call).sort(), ['could_not_check_everything', 'no_red_flags']);
     // each row says where its launch sits
@@ -733,43 +733,51 @@ test('a judge card shows on its launch and on the report card, with the model\'s
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// The landing's fifth card. Nearly every launch is flagged, so "the flag came first" is no finding. When the record
-// has both sides of the one check a pull depends on, the card shows that comparison; with too few on either side it
-// falls back to the flag and the pull, as before.
-test('the landing sets the launches one wallet could empty beside those none could', async () => {
+// The landing's third card. Nearly every launch is flagged, so "the flag came first" is no finding. When the record
+// has both sides of the one check a pull depends on, the card shows them, says that "nobody can" is so by
+// construction, and shows the launches where the check couldn't be read. With too few on either side it falls back.
+test('the landing sets the launches one wallet could empty beside those nobody can pull', async () => {
   const { landingPage } = await import('../site/pages.mjs');
   const base = { flagged_first: 40, timed: 41, lead_median: 9.6 };
   const page = (split) => landingPage({ board: { checked: 8 }, claims: { ...base, split }, ctx: { api: null, record_since: '2026-12-03T00:00:00Z' } });
-  const both = page({ can_n: 4649, can_pulled: 4348, cant_n: 1393, cant_pulled: 0, unread_n: 294, unread_pulled: 237 });
+  const both = page({ n: 6366, can_n: 4650, can_pulled: 4348, cant_n: 1395, cant_pulled: 0, unread_n: 321, unread_pulled: 258 });
   const card = both.split('id="s-split"')[1].split('</section>')[0], text = card.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  assert.ok(text.includes('Where one wallet could take the money out, it was taken out in 4,348 of 4,649 launches. Where no single wallet could, it was taken out in 0 of 1,393.'), text);
-  assert.ok(card.includes('style="--w:93.5%"') && card.includes('style="--w:0.0%"'), 'each bar is its own share, and the second is empty');
-  assert.ok(!both.includes('id="s-warn"') && !/warning comes first|flag came first/i.test(both), 'the old claim is not made beside it');
+  assert.ok(text.includes('Most can be emptied by one wallet, and are.'), text);
+  assert.ok(text.includes("One wallet could take the money out of 4,650 of those 6,366 launches, and in 4,348 of them it was taken out. In 1,395 the pool's liquidity was burned, so nobody could. In 321 it couldn't be read."), text);
+  // three bars, each its own share: the burned side is empty, and the unread side is not hidden
+  assert.ok(card.includes('style="--w:93.5%"') && card.includes('style="--w:0.0%"') && card.includes('style="--w:80.4%"'));
+  assert.ok(text.includes("Couldn't be read 258 of 321"), text);
+  assert.ok(!both.includes('id="s-warn"') && !/warning comes first|flag came first|tells you which/i.test(both), 'the old claims are not made beside it');
   // 12 launches on one side is too few to set against the other
-  const thin = page({ can_n: 4649, can_pulled: 4348, cant_n: 12, cant_pulled: 0, unread_n: 0, unread_pulled: 0 });
+  const thin = page({ n: 4662, can_n: 4650, can_pulled: 4348, cant_n: 12, cant_pulled: 0, unread_n: 0, unread_pulled: 0 });
   assert.ok(!thin.includes('id="s-split"') && thin.includes('id="s-warn"'));
 });
 
-// With a day of outcomes on both sides, the landing turns to the launches nobody can empty: how many were still
-// trading a day later, and what those had in common. The cards on how and how fast money is pulled make way for them.
-test('the landing turns to the launches nobody can empty once a day of outcomes is in', async () => {
+// With a day of outcomes on both sides, the landing turns to the launches nobody can pull. It says first that most
+// of them are sold down anyway, then what the first half hour showed about the ones still trading a day later. The
+// cards on how and how fast money is pulled make way for them.
+test('the landing turns to the launches nobody can pull once a day of outcomes is in, and does not call them safe', async () => {
   const { landingPage } = await import('../site/pages.mjs');
   const g = (k, n) => ({ n, k });
-  const day = { n: 5212, can: g(9, 3757), cant: g(153, 1162), big_usd: 30000, kept: g(150, 617), lost: g(3, 545), big: g(52, 133), small: g(101, 1029),
-    creator_in: g(51, 160), creator_out: g(90, 848), one_sale: g(8, 188), passed: g(20, 96), flagged: g(114, 986), through: g(37, 92) };
-  const claims = { six_n: 6366, six_gone: 5702, six_taken: 4593, six_sold: 1087, flagged_first: 40, timed: 41, lead_median: 9.6, split: { can_n: 4649, can_pulled: 4348, cant_n: 1393, cant_pulled: 0 }, day };
+  const day = { n: 5241, can: g(9, 3758), cant: g(153, 1163), cant_gone: 905, kept: g(150, 617), lost: g(3, 546), other_held: g(8, 188), passed: g(20, 96), flagged: g(114, 986), never_flagged: g(37, 92) };
+  const claims = { six_n: 6366, six_gone: 5702, six_taken: 4593, six_sold: 1087, flagged_first: 40, timed: 41, lead_median: 9.6, split: { n: 6366, can_n: 4650, can_pulled: 4348, cant_n: 1395, cant_pulled: 0, unread_n: 321, unread_pulled: 258 }, day };
   const gap = { in_first_hour: 4000, start_median: 12.4, per_minute: Array(61).fill(5), look_median: 3 };
   const args = { board: { checked: 8 }, gap, ctx: { api: null, record_since: '2026-12-03T00:00:00Z' } };
   const html = landingPage({ ...args, claims }), ids = (h) => [...h.matchAll(/<section class="scene[^"]*" id="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(ids(html), ['s-count', 's-lost', 's-split', 's-rest', 's-last', 's-look', 's-end']);
-  const text = (id) => html.split(`id="${id}"`)[1].split('</section>')[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  assert.ok(text('s-rest').includes('About 1 in 8 of them was still trading a day later: 153 of 1,162. Of the launches one wallet could empty, 9 of 3,757 were.'), text('s-rest'));
-  assert.equal(html.split('id="s-rest"')[1].split('</section>')[0].split('class="kept"').length - 1, 13, '13 of the 100 dots are the ones still trading');
-  // a share under 1% is never printed as 0%, and each line carries its count
-  assert.ok(text('s-last').includes('Lost more than half by minute 30 Under 1% 3 of 545') && text('s-last').includes('$30k or more in the pool at the first look 39% 52 of 133'), text('s-last'));
+  const raw = (id) => html.split(`id="${id}"`)[1].split('</section>')[0], text = (id) => raw(id).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(text('s-rest').includes("The rest can't be pulled. Most are sold down anyway."), text('s-rest'));
+  assert.ok(text('s-rest').includes('Of the 1,163 that are a day old, 905 had lost their money by then. 153 were still trading: about 1 in 8. Of the launches one wallet could empty, 9 of 3,758 were.'), text('s-rest'));
+  // of the 100 dots, 13 are still trading, 78 lost their money, and the other 9 are neither
+  assert.deepEqual(['kept', 'lost', 'rest'].map((c) => raw('s-rest').split(`class="${c}"`).length - 1), [13, 78, 9]);
+  // a share under 1% is never printed as 0%, each line carries its count, and the bars are on one honest scale
+  assert.ok(text('s-last').includes('Had lost more than half by then Under 1% 3 of 546') && text('s-last').includes('Still had half its money at the second look 24% 150 of 617'), text('s-last'));
+  assert.ok(raw('s-last').includes('style="--w:24.3%"') && raw('s-last').includes('style="--w:40.2%"'));
   assert.ok(text('s-last').includes('Not a buy signal.'));
+  // nothing on the page calls these launches safe, or says nobody could empty them
+  assert.ok(!/nobody could empty|can't be emptied by|had in common/i.test(html));
   // a line with under 30 launches behind it is left out; with too few lines there is no such card
-  const thin = landingPage({ ...args, claims: { ...claims, day: { ...day, creator_in: g(5, 12), one_sale: g(0, 9), big: g(3, 20) } } });
+  const thin = landingPage({ ...args, claims: { ...claims, day: { ...day, other_held: g(0, 9), never_flagged: g(3, 20) } } });
   assert.ok(!thin.includes('id="s-last"') && thin.includes('id="s-rest"'));
   // and without a day of outcomes the earlier cards are back
   assert.deepEqual(ids(landingPage({ ...args, claims: { ...claims, day: undefined } })), ['s-count', 's-lost', 's-how', 's-fast', 's-split', 's-look', 's-end']);
