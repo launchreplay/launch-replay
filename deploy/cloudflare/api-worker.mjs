@@ -74,6 +74,11 @@ export async function answer(request, { box, limiter = null, everyone = null, lo
   if (request.method === 'HEAD') return json(200, null);
   const address = url.searchParams.get('a') ?? '';
   if (!ADDRESS.test(address)) return json(400, { state: 'none', why: 'not-an-address' });
+  // A browser says where a request was made from. One made by another site's page (an image tag there, say) is
+  // turned away: otherwise any busy page could spend this site's allowance with its own visitors' browsers.
+  // A request with no such word on it is not from a browser, and is counted like any other.
+  const from = request.headers.get('sec-fetch-site');
+  if (from && from !== 'same-origin' && from !== 'none') return json(403, { state: 'refused', why: 'elsewhere' });
   if (!box) return json(503, { state: 'failed', why: 'error' });
 
   // Cloudflare writes the visitor's address into this header itself; a visitor cannot set it.

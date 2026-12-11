@@ -60,8 +60,9 @@ EOF
 chmod 755 /usr/local/bin/longtail-site-update /usr/local/bin/longtail-serve /usr/local/bin/longtail-tunnel
 
 # The live server shares the box with the collector, which matters more: it gets a memory ceiling and a hard cap
-# on processor time (the box earns its processor time as credits, and a flood of questions must not spend the
-# collector's), so a flood cannot starve the collecting.
+# on processor time. The box earns processor time as credits, a fifth of one processor in all. The live server and
+# the tunnel may use 7% each, so together with the collector they stay under what is earned and a flood of
+# questions can never run the credits down.
 cat > /etc/systemd/system/longtail-serve.service <<'EOF'
 [Unit]
 Description=Launch Replay live server (lookups and wallet reads)
@@ -76,7 +77,7 @@ RestartSec=30
 MemoryHigh=250M
 MemoryMax=320M
 CPUWeight=40
-CPUQuota=15%
+CPUQuota=7%
 Nice=5
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -98,7 +99,7 @@ Restart=always
 RestartSec=30
 MemoryMax=160M
 CPUWeight=40
-CPUQuota=15%
+CPUQuota=7%
 NoNewPrivileges=true
 ProtectSystem=strict
 PrivateTmp=true

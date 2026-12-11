@@ -22,7 +22,7 @@ test('the rules, in order: delisted, unknown, emptied, pulled, dumped, quiet, st
   assert.equal(cls(reading(60, 0.000021)).class, 'standing');
   assert.equal(cls(reading(60, 0.0001, 4)).class, 'quiet');
   assert.equal(cls(reading(60, 0.0001, 5)).class, 'standing');
-  assert.equal(cls(reading(60, 0.0001, null)).class, 'standing'); // trade count missing: not called quiet on a guess
+  assert.equal(cls(reading(60, 0.0001, null)).class, 'unknown'); // trade count missing: not called quiet on a guess, and not called standing on one either
   assert.equal(cls(reading(60, null)).class, 'unknown'); // money is there, the price did not come back
 });
 

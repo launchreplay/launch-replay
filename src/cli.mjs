@@ -48,8 +48,11 @@ const net = () => {
 };
 // A late read uses the logger's own reads, and nothing of its loop: no grading and no candle passes.
 // It runs beside the watching, from the same address, so it reads Solana at half the watching's pace.
-const lateReader = () => {
-  const cg = createCoinGecko({ apiKey: process.env.COINGECKO_API_KEY, db, budget: CONFIG.budget, onWarn: (m) => log('WARNING', m) });
+// forVisitors: the live server's reader. Its CoinGecko calls have a day's allowance of their own and are never
+// tried again, so nothing asked of the site can bring the collector's own stop forward by more than that.
+const lateReader = ({ forVisitors = false } = {}) => {
+  const cg = createCoinGecko({ apiKey: process.env.COINGECKO_API_KEY, db, budget: forVisitors ? { ...CONFIG.budget, maxRetries: 0 } : CONFIG.budget, onWarn: (m) => log('WARNING', m),
+    dayCap: forVisitors ? { name: 'visitor-calls', max: CONFIG.budget.visitorCallsPerDay } : null });
   const sol = createSolana({ rpcUrl: process.env.SOLANA_RPC_URL ?? 'https://api.mainnet-beta.solana.com', db, minIntervalMs: CONFIG.budget.rpcMinIntervalMs * 2 });
   const logger = createLogger({ cg, sol, db, cfg: CONFIG, version: VERSION, log });
   const late = createLate({ cg, sol, db, cfg: CONFIG, version: VERSION, logger, log });
@@ -105,10 +108,13 @@ try {
     while (!stop) {
       const started = Date.now();
       if (++passes % CONFIG.budget.meterEveryTicks === 0) {
-        // The same key may be used elsewhere. Our count only ever moves up to CoinGecko's.
-        const m = await cg.usage();
-        const n = Number(m.body?.api_key_current_total_monthly_calls ?? m.body?.current_total_monthly_calls);
-        if (m.ok && Number.isFinite(n)) db.callsAtLeast('coingecko', n);
+        // The same key may be used elsewhere. Our count only ever moves up to CoinGecko's. A failure here (the store
+        // busy with the live server's write, say) must not end the collecting: the check comes round again.
+        try {
+          const m = await cg.usage();
+          const n = Number(m.body?.api_key_current_total_monthly_calls ?? m.body?.current_total_monthly_calls);
+          if (m.ok && Number.isFinite(n)) db.callsAtLeast('coingecko', n);
+        } catch (e) { if (e instanceof BudgetError) throw e; log('meter check failed:', e.message); }
       }
       try { log('tick', JSON.stringify(await logger.tick())); }
       catch (e) { if (e instanceof BudgetError) throw e; log('tick failed:', e.message); }
@@ -210,7 +216,7 @@ try {
       console.error(`There is no built site in ${dir}.\nRun "node src/cli.mjs tick" to fill the store, then "node site/build.mjs --api api" to build the site from it.`);
       process.exitCode = 2;
     } else {
-    const { cg, late, wallet } = lateReader();
+    const { cg, late, wallet } = lateReader({ forVisitors: true });
     if (!(await syncMeter(cg))) log('WARNING could not read the CoinGecko meter; relying on our own count of', cg.calls());
     const site = createSite({ dir, late, wallet, cfg: CONFIG, log, callerHeader: flag('--caller-header', null) });
     const server = await site.listen(port, host);

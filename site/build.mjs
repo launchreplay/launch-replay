@@ -383,7 +383,9 @@ const GONE = new Set(['emptied', 'pulled']);
 const record = all.map((s) => {
   const outs = outcomesBy.get(s.pool) ?? [], six = outs.find((o) => o.horizon === 'h6') ?? null;
   const flaggedAt = s.looks.find((l) => l.status === 'flagged') ?? null, p = pools.get(s.pool);
-  return { six: six && !['missed', 'unknown', 'delisted'].includes(six.class) ? six : null, look: s.first_look_min, flag: flaggedAt ? minutesIn(p, flaggedAt.at) : null, place: s.place,
+  // A pool that was no longer listed at six hours is counted, as not standing and not as money gone: leaving it
+  // out would flatter the rest. The day-later counts and the report card treat it the same way.
+  return { six: six && !['missed', 'unknown'].includes(six.class) ? six : null, look: s.first_look_min, flag: flaggedAt ? minutesIn(p, flaggedAt.at) : null, place: s.place,
     pulled: wasPulled(s), start: wasPulled(s) ? removedAt(s) : null, v: s.version, // start: the minute the first money left a pool that was pulled
     can: s.first.checks?.liquidity_pullable?.state ?? null, // what the first look read on who can take the money out
     // a day on, and what the first two looks read: for the launches nobody can empty (see claims.day)

@@ -201,12 +201,15 @@ export const CONFIG = {
   // One costs about 10 CoinGecko calls, and up to 25 with a long launchpad sale, so the day's counts and the page
   // limits keep it out of the watching's way.
   late: {
-    perDay: 150, // late reads made in one UTC day, whoever asked
-    asksPerDay: 600, // addresses looked up in a day, most of which lead to no read (two or three calls each)
-    perCallerPerHour: 6, queueMax: 4, // one caller's share, and how many may wait in line
+    perDay: 80, // late reads made in one UTC day, whoever asked
+    asksPerDay: 400, // addresses looked up in a day, most of which lead to no read (two or three calls each)
+    perCallerPerHour: 6, perCallerPerDay: 20, queueMax: 4, // one caller's share, and how many may wait in line
     // Asks over the wire in a minute, wallets and checks on a read under way included: one caller's, and everybody's.
     // A page asks again every 2.5 seconds while a read runs, so one open page is 24 a minute.
-    asksPerCallerPerMin: 120, asksPerMin: 1200, callersKept: 5000,
+    asksPerCallerPerMin: 120, asksPerMin: 600, callersKept: 5000,
+    // Everything the live server sends in a day, in bytes. Past it every ask is turned away until midnight UTC.
+    // It bounds what leaves the box, which is the one charge on it that grows with use.
+    bytesPerDay: 1_500_000_000,
     refreshHours: 6, // a token read this recently is shown as it was read, not read again
     minAgeSec: 180, // younger than this, the first minute is not settled yet
     curvePages: 4, // pages of a launchpad sale read (the watching reads up to 10)
@@ -221,10 +224,10 @@ export const CONFIG = {
   },
   // A pasted wallet: its tokens are read from Solana and set against the record. No check is run here.
   wallet: {
-    perDay: 400, // wallets read in one UTC day, whoever asked
-    kindsPerDay: 6000, // "what is at this address?" reads in a day (one Solana read each), wallet or not
-    maxAnswerBytes: 8_000_000, // a wallet's list of token accounts bigger than this is not read (about 10,000 tokens)
-    perCallerPerHour: 20, queueMax: 4, // one caller's share, and how many may wait in line
+    perDay: 200, // wallets read in one UTC day, whoever asked
+    kindsPerDay: 6000, // "what is at this address?" reads in a day (one small Solana read each), wallet or not
+    maxAnswerBytes: 1_500_000, // a wallet's list of token accounts bigger than this is not read (about 2,500 tokens)
+    perCallerPerHour: 20, perCallerPerDay: 40, queueMax: 4, // one caller's share, and how many may wait in line
     keepMin: 10, keepMax: 500, // an answer is reused this long; at most this many are held in memory
     perCall: 50, // tokens priced in one CoinGecko call (the Analyst plan's limit)
     maxPriced: 150, // so a wallet costs at most three CoinGecko calls
@@ -236,6 +239,7 @@ export const CONFIG = {
     coingeckoHardStop: 420_000, // of the 500k on the key; the client refuses to call past this
     coingeckoWarn: 320_000,
     looksStop: 390_000, // past this, no new looks are taken; what is left is kept for reading how earlier launches ended
+    visitorCallsPerDay: 1500, // CoinGecko calls the live server may make in one UTC day, for everything visitors ask
     outageAfter: 4, outageMs: 90_000, // this many calls failing in a row: stop calling for this long, so an outage cannot eat the budget or a whole pass
     meterEveryTicks: 30, // how often our own count is checked against CoinGecko's meter
     minIntervalMs: 260, // about 230 calls a minute, under half the plan's limit

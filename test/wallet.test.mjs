@@ -174,6 +174,18 @@ test('asking what is at an address has a day\'s allowance of its own, and a wall
   w3.sol.rpc = async (method, params, opts) => { if (method === 'getTokenAccountsByOwner') limits.push(opts?.maxBytes); return rpc(method, params, opts); };
   assert.equal((await w3.wallet.read(WALLET)).state, 'done');
   assert.deepEqual(limits, [cfg.wallet.maxAnswerBytes, cfg.wallet.maxAnswerBytes]);
+  // A list too big to read is said to be too many tokens, not a failure to try again.
+  const w4 = world();
+  const rpc4 = w4.sol.rpc;
+  w4.sol.rpc = async (method, params, opts) => (method === 'getTokenAccountsByOwner' ? { ok: false, status: 200, error: 'too big' } : rpc4(method, params, opts));
+  assert.deepEqual(await w4.wallet.read(WALLET), { state: 'none', why: 'too-many' });
+  // Asking what is at an address asks for none of the account's data, with a small limit on the answer.
+  const w5 = world();
+  const asked = [];
+  const rpc5 = w5.sol.rpc;
+  w5.sol.rpc = async (method, params, opts) => { if (method === 'getAccountInfo') asked.push([params[1], opts]); return rpc5(method, params, opts); };
+  await w5.wallet.kind(WALLET);
+  assert.deepEqual(asked, [[{ encoding: 'base64', dataSlice: { offset: 0, length: 0 }, commitment: 'confirmed' }, { maxBytes: 16_384 }]]);
 });
 
 test('rows sort with checked tokens first, flagged leading, then by what they are worth', () => {

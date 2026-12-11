@@ -239,6 +239,7 @@
     busy: ['Too many reads are waiting.', 'Try again in a minute.'],
     'slow-down': ['That\'s a lot of wallets from one place.', 'Try again in an hour.'],
     'too-fast': ['That\'s too many asks at once.', 'Try again in a minute.'],
+    'too-many': ['That wallet holds too many tokens to read here.', 'Wallets with a few thousand tokens or more aren\'t read.'],
   };
   const PICTURE = /^(https:\/\/(assets\.geckoterminal\.com|coin-images\.coingecko\.com)\/[\w\-./~]+|assets\/tok\/[\w.]+)$/;
   const shortAddr = (a) => `${a.slice(0, 4)}…${a.slice(-4)}`;

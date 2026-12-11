@@ -755,3 +755,9 @@ test('an answer from Solana that is too big to hold is a failed read, and is not
   const tight = await createSolana({ rpcUrl: 'http://x', fetchImpl: streamed(big) }).rpc('getAccountInfo', ['A'], { maxBytes: 500 });
   assert.equal(tight.error, 'too big');
 });
+
+test('a pasted address is looked up by an index, as a pool or as a token', () => {
+  const db = openDb(':memory:');
+  const plan = db.raw.prepare('EXPLAIN QUERY PLAN SELECT pool FROM pools WHERE pool = ?1 OR mint = ?1').all('x').map((r) => r.detail).join(' | ');
+  assert.ok(/pools_mint/.test(plan) && !/SCAN/.test(plan), plan);
+});

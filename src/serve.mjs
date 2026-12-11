@@ -45,6 +45,25 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
     times.push(now()); book.set(caller, times);
     return true;
   }
+  // One caller's reads in a UTC day, beside the hourly share, so one caller cannot take the whole day's reads
+  // an hour at a time: caller -> { day, n }.
+  const dayAsks = new Map(), dayWallets = new Map();
+  const today = () => new Date(now()).toISOString().slice(0, 10);
+  const dayFull = (book, caller, max) => { const e = book.get(caller); return !!e && e.day === today() && e.n >= (max ?? Infinity); };
+  function dayAdd(book, caller, by = 1) {
+    const d = today();
+    let e = book.get(caller);
+    if (!e || e.day !== d) {
+      book.delete(caller);
+      e = { day: d, n: 0 };
+      book.set(caller, e);
+      if (book.size > (L.callersKept ?? Infinity)) book.delete(book.keys().next().value);
+    }
+    e.n = Math.max(0, e.n + by);
+  }
+  // Everything sent in answer to an ask today, in bytes. Past the day's allowance every ask is turned away.
+  let bytesDay = '', bytesToday = 0;
+  const sent = (n) => { const d = today(); if (d !== bytesDay) { bytesDay = d; bytesToday = 0; } bytesToday += n; };
   // Every ask over the wire counts here, the ones that only check on a read under way included: so many a minute
   // from one caller, and so many from everybody. Past either, the ask is turned away before anything is looked up.
   // This is the exact count. The Worker in front keeps a rougher one (deploy/cloudflare/api-worker.mjs).
@@ -52,6 +71,7 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
   let allFrom = 0, allN = 0;
   function tooMany(caller) {
     const t = now();
+    if (bytesDay === today() && bytesToday >= (L.bytesPerDay ?? Infinity)) return 'busy';
     if (t - allFrom >= 60_000) { allFrom = t; allN = 0; }
     if (++allN > (L.asksPerMin ?? Infinity)) return 'busy';
     let h = hits.get(caller);
@@ -64,7 +84,7 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
     return ++h.n > (L.asksPerCallerPerMin ?? Infinity) ? 'too-fast' : null;
   }
   // An ask that turned out to cost no read is handed back.
-  const refund = (caller) => { asks.get(caller)?.pop(); };
+  const refund = (caller) => { asks.get(caller)?.pop(); dayAdd(dayAsks, caller, -1); };
   function tidy() {
     const old = now() - L.noneKeepMin * 60_000, hourAgo = now() - 3_600_000;
     for (const [k, j] of jobs) if (!j.reading && j.at < old) jobs.delete(k);
@@ -86,7 +106,9 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
     // An answer that is not a read ("nothing there", "try later") is kept for a while, so it is not asked again at once.
     if (job) return [200, job.answer];
     if (waiting >= L.queueMax) return [429, { state: 'refused', why: 'busy' }];
+    if (dayFull(dayAsks, caller, L.perCallerPerDay)) return [429, { state: 'refused', why: 'daily-limit' }];
     if (!allowed(caller)) return [429, { state: 'refused', why: 'slow-down' }];
+    dayAdd(dayAsks, caller);
     jobs.set(address, { reading: true });
     waiting++;
     const queue = () => { line = line.then(() => late.read(address)).catch((e) => { log(`late read crashed: ${quiet(e, address)}`); return { state: 'failed', why: 'error' }; }).then((r) => {
@@ -131,7 +153,9 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
     let job = walletJobs.get(address);
     if (!job) {
       if (walletWaiting >= W.queueMax) return [429, { state: 'refused', why: 'busy' }];
+      if (dayFull(dayWallets, caller, W.perCallerPerDay)) return [429, { state: 'refused', why: 'daily-limit' }];
       if (!allowed(caller, walletAsks, W.perCallerPerHour)) return [429, { state: 'refused', why: 'slow-down' }];
+      dayAdd(dayWallets, caller);
       walletWaiting++;
       job = walletLine.then(() => wallet.read(address)).catch((e) => { log(`wallet read crashed: ${quiet(e, address)}`); return { state: 'failed', why: 'error' }; })
         .finally(() => { walletWaiting--; walletJobs.delete(address); });
@@ -158,7 +182,7 @@ export function createSite({ dir, late, cfg, wallet = null, now = Date.now, log 
 
   async function handler(req, res) {
     const head = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
-    const json = (status, body) => { res.writeHead(status, { ...head, 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+    const json = (status, body) => { const text = JSON.stringify(body); sent(Buffer.byteLength(text)); res.writeHead(status, { ...head, 'Content-Type': TYPES['.json'], 'Cache-Control': 'no-store' }); res.end(text); };
     try {
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { ...head, Allow: 'GET, HEAD' }); res.end(); return; }
       const url = new URL(req.url, 'http://site');

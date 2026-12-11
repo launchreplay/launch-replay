@@ -351,11 +351,11 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
     // where the check couldn't be read are shown too: most of them were pulled.
     const row = (cls, label, k, of, note = '') => `<div class="sp-row ${cls}"><span class="sp-lab">${label}</span><b>${n(k)} of ${n(of)}${note ? ` <small>${note}</small>` : ''}</b><span class="sp-t"><i style="--w:${((k / of) * 100).toFixed(1)}%"></i></span></div>`;
     const most = sp.n && sp.can_n / sp.n >= 0.5;
-    scenes.push(scene('s-split', most ? 'Most can be emptied by one wallet, and are.' : 'Where one wallet can take the money out, it does.', `One wallet could take the money out of ${n(sp.can_n)} of ${sp.n ? `those ${n(sp.n)}` : 'these'} launches, and in ${n(sp.can_pulled)} of them it was taken out. In ${n(sp.cant_n)} the pool's liquidity was burned, so nobody could.${sp.unread_n ? ` In ${n(sp.unread_n)} it couldn't be read.` : ''}`,
-      `<div class="sp" role="img" aria-label="Money taken out: ${n(sp.can_pulled)} of ${n(sp.can_n)} launches where one wallet could, ${n(sp.cant_pulled)} of ${n(sp.cant_n)} where the liquidity was burned${sp.unread_n ? `, ${n(sp.unread_pulled)} of ${n(sp.unread_n)} where it couldn't be read` : ''}.">
+    scenes.push(scene('s-split', most ? 'Most can be emptied by one wallet, and are.' : 'Where one wallet can take the money out, it does.', `One wallet could take the money out of ${n(sp.can_n)} of ${sp.n ? `those ${n(sp.n)}` : 'these'} launches, and in ${n(sp.can_pulled)} of them it was taken out. In ${n(sp.cant_n)} the pool's liquidity was burned or locked, so nobody could.${sp.unread_n ? ` In ${n(sp.unread_n)} it couldn't be read.` : ''}`,
+      `<div class="sp" role="img" aria-label="Money taken out: ${n(sp.can_pulled)} of ${n(sp.can_n)} launches where one wallet could, ${n(sp.cant_pulled)} of ${n(sp.cant_n)} where the liquidity was burned or locked${sp.unread_n ? `, ${n(sp.unread_pulled)} of ${n(sp.unread_n)} where it couldn't be read` : ''}.">
           <p class="sp-h">Launches where the money was taken out</p>
           ${row('can', 'One wallet could', sp.can_pulled, sp.can_n)}
-          ${row('cant', 'Liquidity burned: nobody can', sp.cant_pulled, sp.cant_n)}
+          ${row('cant', 'Liquidity burned or locked: nobody can', sp.cant_pulled, sp.cant_n)}
           ${sp.unread_n >= 30 ? row('unread', 'Couldn\'t be read', sp.unread_pulled, sp.unread_n) : ''}
         </div>`));
   } else if (c.flagged_first >= 30 && c.timed && c.lead_median !== null) {
@@ -689,7 +689,7 @@ export function reportPage({ card, newest, others, recent, ctx, judge = null, cl
       <h3>Launches nobody could pull, a day later</h3>
       <p class="fsub">How many of each kind were still trading a day after the pool opened. ${few(dayOn.cant)} of all of them were.</p>
       <div class="fg-list">${lastRows.map(([g, label]) => `<div class="fg ok"><span class="fg-name">${label}</span><span class="fg-bar" aria-hidden="true"><i style="width:${(share(g) * 100).toFixed(1)}%"></i></span><span class="fg-v"><b>${few(g)}</b><span class="fg-n">${n(g.k)} of ${n(g.n)}</span></span></div>`).join('')}</div>
-      <p class="fignote">Nobody can pull these pools, because their liquidity is burned. They can still be sold down, and most are. Each line is something read at the first look or the second look, about half an hour in; a launch can be on several lines. Losing half the money that early mostly is the ending, seen early. The lines were picked after looking at this record, so they describe it. Not a buy signal.</p>
+      <p class="fignote">Nobody can pull these pools, because their liquidity is burned or locked for good. They can still be sold down, and most are. Each line is something read at the first look or the second look, about half an hour in; a launch can be on several lines. Losing half the money that early mostly is the ending, seen early. The lines were picked after looking at this record, so they describe it. Not a buy signal.</p>
     </section>` : '';
   const oldTiles = [
     fl?.n ? tile(`Flagged launches that died ${within}`, pct(died(fl).rate), `${n(died(fl).k)} of ${n(fl.n)}`, 'stop', squares(died(fl).rate)) : '',

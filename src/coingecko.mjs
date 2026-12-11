@@ -12,7 +12,10 @@ export class KeyError extends Error {
 const BASE = 'https://pro-api.coingecko.com/api/v3';
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fetch, sleep = pause, now = Date.now, onWarn = () => {} }) {
+// dayCap: { name, max }, optional. Calls made through this client in one UTC day, retries included, counted in the
+// store under that name. Past it the client refuses to call, as it does past the hard stop. The live server is
+// given one, so what visitors ask for can never eat into what the collector needs.
+export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fetch, sleep = pause, now = Date.now, onWarn = () => {}, dayCap = null }) {
   if (!apiKey) throw new KeyError();
   let lastAt = 0;
   let warned = false;
@@ -27,6 +30,10 @@ export function createCoinGecko({ apiKey, db, budget, fetchImpl = globalThis.fet
     if (now() < outageUntil) return { ok: false, status: 0, body: null, skipped: 'outage' };
 
     for (let attempt = 0; ; attempt++) {
+      if (dayCap) {
+        const day = db.bumpDay(dayCap.name, new Date(now()).toISOString().slice(0, 10), dayCap.max);
+        if (!day.allowed) throw new BudgetError(day.n, dayCap.max);
+      }
       const gate = db.bumpCalls('coingecko', budget.coingeckoHardStop);
       if (!gate.allowed) throw new BudgetError(gate.n, budget.coingeckoHardStop);
       if (!warned && gate.n >= budget.coingeckoWarn) { warned = true; onWarn(`CoinGecko calls at ${gate.n}, warning line is ${budget.coingeckoWarn}`); }

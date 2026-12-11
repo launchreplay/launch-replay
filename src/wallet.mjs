@@ -81,7 +81,8 @@ export function createWallet({ sol, cg, db, cfg, late, now = Date.now, log = () 
     // Every one of these reads is counted against the day, whoever asked and whatever the answer: an address that
     // turns out not to be a wallet costs a read all the same, and would otherwise be free to ask without end.
     if (!db.bumpDay('wallet-kind', new Date(now()).toISOString().slice(0, 10), W.kindsPerDay).allowed) return { ok: false, why: 'daily-limit' };
-    const r = await sol.rpc('getAccountInfo', [address, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
+    // Only who owns the account is wanted, so none of its data is asked for: an account can hold megabytes.
+    const r = await sol.rpc('getAccountInfo', [address, { encoding: 'base64', dataSlice: { offset: 0, length: 0 }, commitment: 'confirmed' }], { maxBytes: 16_384 });
     if (!r.ok || r.result === null || typeof r.result !== 'object' || !('value' in r.result)) return { ok: false };
     const v = r.result.value;
     const k = v === null ? 'none' : v?.owner === SYSTEM_PROGRAM && v.executable !== true ? 'wallet' : 'other';
@@ -143,6 +144,7 @@ export function createWallet({ sol, cg, db, cfg, late, now = Date.now, log = () 
     const rows = [];
     for (const programId of [TOKEN_PROGRAM, TOKEN_2022_PROGRAM]) {
       const r = await sol.rpc('getTokenAccountsByOwner', [address, { programId }, { encoding: 'jsonParsed', commitment: 'confirmed' }], { maxBytes: W.maxAnswerBytes });
+      if (!r.ok && r.error === 'too big') return { state: 'none', why: 'too-many' }; // more token accounts than are read here
       if (!r.ok || !Array.isArray(r.result?.value)) return { state: 'failed', why: 'solana' };
       rows.push(...r.result.value);
     }

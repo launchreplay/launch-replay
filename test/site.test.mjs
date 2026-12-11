@@ -761,7 +761,7 @@ test('the landing sets the launches one wallet could empty beside those nobody c
   const both = page({ n: 6366, can_n: 4650, can_pulled: 4348, cant_n: 1395, cant_pulled: 0, unread_n: 321, unread_pulled: 258 });
   const card = both.split('id="s-split"')[1].split('</section>')[0], text = card.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   assert.ok(text.includes('Most can be emptied by one wallet, and are.'), text);
-  assert.ok(text.includes("One wallet could take the money out of 4,650 of those 6,366 launches, and in 4,348 of them it was taken out. In 1,395 the pool's liquidity was burned, so nobody could. In 321 it couldn't be read."), text);
+  assert.ok(text.includes("One wallet could take the money out of 4,650 of those 6,366 launches, and in 4,348 of them it was taken out. In 1,395 the pool's liquidity was burned or locked, so nobody could. In 321 it couldn't be read."), text);
   // three bars, each its own share: the burned side is empty, and the unread side is not hidden
   assert.ok(card.includes('style="--w:93.5%"') && card.includes('style="--w:0.0%"') && card.includes('style="--w:80.4%"'));
   assert.ok(text.includes("Couldn't be read 258 of 321"), text);

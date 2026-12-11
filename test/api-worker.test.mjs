@@ -91,6 +91,19 @@ test('a visitor past the allowance is told to slow down, and the box hears nothi
   assert.equal((await answer(ask(`/api/look?a=${A}`), { box, limiter: broken })).status, 200);
 });
 
+test('an ask made from another site\'s page is turned away; the site\'s own pages and plain programs are not', async () => {
+  const box = boxOf(() => jsonReply(200, {}));
+  const from = (site) => answer(ask(`/api/look?a=${A}`, { headers: site === null ? {} : { 'sec-fetch-site': site } }), { box });
+  for (const site of ['cross-site', 'same-site', 'anything-else']) {
+    const r = await from(site);
+    assert.equal(r.status, 403, site);
+    assert.deepEqual(await r.json(), { state: 'refused', why: 'elsewhere' });
+  }
+  assert.equal(box.seen.length, 0);
+  for (const site of ['same-origin', 'none', null]) assert.equal((await from(site)).status, 200, String(site));
+  assert.equal(box.seen.length, 3);
+});
+
 test('the Worker\'s own counts: so many asks a period for a key, forgotten when the period is over', async () => {
   let t = 1_000_000;
   const l = localLimiter({ limit: 3, periodMs: 60_000, maxKeys: 2, now: () => t });

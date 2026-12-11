@@ -87,6 +87,8 @@ export function openDb(file) {
     for (const r of db.prepare('SELECT pool, name FROM pools').all()) fill.run(nameKey(r.name), r.pool);
   }
   db.exec('CREATE INDEX IF NOT EXISTS pools_name_key ON pools(name_key, created_at)');
+  // A pasted address is looked up as a pool or as a token on every ask. Without this, each lookup read every pool.
+  db.exec('CREATE INDEX IF NOT EXISTS pools_mint ON pools(mint)');
 
   const q = {
     kvGet: db.prepare('SELECT value FROM kv WHERE key = ?'),

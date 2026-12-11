@@ -212,3 +212,43 @@ test('every ask over the wire is counted: so many a minute from one caller, and 
     assert.equal((await ask(`/api/look?a=${TOKEN}`, 'one'))[0], 200);
   } finally { server.close(); w.done(); }
 });
+
+test('one caller has a day\'s share of reads as well as an hour\'s, and the day has a limit on what is sent', async () => {
+  // Reads: three a day for one caller here, however the hours fall.
+  const tight = { ...cfg, late: { ...cfg.late, perCallerPerDay: 3, perCallerPerHour: 2 } };
+  const w = world({ cfg: tight });
+  const fresh = (i) => addr(`Tok${'abcdefgh'[i]}`);
+  assert.equal(w.site.look(fresh(0), 'one')[0], 202);
+  assert.equal(w.site.look(fresh(1), 'one')[0], 202);
+  assert.deepEqual(w.site.look(fresh(2), 'one'), [429, { state: 'refused', why: 'slow-down' }]); // the hour's share
+  await w.finish();
+  w.clock.advance(3_600_001);
+  assert.equal(w.site.look(fresh(3), 'one')[0], 202);
+  await w.finish();
+  w.clock.advance(3_600_001);
+  assert.deepEqual(w.site.look(fresh(4), 'one'), [429, { state: 'refused', why: 'daily-limit' }]); // the day's share
+  assert.equal(w.site.look(fresh(4), 'two')[0], 202); // somebody else still has theirs
+  await w.finish();
+  assert.equal(w.state.reads.length, 4);
+  w.clock.advance(24 * 3_600_000);
+  assert.equal(w.site.look(fresh(5), 'one')[0], 202); // a new day
+  await w.finish();
+  w.done();
+
+  // Bytes: once the day's allowance has been sent, every ask is turned away until the day turns.
+  const small = { ...cfg, late: { ...cfg.late, bytesPerDay: 100 } };
+  const b = world({ callerHeader: 'x-lr-caller', cfg: small });
+  b.state.found.set(TOKEN, { state: 'none', why: 'not-listed' });
+  const server = await b.site.listen(0);
+  const { port } = server.address();
+  const ask = () => fetch(`http://127.0.0.1:${port}/api/look?a=${TOKEN}`, { headers: { 'x-lr-caller': 'c' } }).then(async (r) => [r.status, (await r.json()).why]);
+  try {
+    const seen = [];
+    for (let i = 0; i < 6; i++) seen.push(await ask());
+    const firstNo = seen.findIndex((s) => s[0] === 429);
+    assert.ok(firstNo >= 1 && firstNo <= 3, `refused from ask ${firstNo}`); // each answer is about 50 bytes
+    assert.deepEqual(seen[5], [429, 'busy']);
+    b.clock.advance(24 * 3_600_000);
+    assert.equal((await ask())[0], 200);
+  } finally { server.close(); b.done(); }
+});

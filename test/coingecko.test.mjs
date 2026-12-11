@@ -121,3 +121,33 @@ test('a definite "no" from CoinGecko means it is up; an answer we cannot parse d
 test('with no key the client refuses to start, with an error the command line can name', () => {
   for (const apiKey of [undefined, '']) assert.throws(() => createCoinGecko({ apiKey, db: openDb(':memory:'), budget: {} }), KeyError);
 });
+
+test('a client given a day\'s allowance stops at it, retries included, and starts again the next day', async () => {
+  let t = Date.parse('2026-12-11T10:00:00Z');
+  const days = new Map();
+  let total = 0;
+  const db = {
+    bumpCalls: () => ({ allowed: true, n: ++total }), logCall: () => {},
+    bumpDay: (name, day, max) => { const k = `${name}:${day}`, n = days.get(k) ?? 0; if (n >= max) return { allowed: false, n }; days.set(k, n + 1); return { allowed: true, n: n + 1 }; },
+  };
+  const budget = { coingeckoHardStop: 1000, coingeckoWarn: 900, minIntervalMs: 0, maxRetries: 2, timeoutMs: 1000 };
+  let sentCalls = 0;
+  const failing = async () => { sentCalls++; return { status: 500, headers: { get: () => null }, text: async () => '' }; };
+  const cg = createCoinGecko({ apiKey: 'k', db, budget, fetchImpl: failing, sleep: async () => {}, now: () => t, dayCap: { name: 'visitor-calls', max: 4 } });
+  // One call that fails is tried three times in all, and each try counts against the day.
+  assert.equal((await cg.tokenInfo('solana', 'MintA')).ok, false);
+  assert.equal(days.get('visitor-calls:2026-12-11'), 3);
+  // The next call gets one try, then the day is used up: the client refuses, and nothing more is sent.
+  await assert.rejects(() => cg.tokenInfo('solana', 'MintB'), BudgetError);
+  assert.equal(sentCalls, 4);
+  await assert.rejects(() => cg.tokenInfo('solana', 'MintC'), BudgetError);
+  assert.equal(sentCalls, 4);
+  assert.equal(total, 4); // a refused call is not counted against the key's own budget either
+  t += 24 * 3_600_000;
+  assert.equal((await cg.tokenInfo('solana', 'MintD')).ok, false);
+  assert.equal(days.get('visitor-calls:2026-12-12'), 3);
+  // A client with no allowance of its own is not counted by the day at all.
+  const plain = createCoinGecko({ apiKey: 'k', db, budget, fetchImpl: failing, sleep: async () => {}, now: () => t });
+  await plain.tokenInfo('solana', 'MintE');
+  assert.equal(days.get('visitor-calls:2026-12-12'), 3);
+});

@@ -86,7 +86,9 @@ export function classify({ anchor, reading, pulls, cfg }) {
   if (pulls && !notPulled) return { class: 'unknown', cause: null, ...base };
   if (price === null) return { class: 'unknown', cause: null, ...base };
   if (price <= o.dumpedPriceRatio) return { class: 'dumped', cause: 'sold', ...base };
-  if (reading.trades_h1 !== null && reading.trades_h1 < o.quietTrades) return { class: 'quiet', cause: null, ...base };
+  // No count of trades in the last hour: the pool cannot be told from a quiet one, so it is not called standing.
+  if (reading.trades_h1 === null) return { class: 'unknown', cause: null, ...base };
+  if (reading.trades_h1 < o.quietTrades) return { class: 'quiet', cause: null, ...base };
   return { class: 'standing', cause: null, ...base };
 }
 
