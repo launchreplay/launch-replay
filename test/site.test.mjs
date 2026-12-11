@@ -743,3 +743,28 @@ test('the landing sets the launches one wallet could empty beside those none cou
   const thin = page({ can_n: 4649, can_pulled: 4348, cant_n: 12, cant_pulled: 0, unread_n: 0, unread_pulled: 0 });
   assert.ok(!thin.includes('id="s-split"') && thin.includes('id="s-warn"'));
 });
+
+// With a day of outcomes on both sides, the landing turns to the launches nobody can empty: how many were still
+// trading a day later, and what those had in common. The cards on how and how fast money is pulled make way for them.
+test('the landing turns to the launches nobody can empty once a day of outcomes is in', async () => {
+  const { landingPage } = await import('../site/pages.mjs');
+  const g = (k, n) => ({ n, k });
+  const day = { n: 5212, can: g(9, 3757), cant: g(153, 1162), big_usd: 30000, kept: g(150, 617), lost: g(3, 545), big: g(52, 133), small: g(101, 1029),
+    creator_in: g(51, 160), creator_out: g(90, 848), one_sale: g(8, 188), passed: g(20, 96), flagged: g(114, 986), through: g(37, 92) };
+  const claims = { six_n: 6366, six_gone: 5702, six_taken: 4593, six_sold: 1087, flagged_first: 40, timed: 41, lead_median: 9.6, split: { can_n: 4649, can_pulled: 4348, cant_n: 1393, cant_pulled: 0 }, day };
+  const gap = { in_first_hour: 4000, start_median: 12.4, per_minute: Array(61).fill(5), look_median: 3 };
+  const args = { board: { checked: 8 }, gap, ctx: { api: null, record_since: '2026-12-03T00:00:00Z' } };
+  const html = landingPage({ ...args, claims }), ids = (h) => [...h.matchAll(/<section class="scene[^"]*" id="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(ids(html), ['s-count', 's-lost', 's-split', 's-rest', 's-last', 's-look', 's-end']);
+  const text = (id) => html.split(`id="${id}"`)[1].split('</section>')[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.ok(text('s-rest').includes('About 1 in 8 of them was still trading a day later: 153 of 1,162. Of the launches one wallet could empty, 9 of 3,757 were.'), text('s-rest'));
+  assert.equal(html.split('id="s-rest"')[1].split('</section>')[0].split('class="kept"').length - 1, 13, '13 of the 100 dots are the ones still trading');
+  // a share under 1% is never printed as 0%, and each line carries its count
+  assert.ok(text('s-last').includes('Lost more than half by minute 30 Under 1% 3 of 545') && text('s-last').includes('$30k or more in the pool at the first look 39% 52 of 133'), text('s-last'));
+  assert.ok(text('s-last').includes('Not a buy signal.'));
+  // a line with under 30 launches behind it is left out; with too few lines there is no such card
+  const thin = landingPage({ ...args, claims: { ...claims, day: { ...day, creator_in: g(5, 12), one_sale: g(0, 9), big: g(3, 20) } } });
+  assert.ok(!thin.includes('id="s-last"') && thin.includes('id="s-rest"'));
+  // and without a day of outcomes the earlier cards are back
+  assert.deepEqual(ids(landingPage({ ...args, claims: { ...claims, day: undefined } })), ['s-count', 's-lost', 's-how', 's-fast', 's-split', 's-look', 's-end']);
+});

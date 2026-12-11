@@ -679,6 +679,7 @@ a.jrow:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; borde
 .dots { display: grid; grid-template-columns: repeat(10, 1fr); gap: 7px; max-width: 360px; }
 .dots i { aspect-ratio: 1; border-radius: 50%; background: var(--s-price); }
 .dots i.lost { background: var(--stop); opacity: 0.85; }
+.dots i.out { background: var(--neutral-bar); }
 .anim .scene:not(.in) .dots i { background: var(--neutral-bar); transform: scale(0.55); opacity: 0.5; }
 .anim .scene.in .dots i { transition: background 0.35s ease, transform 0.35s ease, opacity 0.35s ease; transition-delay: calc(var(--i) * 14ms); }
 /* 3: one bar, split */
@@ -722,6 +723,8 @@ a.jrow:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; borde
 .sp-row b { font-family: var(--display); font-size: 19px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .sp-t { grid-column: 1 / -1; height: 16px; border-radius: 8px; background: var(--surface-2); overflow: hidden; }
 .sp-t i { display: block; height: 100%; width: var(--w); border-radius: 8px; background: var(--stop); }
+.sp.keep { gap: 14px; } .sp.keep .sp-t { height: 12px; } .sp.keep .sp-t i { background: var(--s-price); }
+.sp-row b small { font-family: var(--sans); font-weight: 400; font-size: 13px; color: var(--muted); margin-left: 6px; }
 .anim .scene:not(.in) .sp-t i { width: 0; }
 .anim .scene.in .sp-t i { transition: width 1.1s var(--ease); }
 @media (prefers-reduced-motion: reduce) { .sp-t i { transition: none !important; } }

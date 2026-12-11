@@ -378,7 +378,10 @@ const record = all.map((s) => {
   const flaggedAt = s.looks.find((l) => l.status === 'flagged') ?? null, p = pools.get(s.pool);
   return { six: six && !['missed', 'unknown', 'delisted'].includes(six.class) ? six : null, look: s.first_look_min, flag: flaggedAt ? minutesIn(p, flaggedAt.at) : null, place: s.place,
     pulled: wasPulled(s), start: wasPulled(s) ? removedAt(s) : null, v: s.version, // start: the minute the first money left a pool that was pulled
-    can: s.first.checks?.liquidity_pullable?.state ?? null }; // what the first look read on who can take the money out
+    can: s.first.checks?.liquidity_pullable?.state ?? null, // what the first look read on who can take the money out
+    // a day on, and what the first two looks read: for the launches nobody can empty (see claims.day)
+    day: (() => { const o = outs.find((x) => x.horizon === 'h24'); return o && !['missed', 'unknown', 'delisted'].includes(o.class) ? o.class : null; })(),
+    kept: s.kept, money: s.money, status: s.first.status, creator: s.first.checks?.creator_bought?.state ?? null, sale: s.first.checks?.curve_holders?.state === 'fail' ? s.first.checks.curve_holders.reason : null };
 });
 const graded6 = record.filter((r) => r.six), gone6 = graded6.filter((r) => GONE.has(r.six.class));
 const taken6 = (r) => r.six.cause === 'pulled' || r.six.class === 'pulled';
@@ -407,6 +410,28 @@ const claims = {
   const can = old.filter((r) => r.can === 'fail'), cant = old.filter((r) => r.can === 'pass'), unread = old.filter((r) => r.can !== 'fail' && r.can !== 'pass');
   claims.split = { can_n: can.length, can_pulled: can.filter((r) => r.pulled).length, cant_n: cant.length, cant_pulled: cant.filter((r) => r.pulled).length,
     unread_n: unread.length, unread_pulled: unread.filter((r) => r.pulled).length };
+}
+// A day on. Launches one wallet can empty are nearly all gone by then, so what a person might still care about is in
+// the rest: the launches nobody can empty. Each group below is one fact read at the first look or the 30-minute look,
+// with how many of its launches were still standing a day after the pool opened ({ n, k }). Same launches as above,
+// but old enough for a one-day grade. BIG_POOL_USD was picked after looking at the first five days of the record, so
+// it is a description of those days until later days bear it out; the pages say so.
+const BIG_POOL_USD = 30_000;
+{
+  const D = record.filter((r) => r.day && r.look !== null && r.look <= LATE_LOOK_MIN);
+  const grp = (rows) => ({ n: rows.length, k: rows.filter((r) => r.day === 'standing').length });
+  const cant = D.filter((r) => r.can === 'pass'), has = (v) => v !== null && v !== undefined;
+  claims.day = { n: D.length, can: grp(D.filter((r) => r.can === 'fail')), cant: grp(cant), big_usd: BIG_POOL_USD,
+    kept: grp(cant.filter((r) => has(r.kept) && r.kept >= BOARD_KEEP)), lost: grp(cant.filter((r) => has(r.kept) && r.kept < BOARD_KEEP)),
+    big: grp(cant.filter((r) => has(r.money) && r.money >= BIG_POOL_USD)), small: grp(cant.filter((r) => has(r.money) && r.money < BIG_POOL_USD)),
+    creator_in: grp(cant.filter((r) => r.creator === 'fail')), creator_out: grp(cant.filter((r) => r.creator === 'pass')),
+    one_sale: grp(cant.filter((r) => r.sale === 'curve-one-wallet')),
+    passed: grp(cant.filter((r) => r.status === 'passed')), flagged: grp(cant.filter((r) => r.status === 'flagged')),
+    through: grp(cant.filter((r) => r.place === 'through')) };
+  // "Quiet" (under five trades in the hour) counts as no longer standing at the reading it is graded at. It is not
+  // always the end, and the report card says how often it wasn't.
+  const quiet = record.filter((r) => r.six?.class === 'quiet' && r.day);
+  claims.quiet = { n: quiet.length, back: quiet.filter((r) => r.day === 'standing').length };
 }
 // Which versions of the checks the misses came from: the newest run of versions with timed pulls and no miss among them.
 {

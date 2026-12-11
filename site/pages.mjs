@@ -304,6 +304,9 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
   const scenes = [];
   const mins = (m) => `${m} minute${m === 1 ? '' : 's'}`;
   const look = gap?.look_median != null ? Math.max(1, Math.round(gap.look_median)) : null;
+  // With a day of outcomes on both sides, the story turns to the launches nobody can empty: what a person might still
+  // care about. Then the two cards about how and how fast the money is pulled make way for them.
+  const dayOn = c.day && c.day.can.n >= 30 && c.day.cant.n >= 30 && c.day.cant.k > 0 ? c.day : null;
   // 1. the hook: what the product is, in one line, then how much it has done today. "Checked" counts the launches with
   // real money in their pool, not every token that opened one, and the copy says so. Minutes count from the pool
   // opening, which for a token that came off a bonding curve is later than its launch.
@@ -322,7 +325,7 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
       `<div class="dots" role="img" aria-label="In ${red} of every 100, the money was gone within six hours">${Array.from({ length: 100 }, (_, i) => `<i class="${i < red ? 'lost' : 'kept'}" style="--i:${i}"></i>`).join('')}</div>`));
   }
   // 3. how it went. Each sentence is said only when the counts carry it.
-  if (c.six_gone >= 30) {
+  if (!dayOn && c.six_gone >= 30) {
     const other = Math.max(0, c.six_gone - c.six_taken - c.six_sold), taken = c.six_taken / c.six_gone;
     const part = (k, cls) => (k ? `<span class="hb ${cls}" style="--w:${((k / c.six_gone) * 100).toFixed(2)}%">${k / c.six_gone >= 0.12 ? `<b>${pct(k / c.six_gone)}</b>` : ''}</span>` : '');
     const key = (k, cls, label) => (k ? `<span><i class="${cls}"></i>${label} <b>${n(k)}</b></span>` : '');
@@ -331,7 +334,7 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
         <div class="hkey" aria-hidden="true">${key(c.six_taken, 'out', 'Pulled out')}${key(c.six_sold, 'sold', 'Sold down')}${key(other, 'unk', "Can't tell")}</div>`));
   }
   // 4. how fast
-  if (gap && gap.in_first_hour >= 30 && gap.start_median !== null) {
+  if (!dayOn && gap && gap.in_first_hour >= 30 && gap.start_median !== null) {
     const per = gap.per_minute, max = Math.max(...per, 1), half = Math.max(1, Math.ceil(gap.start_median));
     scenes.push(scene('s-fast', 'It happens fast.', `Half of all pulls started within ${mins(half)} of the pool opening.`,
       `<div class="mins" role="img" aria-label="Pulls by the minute the money started to leave, over the first hour. Half started within ${mins(half)}.">
@@ -360,6 +363,23 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
           <span class="tl-gap" style="--x:50%">about ${mins(lead)}</span>
           <span class="tl-pt gone" style="--x:88%"><b>Money leaves</b><small>median</small></span>
         </div>`));
+  }
+  // 5b. the rest, a day on, and what the ones still trading had in common. Each row is one fact from the first look or
+  // the 30-minute look, shown only with 30 launches behind it. The bars share one scale, so they can be compared.
+  if (dayOn) {
+    const share = (g) => g.k / g.n, few = (g) => (share(g) < 0.01 && g.k > 0 ? 'Under 1%' : pct(share(g)));
+    const oneIn = Math.round(dayOn.cant.n / dayOn.cant.k), green = Math.round(share(dayOn.cant) * 100);
+    scenes.push(scene('s-rest', 'The rest can\'t be emptied that way.', `${oneIn >= 2 && oneIn <= 20 ? `About 1 in ${oneIn} of them was` : `${pct(share(dayOn.cant))} of them were`} still trading a day later: ${n(dayOn.cant.k)} of ${n(dayOn.cant.n)}. Of the launches one wallet could empty, ${n(dayOn.can.k)} of ${n(dayOn.can.n)} ${dayOn.can.k === 1 ? 'was' : 'were'}.`,
+      `<div class="dots" role="img" aria-label="${green} of every 100 launches nobody could empty were still trading a day later">${Array.from({ length: 100 }, (_, i) => `<i class="${i < green ? 'kept' : 'out'}" style="--i:${i}"></i>`).join('')}</div>`));
+    const rows = [[dayOn.kept, 'Kept at least half its money to minute 30'], [dayOn.lost, 'Lost more than half by minute 30'], [dayOn.big, `$${n(dayOn.big_usd / 1000)}k or more in the pool at the first look`],
+      [dayOn.creator_in, 'The creator bought in the first minute'], [dayOn.one_sale, 'One wallet left the launchpad sale with a big share']].filter(([g]) => g && g.n >= 30);
+    if (rows.length >= 3) {
+      const top = Math.max(...rows.map(([g]) => share(g)), share(dayOn.cant));
+      scenes.push(scene('s-last', 'What the ones that last had in common.', `Still trading a day later, among the launches nobody could empty. ${pct(share(dayOn.cant))} of all of them were. Not a buy signal.`,
+        `<div class="sp keep" role="img" aria-label="${rows.map(([g, label]) => `${label}: ${few(g)}, ${n(g.k)} of ${n(g.n)}`).join('. ')}.">
+          ${rows.map(([g, label]) => `<div class="sp-row"><span class="sp-l">${label}</span><b>${few(g)} <small>${n(g.k)} of ${n(g.n)}</small></b><span class="sp-t"><i style="--w:${((share(g) / top) * 100).toFixed(1)}%"></i></span></div>`).join('\n          ')}
+        </div>`));
+    }
   }
   // 6. try it. The card's story comes wrapped in its own paragraph; here it is one sentence inside this one.
   scenes.push(scene('s-look', ctx.api ? 'Look up any token, or a whole wallet.' : 'Look up any token.', ctx.api ? 'See who made a token, who bought first, and how it ended. Paste a wallet to see that for every token in it.' : 'See who made it, who bought first, and how it ended.',
@@ -596,13 +616,34 @@ export function reportPage({ card, newest, others, recent, ctx, judge = null, cl
   const squares = (rate) => { const k = rate >= 1 ? 20 : rate <= 0 ? 0 : Math.min(19, Math.max(1, Math.round(rate * 20))); return `<span class="tv sq" aria-hidden="true">${'<i class="on"></i>'.repeat(k)}${'<i></i>'.repeat(20 - k)}</span>`; };
   const leadPic = `<span class="tv lead" aria-hidden="true"><span class="lp-f">Flag</span><span class="lp-ln"></span><span class="lp-p">Money out</span></span>`;
   const split = claims?.split && claims.split.can_n >= 30 && claims.split.cant_n >= 30 ? claims.split : null;
-  const tiles = [
+  // A day on, the launches one wallet can empty are nearly all gone, so the card leads with the ones nobody can: how
+  // many were still trading, and what those had in common. Without a day of outcomes on both sides it leads as before.
+  const dayOn = claims?.day && claims.day.can.n >= 30 && claims.day.cant.n >= 30 ? claims.day : null;
+  const share = (g) => (g.n ? g.k / g.n : 0), few = (g) => (share(g) < 0.01 && g.k > 0 ? 'Under 1%' : pct(share(g)));
+  const dayTiles = dayOn ? [
+    tile('Launches one wallet could empty, still trading a day later', few(dayOn.can), `${n(dayOn.can.k)} of ${n(dayOn.can.n)}`, 'stop', squares(share(dayOn.can))),
+    tile('Launches nobody could empty, still trading a day later', few(dayOn.cant), `${n(dayOn.cant.k)} of ${n(dayOn.cant.n)}`, 'ok', squares(share(dayOn.cant))),
+    dayOn.kept.n >= 30 && dayOn.lost.n >= 30 ? tile('Of those, the ones that kept half their money to minute 30', few(dayOn.kept), `${n(dayOn.kept.k)} of ${n(dayOn.kept.n)}. Lost more than half: ${n(dayOn.lost.k)} of ${n(dayOn.lost.n)}`, 'ok', squares(share(dayOn.kept))) : '',
+  ].filter(Boolean) : null;
+  const lastRows = dayOn ? [[dayOn.through, 'Passed every check, and kept half its money to minute 30'], [dayOn.big, `$${n(dayOn.big_usd / 1000)}k or more in the pool at the first look`], [dayOn.creator_in, 'The creator bought in the first minute'],
+    [dayOn.kept, 'Kept at least half its money to minute 30'], [dayOn.passed, 'Passed every check at the first look'], [dayOn.flagged, 'Flagged at the first look'], [dayOn.small, `Under $${n(dayOn.big_usd / 1000)}k in the pool at the first look`],
+    [dayOn.creator_out, 'The creator didn\'t buy in the first minute'], [dayOn.one_sale, 'One wallet left the launchpad sale with a big share'], [dayOn.lost, 'Lost more than half its money by minute 30']].filter(([g]) => g && g.n >= 30).sort((a, b) => share(b[0]) - share(a[0])) : [];
+  const lasts = lastRows.length >= 3 ? `<section class="figure" id="lasts">
+      <h3>What the ones that last had in common</h3>
+      <p class="fsub">Launches nobody could empty: how many of each kind were still trading a day later. ${few(dayOn.cant)} of all of them were.</p>
+      <div class="fg-list">${lastRows.map(([g, label]) => `<div class="fg ok"><span class="fg-name">${label}</span><span class="fg-bar" aria-hidden="true"><i style="width:${(share(g) * 100).toFixed(1)}%"></i></span><span class="fg-v"><b>${few(g)}</b><span class="fg-n">${n(g.k)} of ${n(g.n)}</span></span></div>`).join('')}</div>
+      <p class="fignote">Each line is one thing read at the first look or the 30-minute look. A launch can be on several lines. The lines and the $${n(dayOn.big_usd / 1000)}k mark were picked after looking at this record, so they describe it; later launches will show whether they hold. Not a buy signal.</p>
+    </section>` : '';
+  const oldTiles = [
     fl?.n ? tile(`Flagged launches that died ${within}`, pct(died(fl).rate), `${n(died(fl).k)} of ${n(fl.n)}`, 'stop', squares(died(fl).rate)) : '',
     ps?.n ? tile(`Launches with no red flags that died ${within}`, pct(died(ps).rate), `${n(died(ps).k)} of ${n(ps.n)}${firm(ps) ? '' : ', too few to go on yet'}`, 'ok', squares(died(ps).rate)) : '',
     // the third number is the comparison the first two can't give: the one check a pull depends on, on the side that passed it
     split ? tile('Money taken out, where no single wallet could take it', pct(split.cant_pulled / split.cant_n), `${n(split.cant_pulled)} of ${n(split.cant_n)}. Where one wallet could: ${n(split.can_pulled)} of ${n(split.can_n)}`, '', squares(split.cant_pulled / split.cant_n))
       : claims?.flagged_first >= 30 && claims.lead_median !== null ? tile('How far ahead of a money pull the flag came', `${Math.max(1, Math.round(claims.lead_median))} min`, `median, over the ${n(claims.flagged_first)} pulls where the flag came first`, '', leadPic) : '',
   ].filter(Boolean);
+  // With a day of outcomes the three tiles are about who is still trading; the flag figures move to the line under them.
+  const tiles = dayTiles ?? oldTiles;
+  const flagLine = dayTiles && fl?.n ? `<p class="define"><b>The flags, ${within}:</b> ${pct(died(fl).rate)} of flagged launches had died (${n(died(fl).k)} of ${n(fl.n)})${ps?.n ? `, and ${pct(died(ps).rate)} of launches with no red flags (${n(died(ps).k)} of ${n(ps.n)})` : ''}.${split ? ` The money was taken out of ${n(split.can_pulled)} of the ${n(split.can_n)} launches one wallet could empty, and ${n(split.cant_pulled)} of the ${n(split.cant_n)} nobody could.` : ''}</p>` : '';
 
   // ---- each flag: how many of the launches it caught died. Only flags with 30 or more caught and graded.
   const rows = Object.entries(CHECK_SHORT).map(([key, title]) => ({ title, s: hc.checks?.[key]?.fail?.standing })).filter((r) => firm(r.s))
@@ -653,6 +694,7 @@ ${jRows.map((r) => `        <a class="jrow" href="launch.html?p=${esc(r.p)}"><sp
   ].filter(Boolean);
   const how = `      <p><b>Flagged</b> means at least one check failed about two minutes after the pool opened. <b>No red flags</b> means every check passed. A launch where a check couldn't be read is in neither group.</p>
       <p><b>Died</b> means it was no longer still standing. <b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These thresholds were set before anything was graded and haven't changed.</p>
+      ${claims?.quiet?.n >= 30 ? `<p><b>Gone quiet isn't always the end.</b> A launch with under five trades in the last hour counts as died at that reading. Of the ${n(claims.quiet.n)} that had gone quiet at six hours and have a reading a day on, ${n(claims.quiet.back)} were trading again by then.</p>` : ''}
       ${lpF?.n && lpP?.n ? `<p><b>Like for like.</b> Most flagged launches are pools one wallet can empty, and nearly all of those die. Every launch with no red flags came off a launchpad sale. Among launchpad launches only, ${pct(1 - lpF.rate)} of flagged ones died ${within} (${n(lpF.n - lpF.k)} of ${n(lpF.n)}), against ${pct(1 - lpP.rate)} with no red flags. ${lpP.lo > lpF.hi ? 'That gap is bigger than chance alone would give.' : 'That gap could still be chance.'}</p>` : ''}
       ${pulls?.n ? `<p><b>Money pulls.</b> Someone took out half or more of the money in ${n(pulls.n)} of the ${n(main.all.graded)} launches graded ${HORIZON_AT[mainH]}.${med !== null && pulls.timed ? ` Of the ${n(pulls.timed)} with a known time, half came within ${Math.ceil(med)} minutes.` : ''}${maker?.n ? (maker.k === maker.n ? ` The pool's creator did it in ${n(maker.k)}${pulls.n > maker.n ? `; for the other ${n(pulls.n - maker.n)} the record can't tell who` : ''}.` : ` The pool's creator did it in ${n(maker.k)} of the ${n(maker.n)} that could be traced.`) : ''}</p>` : ''}
       ${notes.length ? `<p>${notes.join(' ')}</p>` : ''}
@@ -678,7 +720,9 @@ ${standardRows(main)}`;
       <p class="fresh"><span class="live">Updated ${when(ctx.exported_at)}</span></p>
     </div>
     ${tiles.length ? `<div class="tiles three">${tiles.join('')}</div>
-    <p class="define"><b>Flagged:</b> a check failed at launch. <b>Died:</b> most of the money left, the price fell 80% or more, or trading slowed to under five trades an hour.</p>` : '<p class="lede">Nothing these checks looked at is old enough to grade yet. The first grades come an hour after a launch.</p>'}
+    ${dayTiles ? `<p class="define"><b>Still trading:</b> kept over a tenth of its money, price above a fifth of the start, and at least five trades in the last hour. <b>Empty:</b> take out half or more of the pool's money.</p>
+    ${flagLine}` : `<p class="define"><b>Flagged:</b> a check failed at launch. <b>Died:</b> most of the money left, the price fell 80% or more, or trading slowed to under five trades an hour.</p>`}` : '<p class="lede">Nothing these checks looked at is old enough to grade yet. The first grades come an hour after a launch.</p>'}
+    ${lasts}
     ${flags}
     ${fold('How this is graded', how + (checks.length ? `
       <h4 class="fold-h">The nine checks</h4>
