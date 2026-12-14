@@ -69,7 +69,7 @@ export function layout({ page, title, body, ctx, single = null }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1${single ? '' : ', viewport-fit=cover'}">
 <title>${esc(title)}</title>
-<meta name="description" content="Launch Replay checks new Solana tokens two minutes into trading, then checks again to see what happened.">
+<meta name="description" content="Launch Replay checks new Solana tokens minutes after their pool opens, then follows each one to see how it ended.">
 <link rel="icon" type="image/png" href="assets/img/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Inter:wght@400;500;600;700&display=swap">
@@ -749,7 +749,7 @@ ${jRows.map((r) => `        <a class="jrow" href="launch.html?p=${esc(r.p)}"><sp
     later.length ? `No grades yet for ${later.length > 1 ? `${later.slice(0, -1).join(', ')} or ${later[later.length - 1]}` : later[0]}.` : '',
     rightN ? `${n(rightN)} grade${rightN === 1 ? ' was' : 's were'} set right from Launch Replay's own Solana reads: the money had already left the pool, and CoinGecko's figure for it hadn't moved.` : '',
   ].filter(Boolean);
-  const how = `      <p><b>Flagged</b> means at least one check failed about two minutes after the pool opened. <b>No red flags</b> means every check passed. A launch where a check couldn't be read is in neither group.</p>
+  const how = `      <p><b>Flagged</b> means at least one check failed at the first look, a few minutes after the pool opened. <b>No red flags</b> means every check passed. A launch where a check couldn't be read is in neither group.</p>
       <p><b>Died</b> means it was no longer still standing. <b>Still standing:</b> kept over a tenth of its money, nobody pulled half, price above a fifth of the start, and at least five trades in the last hour. These thresholds were set before anything was graded and haven't changed.</p>
       ${claims?.quiet?.n >= 30 ? `<p><b>Gone quiet isn't always the end.</b> A launch with under five trades in the last hour counts as died at that reading. Of the ${n(claims.quiet.n)} that had gone quiet at six hours and have a reading a day on, ${n(claims.quiet.back)} were trading again by then.</p>` : ''}
       ${lpF?.n && lpP?.n ? `<p><b>Like for like.</b> Most flagged launches are pools one wallet can empty, and nearly all of those die. Every launch with no red flags came off a launchpad sale. Among launchpad launches only, ${pct(1 - lpF.rate)} of flagged ones died ${within} (${n(lpF.n - lpF.k)} of ${n(lpF.n)}), against ${pct(1 - lpP.rate)} with no red flags. ${lpP.lo > lpF.hi ? 'That gap is bigger than chance alone would give.' : 'That gap could still be chance.'}</p>` : ''}
@@ -773,7 +773,7 @@ ${standardRows(main)}`;
   return `  <main class="view report">
     <div class="sec-head">
       <h2>Report card</h2>
-      <p class="what">What happened to ${n(card.looks)} new launches after their first check.</p>
+      <p class="what">What happened to new launches after their first check. ${n(card.looks)} had it under checks ${esc(card.version)}.${claims ? ' The three counts below take in every version of the checks.' : ''}</p>
       <p class="fresh"><span class="live">Updated ${when(ctx.exported_at)}</span></p>
     </div>
     ${tiles.length ? `<div class="tiles three">${tiles.join('')}</div>
@@ -843,6 +843,6 @@ const through = feed.calls.filter((c) => c.place === 'got_through');</pre>
       </div>
     </div>
     ${sample ? `<section class="figure"><h3>One call</h3><pre class="codebox">${esc(JSON.stringify(sample, null, 2))}</pre></section>` : ''}
-    <p class="boardnote">Posting each call on Solana isn't live yet. Not financial advice.</p>
+    <p class="boardnote">Not financial advice.</p>
   </main>`;
 }

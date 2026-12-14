@@ -14,7 +14,7 @@ Counted from the launches checked between 3 and 14 December 2026. The site recou
 
 - **Most are gone fast.** 14,240 of the 15,891 launches old enough to grade had lost their money within six hours.
 - **One check splits them.** One wallet could take the money out of 12,092 of those launches, and in 11,434 it was taken out. In 3,449 the liquidity was burned or locked, so nobody could pull it; none of those was pulled, which is what the check means.
-- **Not pullable isn't safe.** Of the launches nobody could pull that are a day old, 425 of 3,178 were still trading. Most of the rest were sold down by their own holders.
+- **Not pullable isn't safe.** Of the launches nobody could pull that are a day old, 425 of 3,178 were still trading. Most of the rest were sold down.
 - **The first half hour says a lot.** Among those, 412 of the 1,632 that still had half their money at the second look were trading a day later. Of the 1,546 that had lost more than half by then, 13 were.
 - **Nearly everything gets flagged**, so a flag by itself says little. Each launch's page gives the reason, and the report card sets every check against what happened.
 
@@ -36,7 +36,7 @@ The half-hour lines were picked after looking at this record, so they describe i
 2. **Check.** Nine checks about three minutes in, and a second look at about half an hour. A check that can't be read never counts as clean.
 3. **Watch.** A pool one wallet can empty is re-read on Solana on every pass for six hours, so the minute the money left is known.
 4. **Grade.** Each launch is graded at one hour, six hours, a day, three days and a week, by rules written before anything was graded ([OUTCOMES.md](OUTCOMES.md)).
-5. **Publish.** A static site built from the store: a report card, a page for each launch that replays its first hour, and a feed of every call an agent can read.
+5. **Publish.** A static site built from the store: a report card, a page for each launch that replays its first hour, and a feed of the last day's calls that an agent can read.
 6. **Look up.** A small live server answers a pasted token or wallet. A token that was never checked gets the same nine checks, made now.
 7. **Judge.** Claude Sonnet 5.5 reads each launch still standing at day three and says how it will stand at day seven. Every call sits beside a plain rule it has to beat and is graded at day seven. By 14 December 85 calls had been graded. Of the launches it called Holding up, 21 of 47 were still standing at day seven, and the plain rule got 19 of 43. That's too close to say it beats the rule.
 
