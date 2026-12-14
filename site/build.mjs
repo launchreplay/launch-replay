@@ -290,9 +290,21 @@ const board = {
 const watchGone = (s) => { const v = watchView(s.pool); return v && v.gone_min !== null ? v : null; };
 const row = (s) => ({ ...(!s.outcome && watchGone(s) ? { wg: Math.max(1, Math.round(watchGone(s).gone_min)), ...((watchGone(s).money ?? watchGone(s).lp ?? 0) > CONFIG.outcomes.emptiedRatio ? { wh: 1 } : {}) } : {}), p: s.pool, n: s.name, d: s.dex, c: s.created_at, i: imageBy.get(s.pool) ?? undefined, q: sparkFor(s.pool, s.created_at, wasPulled(s) ? removedAt(s) : null) ?? undefined, m: s.money, h: s.held_read ? s.held : null, s: s.status, w: s.why, u: s.unread, fm: s.flagged_min, x: sameName(s),
   o: s.outcome ? [s.outcome.horizon, s.outcome.class, s.outcome.cause, s.outcome.money_ratio] : null });
-const boardRow = (s) => ({ ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30,
+// What the first look read about how a launch was put together. mk: the maker wallet's earlier pools on record and the
+// pools it is on record taking money out of. pad: a launchpad made the pool once its sale ended. by: how many of the
+// biggest first-minute buyers had been first into five or more earlier launches, of how many checked; only once the
+// record held enough earlier launches to say (the same floor the launch page uses).
+const SERIAL_RECORD_MIN = 50;
+const structureOf = (s) => {
+  const f = s.first.facts, m = makerView(f), b = buyersView(f);
+  const by = b && b.checked > 0 && b.pools_in_record >= SERIAL_RECORD_MIN && b.seen_5 !== null ? [b.seen_5, b.checked] : null;
+  return { mk: m && m.pools_before !== null ? [m.pools_before, m.pulls_before ?? 0] : null, pad: !m && f?.born?.route === 'curve', by, serial: by ? by[0] / by[1] : null };
+};
+const boardRow = (s) => { const st = structureOf(s); return { ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30,
   // e: what the first look read on who can empty the pool. f: the checks that failed, at the look that said the most.
-  e: s.first.checks?.liquidity_pullable?.state ?? null, f: CHECK_ORDER.filter((c) => s.said.checks?.[c]?.state === 'fail') });
+  e: s.first.checks?.liquidity_pullable?.state ?? null, f: CHECK_ORDER.filter((c) => s.said.checks?.[c]?.state === 'fail'),
+  // mk, pd, by: who made the pool and how many of the first buyers checked were regulars (see structureOf)
+  ...(st.mk ? { mk: st.mk } : {}), ...(st.pad ? { pd: 1 } : {}), ...(st.by ? { by: st.by } : {}) }; };
 const SHOWN_FLAGGED = SINGLE ? 120 : 300;
 // Launches lists only what no check flagged: flagged launches are a count there.
 const boardRows = day.filter((s) => s.place !== 'flagged').map(boardRow);
@@ -300,6 +312,9 @@ const boardRows = day.filter((s) => s.place !== 'flagged').map(boardRow);
 // not. Launches one wallet can empty are nearly all gone within the day, so they are a count there.
 const cantRows = day.filter((s) => s.first.checks?.liquidity_pullable?.state === 'pass').map(boardRow);
 board.cant = { n: cantRows.length, lost: cantRows.filter((r) => r.k !== null && r.k < BOARD_KEEP).length };
+// The screener lists every launch read in the day, newest first. The one-page preview carries only the launches it
+// has a file for, so it lists those.
+const screenRows = SINGLE ? (() => { const has = new Set([...boardRows, ...cantRows].map((r) => r.p)); return day.filter((s) => has.has(s.pool)).map(boardRow); })() : day.map(boardRow);
 
 // ---------- one launch to open the page with: the biggest pool we flagged in that day that then lost its money
 const emptied = day.filter((s) => s.status === 'flagged' && s.outcome?.class === 'emptied' && s.money !== null && s.flagged_min !== null && s.flagged_min < 15);
@@ -391,7 +406,9 @@ const record = all.map((s) => {
     // a day on, and what the first two looks read: for the launches nobody can empty (see claims.day)
     // A pool that was no longer listed a day on is counted, as not standing: leaving it out would flatter the rest.
     day: (() => { const o = outs.find((x) => x.horizon === 'h24'); return o && !['missed', 'unknown'].includes(o.class) ? o.class : null; })(),
-    kept: s.kept, status: s.first.status, sale: s.first.checks?.curve_holders?.state === 'fail' ? s.first.checks.curve_holders.reason : null };
+    kept: s.kept, status: s.first.status, sale: s.first.checks?.curve_holders?.state === 'fail' ? s.first.checks.curve_holders.reason : null,
+    // who made the pool and who bought first, as the first look read them: for the counts by launch structure (claims.structure)
+    maker: structureOf(s).mk, pad: structureOf(s).pad, serial: structureOf(s).serial };
 });
 const graded6 = record.filter((r) => r.six), gone6 = graded6.filter((r) => GONE.has(r.six.class));
 const taken6 = (r) => r.six.cause === 'pulled' || r.six.class === 'pulled';
@@ -440,8 +457,17 @@ const claims = {
     other_held: grp(cant.filter((r) => r.sale === 'curve-one-wallet')),
     passed: grp(cant.filter((r) => r.status === 'passed')), flagged: grp(cant.filter((r) => r.status === 'flagged')),
     never_flagged: grp(cant.filter((r) => r.place === 'through')) };
+  // By how the launch was put together, over every launch a day old, pullable or not: who made the pool, and how
+  // many of its biggest first-minute buyers were regulars. Each is { n, k }: launches, and still trading a day later.
+  const ser = D.filter((r) => r.serial !== null);
+  claims.structure = { n: D.length,
+    maker_pulled: grp(D.filter((r) => r.maker && r.maker[1] > 0)), maker_clean: grp(D.filter((r) => r.maker && r.maker[0] > 0 && r.maker[1] === 0)),
+    maker_first: grp(D.filter((r) => r.maker && r.maker[0] === 0)), pad: grp(D.filter((r) => r.pad)),
+    serial_most: grp(ser.filter((r) => r.serial >= 0.5)), serial_some: grp(ser.filter((r) => r.serial > 0 && r.serial < 0.5)), serial_none: grp(ser.filter((r) => r.serial === 0)), serial_n: ser.length };
   // for the Launches page: how launches that still had half their money at the second look went on, a day later
   board.cant_later = claims.day.kept;
+  // and how launches that passed every check at the first look went on
+  board.passed_later = claims.day.passed;
   // "Quiet" (under five trades in the hour) counts as no longer standing at the reading it is graded at. It is not
   // always the end, and the report card says how often it wasn't.
   const quiet = record.filter((r) => r.six?.class === 'quiet' && r.day);
@@ -550,7 +576,7 @@ const readBy = firstVersions.length ? `The launches here were first read by chec
 // that came off a launchpad sale. Counted over every launch on record that was graded then.
 const goneBy = (kind) => { const g = cohortRows.filter((r) => r.kind === kind && ['gone', 'dumped', 'kept'].includes(r.six)); return wilson(g.filter((r) => r.six === 'gone').length, g.length); };
 claims.kinds = { pullable: goneBy('pullable'), launchpad: goneBy('launchpad') };
-const boardHtml = boardPage({ board, rows: boardRows, cant: cantRows, ctx });
+const boardHtml = boardPage({ board, rows: screenRows, ctx });
 // The judge so far: its calls, and how each kind stood at day seven once that reading is in. Launches on the site only.
 // Counted: a launch that was standing at the judge's own reading (as the site grades it, set right where it was),
 // with a card written before its day-seven mark. Graded: against a day-seven reading made after the card.
@@ -567,7 +593,7 @@ const judgeTally = judged.length ? { n: judged.length, first: judged.map((x) => 
   due: new Date(Math.min(...judged.map((x) => Date.parse(x.c))) + LAST.min * 60_000).toISOString(),
   // every launch on the site standing at the judge's reading, read or not
   standing: all.filter((s) => (outcomesBy.get(s.pool) ?? []).some((o) => o.horizon === CONFIG.judge.reading && o.class === 'standing')).length } : null;
-const home = landingPage({ board, hero: heroData, claims, gap, judge: judgeTally, ctx });
+const home = landingPage({ board, hero: heroData, claims, gap, judge: judgeTally, card: mainCard, ctx });
 const judgeHtml = judgePage({ judge: judgeTally, ctx });
 const cardBody = (c) => reportPage({ claims: c === mainCard ? claims : null, gap: c === mainCard ? gap : null, checks: aboutChecks(CONFIG, { bigCoin }), judge: c === mainCard ? judgeTally : null, card: c, newest: cards[0], others: SINGLE ? [] : cards.filter((x) => x !== c).map((x) => ({ version: x.version, file: cardFile(x), looks: x.looks, graded: x.graded })), recent: gradedRecent(c.version), ctx });
 // The mark, the tab icon and the hero art.
@@ -592,7 +618,7 @@ if (SINGLE) {
   const js = ['card.js', 'app.js'].map((f) => readFileSync(join(here, 'assets', f), 'utf8')).join('\n').replace(/<\/script/gi, '<\\/script');
   const hide = (html, id) => html.replace(/<main class="view([^"]*)"/, `<main class="view$1" id="${id}" hidden`);
   const body = [home, boardHtml.replace('<main class="view" id="board-page"', '<main class="view" id="board-page" hidden'), hide(mainCard ? cardBody(mainCard) : reportPage({ card: null, others: [], recent: [], ctx }), 'report'), launchShell().replace('<main class="view" id="launch"', '<main class="view" id="launch" hidden'), judgeHtml.replace('<main class="view" id="judge-page"', '<main class="view" id="judge-page" hidden'), agentsPage({ feed, ctx }).replace('<main class="view" id="agents"', '<main class="view" id="agents" hidden')].join('\n');
-  writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: the record on new Solana tokens', ctx, body, single: { css, js } }));
+  writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: how new Solana tokens were launched', ctx, body, single: { css, js } }));
   console.log(`  one-page preview: ${Object.keys(launches).length} launches carried in launches.json`);
 } else {
   mkdirSync(join(out, 'data', 'launch'), { recursive: true });
@@ -609,7 +635,7 @@ if (SINGLE) {
     index[d.pool] = d.pool; if (d.mint && !Object.hasOwn(index, d.mint)) index[d.mint] = d.pool;
   }
   writeFileSync(join(out, 'data', 'index.json'), JSON.stringify(index));
-  writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: the record on new Solana tokens', ctx, body: home }));
+  writeFileSync(join(out, 'index.html'), layout({ page: 'home', title: 'Launch Replay: how new Solana tokens were launched', ctx, body: home }));
   writeFileSync(join(out, 'launches.html'), layout({ page: 'launches', title: 'Launches | Launch Replay', ctx, body: boardHtml }));
   writeFileSync(join(out, 'launch.html'), layout({ page: 'launch', title: 'One launch | Launch Replay', ctx, body: launchShell() }));
   if (API) writeFileSync(join(out, 'wallet.html'), layout({ page: 'wallet', title: 'Check a wallet | Launch Replay', ctx, body: walletShell() }));
@@ -619,7 +645,7 @@ if (SINGLE) {
   // Only the two live questions are ever handed to a function; every other path is a file or the not-found page.
   if (API) writeFileSync(join(out, '_routes.json'), JSON.stringify({ version: 1, include: ['/api/look', '/api/wallet'], exclude: [] }));
   writeFileSync(join(out, 'feed.json'), JSON.stringify(feed));
-  writeFileSync(join(out, 'judge.html'), layout({ page: 'judge', title: 'The AI judge | Launch Replay', ctx, body: judgeHtml }));
+  writeFileSync(join(out, 'judge.html'), layout({ page: 'judge', title: 'Claude\'s grades | Launch Replay', ctx, body: judgeHtml }));
   writeFileSync(join(out, 'agents.html'), layout({ page: 'agents', title: 'For agents | Launch Replay', ctx, body: agentsPage({ feed, ctx }) }));
   for (const c of cards) writeFileSync(join(out, cardFile(c)), layout({ page: 'report', title: `Report card ${c.version} | Launch Replay`, ctx, body: cardBody(c) }));
   if (!cards.length) writeFileSync(join(out, 'report-card.html'), layout({ page: 'report', title: 'Report card | Launch Replay', ctx, body: reportPage({ card: null, others: [], recent: [], ctx }) }));

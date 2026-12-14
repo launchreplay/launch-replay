@@ -126,9 +126,9 @@ test('the site builds from a store, counts what is there, and never prints a hol
     // keeps only the scenes that need no record: how many opened, try it, and the way into each page.
     // the first card says what the product is before any figure, then how many launches it checked today
     // and doesn't claim every new token: only launches with real money in the pool are checked
-    assert.ok(index.includes('<h1>Checks on new Solana tokens, minutes after their pool opens.</h1>'));
-    assert.ok(/Launches with real money in the pool get nine checks, (about \d+ minutes?|a few minutes) in\./.test(index));
-    assert.ok(index.includes('<b class="count" data-count="8">8</b> launches checked in the last 24 hours'));
+    assert.ok(index.includes('<h1>See how a new Solana token was launched.</h1>'));
+    assert.ok(/Launches with real money in the pool are read (about \d+ minutes?|a few minutes) in: who made the pool, who bought first, and which of nine checks failed\./.test(index));
+    assert.ok(index.includes('<b class="count" data-count="8">8</b> launches read in the last 24 hours'));
     assert.ok(!/every (new )?(token|launch)/i.test(index.split('id="s-count"')[1].split('</section>')[0]));
     assert.ok(index.includes('>Scroll</p>'));
     assert.ok(index.indexOf('<h1>') < index.indexOf('data-count="8"'));
@@ -136,7 +136,7 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.ok(!index.includes('lost their money within six hours') && !index.includes('had lost their money</b>'));
     assert.ok(!/Every (new )?pool|Each new pool/.test(index));
     // the paste box is in the story and again at its end, each with the same note
-    for (const id of ['lookup', 'lookup2']) assert.ok(index.includes(`<input id="${id}input" type="text" aria-label="Token or pool address"`) && index.includes(`<p class="lookup-note" id="${id}-note" role="status">Not a buy signal. Most new tokens lose their money, flagged or not.</p>`), id);
+    for (const id of ['lookup', 'lookup2']) assert.ok(index.includes(`<input id="${id}input" type="text" aria-label="Token or pool address"`) && index.includes(`<p class="lookup-note" id="${id}-note" role="status">Most new tokens lose their money, flagged or not.</p>`), id);
     assert.equal(index.split('<button class="btn" type="submit">Look it up</button>').length - 1, 2);
     // a way into each page; with no judge on record, no way to a judge page
     assert.deepEqual([...index.matchAll(/<a class="way" href="([^"]+)"><b>([^<]+)<\/b>/g)].map((m) => [m[1], m[2]]), [['launches.html', 'Launches'], ['report-card.html', 'Report card'], ['agents.html', 'For agents']]);
@@ -167,26 +167,32 @@ test('the site builds from a store, counts what is there, and never prints a hol
     assert.ok(!card.includes('id="record"') && !card.includes('class="claims"') && !card.includes('When the money') && !card.includes('class="gbar'));
     assert.ok(!card.includes('How far ahead of a money pull'));
 
-    // Launches lists the launches nobody can empty, one short row each, flagged for something else or not. The one a
-    // single wallet could empty is a count. Every checked launch is still in exactly one place in the feed.
+    // Launches is a screener: every launch read in the day is a row, flagged or not, and each row says what it was
+    // flagged for. Every checked launch is still in exactly one place in the feed.
     const places = {};
     for (const c of feed) places[c.place] = (places[c.place] ?? 0) + 1;
     assert.deepEqual(places, { flagged: 2, lost_its_money: 2, second_look_missed: 1, too_new: 1, got_through: 2 });
     assert.equal(feed.length, 8);
     const listed = [...board.matchAll(/<a class="lr" href="launch\.html\?p=([A-Za-z0-9]+)"/g)].map((m) => m[1]);
-    assert.deepEqual([...listed].sort(), feed.filter((c) => !c.pool.startsWith('PoolFlagged')).map((c) => c.pool).sort());
-    assert.equal(listed.length, 7);
-    assert.ok(!board.includes('launch.html?p=PoolFlagged'), 'the launch one wallet could empty is not listed');
-    // a launch flagged for something else is listed, and its row says what for
-    assert.ok(/class="lr-f flag">Flag: [a-z]/.test(rowOf(board, 'PoolLateFlag')), rowOf(board, 'PoolLateFlag'));
-    assert.ok(rowOf(board, 'PoolPassed').includes('<span class="lr-f">Passed every check</span>'));
+    assert.deepEqual([...listed].sort(), feed.map((c) => c.pool).sort());
+    assert.equal(listed.length, 8);
+    // a flagged launch's row names the checks it failed, and the one a single wallet could empty is a row like the rest
+    assert.ok(/class="lr-f flag">Flagged: [a-z]/.test(rowOf(board, 'PoolLateFlag')), rowOf(board, 'PoolLateFlag'));
+    assert.ok(/class="lr-f flag">Flagged: [^<]*money can be pulled out/.test(rowOf(board, 'PoolFlagged')), rowOf(board, 'PoolFlagged'));
+    assert.ok(/data-t="[^"]*f-liquidity_pullable/.test(rowOf(board, 'PoolFlagged')));
+    assert.ok(rowOf(board, 'PoolPassed').includes('<span class="lr-f">Passed every check</span>') && /data-t="[^"]*clean/.test(rowOf(board, 'PoolPassed')));
     assert.ok(!board.includes('class="lrow"') && !board.includes('id="filters"') && !board.includes('class="funnel"'));
-    assert.ok(board.includes('<p class="what"><b>7</b> of the 8 launches checked in the last 24 hours are pools nobody can pull the money out of.'));
-    assert.ok(board.includes('<p class="boardnote">The other 1 launch isn\'t listed: one wallet could empty it, or that couldn\'t be read.'));
+    assert.ok(board.includes('<p class="what"><b>8</b> launches read in the last 24 hours, newest first. Each row says who made the pool, who bought first and what it was flagged for.</p>'));
+    // the chips count what the list holds, and the flag picker offers only flags that some launch got
+    assert.ok(board.includes('<button type="button" class="chip" data-f="all" aria-pressed="true">All<span>8</span></button>'));
+    assert.equal(Number(board.match(/data-f="clean" aria-pressed="false">Passed every check<span>(\d+)<\/span>/)[1]), board.split('data-t="clean').length - 1);
+    assert.ok(/<option value="f-liquidity_pullable">money can be pulled out \(\d+\)<\/option>/.test(board) && !board.includes('<option value="f-mint_freeze">'));
+    // with eight rows nothing is held back, and without a script the list still shows whole
+    assert.ok(!/<a class="lr"[^>]* hidden>/.test(board) && board.includes('id="screen-more" hidden>') && board.includes('<noscript><style>#screen-rows .lr[hidden] { display: flex !important; }'));
     // being listed is never said as a pass, and with too few launches a day on there is no figure for how they went
-    assert.ok(board.includes('<p class="caveat">Not a buy signal. Nobody can pull these pools, but most are sold down all the same. Most new tokens lose their money, flagged or not.</p>'));
-    // the ones that had lost more than half by minute 30 are folded under the rest
-    assert.ok(/<summary>Show 2 that had lost more than half by the second look<\/summary>/.test(board));
+    assert.ok(board.includes('Passing every check isn\'t a pass: most new tokens lose their money, flagged or not.</p>'));
+    // nothing on any page says what the reader should do
+    assert.ok(!/buy signal/i.test(index + board + card));
     // of the two listed as through, one had no red flags and one couldn't be fully checked (an unread check at its second look)
     assert.deepEqual(feed.filter((c) => c.place === 'got_through').map((c) => c.call).sort(), ['could_not_check_everything', 'no_red_flags']);
     // each row says where its launch sits
@@ -336,10 +342,11 @@ test('with enough launches on record, the landing page leads with the record\'s 
     // 37 of 40 had lost their money at six hours; 34 of those 37 had it taken out.
     // The landing page opens with the first claim and its count, and nothing else from the record.
     assert.ok(index.includes('<h2>In 9 of every 10, the money was gone within six hours.</h2>'));
-    assert.ok(index.includes('>Scroll to see how they end</p>'));
+    assert.ok(index.includes('>Scroll to see what the reads show</p>'));
     assert.ok(said(index).includes('37 of the 40 launches old enough to grade since Dec 3.'));
     assert.equal(index.split('class="lost"').length - 1, 93); // 37 of 40, as dots out of 100
-    assert.ok(said(index).includes('Usually, someone took it out. In 92% of them the money was pulled out of the pool.'));
+    // how the money went is the report card's to say; the landing page no longer tells it
+    assert.ok(!said(index).includes('someone took it out') && !index.includes('id="s-how"'));
     for (const gone of ['id="record"', 'class="claims"', '<p class="fig">', 'When the money', 'class="gbar', 'id="latest"', 'id="picks"', 'id="tailfig"']) assert.ok(!index.includes(gone), gone);
     // The record is said in full on the report card, folded under "All the numbers", before the latest graded launches.
     const numbersAt = card.indexOf('id="numbers"'), recordAt = card.indexOf('id="record"'), gapAt = card.indexOf('class="gap-sec"'), gradedAt = card.indexOf('id="graded"');
@@ -625,9 +632,10 @@ test('a grade that CoinGecko\'s stale pool figure got wrong is set right from th
     const feed = JSON.parse(readFileSync(join(out, 'feed.json'), 'utf8')).calls;
     const call = (name) => feed.find((c) => c.name === name);
     assert.deepEqual([call('FRESH').money_taken_out_by_minute, call('HOLDS').money_taken_out_by_minute, 'money_taken_out_by_minute' in call('KEPT')], [9, null, false]);
-    // All six were flagged, so Launches lists none of them and counts them instead.
+    // All six were flagged, and Launches lists every one of them with what it was flagged for.
     const board = readFileSync(join(out, 'launches.html'), 'utf8');
-    assert.ok(!board.includes('<a class="lr"') && board.includes('<p class="boardnote">6 flagged launches aren\'t listed.'));
+    assert.equal(board.split('<a class="lr"').length - 1, 6);
+    assert.equal(board.split('class="lr-f flag">Flagged').length - 1, 6);
     // the report card's list of graded launches shows what happened, not the stale grade
     const graded = card.split('id="graded-rows"')[1];
     const gradedRow = (pool) => graded.split(`launch.html?p=${pool}`)[1]?.split('</a>')[0] ?? '';
@@ -713,7 +721,7 @@ test('a judge card shows on its launch and on the report card, with the model\'s
     assert.ok(!('packet' in a.judge) && !('cost_usd' in a.judge));
     const page = await drawLaunch(a);
     assert.equal(page.failed, '');
-    assert.ok(page.text.includes("The judge's read at day three") && page.text.includes('Weak'), page.text.slice(0, 800));
+    assert.ok(page.text.includes("Claude's grade at day three") && page.text.includes('Weak'), page.text.slice(0, 800));
     // the model's sentence is shown as text: its markup is spelled out, never run
     assert.ok(page.text.includes('&lt;img src=x onerror=alert(1)&gt;'));
     assert.ok(page.text.includes('Third reason.') && !page.text.includes('A fourth that is never shown.'));
@@ -722,81 +730,99 @@ test('a judge card shows on its launch and on the report card, with the model\'s
     assert.ok(b.text.includes('Holding up') && b.text.includes('At day seven:') && !b.text.includes('Graded at day seven.'));
     // a card written after day seven is on no page and in no count
     assert.equal(file(C).judge, null);
-    assert.ok(!(await drawLaunch(file(C))).text.includes("The judge's read"));
+    assert.ok(!(await drawLaunch(file(C))).text.includes("Claude's grade at day three"));
     // a split card says so; a day-seven reading that could not be made is not a grade
     const dPage = await drawLaunch(file(D));
     assert.ok(dPage.text.includes("The three reads didn't agree, so there are no reasons to show.") && dPage.text.includes('Graded at day seven.') && !dPage.text.includes('At day seven:'), dPage.text.slice(0, 600));
     // the judge's own page counts the calls, grades only what has reached day seven, and sets the plain rule beside the judge
     const report = readFileSync(join(out, 'judge.html'), 'utf8').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-    assert.ok(report.includes('The AI judge Claude Sonnet 5.5 reads launches still standing at day 3 and says how each will stand at day 7.') && report.includes('3 calls so far 1 has reached day 7.'), report.slice(0, 600));
+    assert.ok(report.replace(/&#39;/g, "'").includes("Claude's grades Claude Sonnet 5.5 reads the record of each launch still standing at day 3: who made it, who bought first, the flags, and three days of money and trades. It grades the launch Weak, Unclear or Holding up. At day 7 the launch is graded again by fixed rules, and the call is checked against it.") && report.includes('3 grades so far 1 has reached day 7.'), report.slice(0, 900));
     // the report card leaves the judge to its page
     assert.ok(!readFileSync(join(out, 'report-card.html'), 'utf8').includes('id="judge"'));
-    assert.match(report, /The judge Calls Standing at day 7 Weak 1 none yet Unclear 1 none yet Holding up 1 1 of 1/);
+    assert.match(report, /Claude Calls Standing at day 7 Weak 1 none yet Unclear 1 none yet Holding up 1 1 of 1/);
     assert.match(report, /Money alone Calls Standing at day 7 Weak 0 none yet Unclear 2 1 of 1 Holding up 1 none yet/);
     assert.ok(!report.includes('have reached day 7') && !report.includes('Nothing is graded yet'));
     // each call is listed with its launch, the plain rule beside it, and the day-seven reading once there is one
-    assert.ok(report.includes('Every call Newest first.'));
+    assert.ok(report.includes('Every grade Newest first.'));
     const rawReport = readFileSync(join(out, 'judge.html'), 'utf8');
     const jrow = (pool) => rawReport.split(`<a class="jrow" href="launch.html?p=${pool}">`)[1].split('</a>')[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-    assert.match(jrow(A), /JUDGED The judge Weak Money alone Holding up At day 7 Not yet/);
-    assert.match(jrow(B), /LASTED The judge Holding up Money alone Unclear At day 7 90% of its money left/);
-    assert.match(jrow(D), /UNREAD The judge Unclear Money alone Unclear At day 7 Not yet/);
+    assert.match(jrow(A), /JUDGED Claude Weak Money alone Holding up At day 7 Not yet/);
+    assert.match(jrow(B), /LASTED Claude Holding up Money alone Unclear At day 7 90% of its money left/);
+    assert.match(jrow(D), /UNREAD Claude Unclear Money alone Unclear At day 7 Not yet/);
     assert.ok(!rawReport.includes(`launch.html?p=${C}"><span class="tok"><span class="av">H</span><span class="nm"><bdi>HINDSIGHT`) && !rawReport.split('class="jlist"')[1].split('</section>')[0].includes('HINDSIGHT'));
     // without a cards store the site says nothing about a judge
     const bare = join(dir, 'bare');
     assert.equal(spawnSync(process.execPath, [BUILD, path, '--out', bare, '--cards', join(dir, 'none.db')], { encoding: 'utf8' }).status, 0);
     assert.ok(!readFileSync(join(bare, 'report-card.html'), 'utf8').includes('The judge'));
-    assert.ok(readFileSync(join(bare, 'judge.html'), 'utf8').includes('No calls yet.') && !readFileSync(join(bare, 'index.html'), 'utf8').includes('href="judge.html"><b>'));
+    assert.ok(readFileSync(join(bare, 'judge.html'), 'utf8').includes('No grades yet.') && !readFileSync(join(bare, 'index.html'), 'utf8').includes('href="judge.html"><b>'));
     assert.equal(JSON.parse(readFileSync(join(bare, 'data', 'launch', `${A}.json`), 'utf8')).judge, null);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// The landing's third card. Nearly every launch is flagged, so "the flag came first" is no finding. When the record
-// has both sides of the one check a pull depends on, the card shows them, says that "nobody can" is so by
-// construction, and shows the launches where the check couldn't be read. With too few on either side it falls back.
-test('the landing sets the launches one wallet could empty beside those nobody can pull', async () => {
-  const { landingPage } = await import('../site/pages.mjs');
-  const base = { flagged_first: 40, timed: 41, lead_median: 9.6 };
-  const page = (split) => landingPage({ board: { checked: 8 }, claims: { ...base, split }, ctx: { api: null, record_since: '2026-12-03T00:00:00Z' } });
-  const both = page({ n: 6366, can_n: 4650, can_pulled: 4348, cant_n: 1395, cant_pulled: 0, unread_n: 321, unread_pulled: 258 });
-  const card = both.split('id="s-split"')[1].split('</section>')[0], text = card.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  assert.ok(text.includes('Most can be emptied by one wallet, and are.'), text);
-  assert.ok(text.includes("One wallet could take the money out of 4,650 of those 6,366 launches, and in 4,348 of them it was taken out. In 1,395 the pool's liquidity was burned or locked, so nobody could. In 321 it couldn't be read."), text);
-  // three bars, each its own share: the burned side is empty, and the unread side is not hidden
-  assert.ok(card.includes('style="--w:93.5%"') && card.includes('style="--w:0.0%"') && card.includes('style="--w:80.4%"'));
-  assert.ok(text.includes("Couldn't be read 258 of 321"), text);
-  assert.ok(!both.includes('id="s-warn"') && !/warning comes first|flag came first|tells you which/i.test(both), 'the old claims are not made beside it');
-  // 12 launches on one side is too few to set against the other
-  const thin = page({ n: 4662, can_n: 4650, can_pulled: 4348, cant_n: 12, cant_pulled: 0, unread_n: 0, unread_pulled: 0 });
-  assert.ok(!thin.includes('id="s-split"') && thin.includes('id="s-warn"'));
-});
-
-// With a day of outcomes on both sides, the landing turns to the launches nobody can pull. It says first that most
-// of them are sold down anyway, then what the first half hour showed about the ones still trading a day later. The
-// cards on how and how fast money is pulled make way for them.
-test('the landing turns to the launches nobody can pull once a day of outcomes is in, and does not call them safe', async () => {
+// The landing's cards on how a launch was put together: who made the pool, and how many of its first buyers were
+// regulars, each set against how those launches stood a day later. Each line carries its count, a line with under 30
+// launches behind it is left out, and who can pull the pool is no longer a card of its own.
+test('the landing says how launches stood a day later by who made the pool and who bought first', async () => {
   const { landingPage } = await import('../site/pages.mjs');
   const g = (k, n) => ({ n, k });
+  const structure = { n: 14675, maker_pulled: g(0, 3990), maker_clean: g(14, 513), maker_first: g(27, 3892), pad: g(431, 3199), serial_most: g(325, 10673), serial_some: g(119, 3791), serial_none: g(29, 104), serial_n: 14568 };
   const day = { n: 5241, can: g(9, 3758), cant: g(153, 1163), cant_gone: 905, kept: g(150, 617), lost: g(3, 546), other_held: g(8, 188), passed: g(20, 96), flagged: g(114, 986), never_flagged: g(37, 92) };
-  const claims = { six_n: 6366, six_gone: 5702, six_taken: 4593, six_sold: 1087, flagged_first: 40, timed: 41, lead_median: 9.6, split: { n: 6366, can_n: 4650, can_pulled: 4348, cant_n: 1395, cant_pulled: 0, unread_n: 321, unread_pulled: 258 }, day };
+  const claims = { six_n: 6366, six_gone: 5702, six_taken: 4593, six_sold: 1087, flagged_first: 40, timed: 41, lead_median: 9.6, split: { n: 6366, can_n: 4650, can_pulled: 4348, cant_n: 1395, cant_pulled: 0, unread_n: 321, unread_pulled: 258 }, day, structure };
   const gap = { in_first_hour: 4000, start_median: 12.4, per_minute: Array(61).fill(5), look_median: 3 };
   const args = { board: { checked: 8 }, gap, ctx: { api: null, record_since: '2026-12-03T00:00:00Z' } };
   const html = landingPage({ ...args, claims }), ids = (h) => [...h.matchAll(/<section class="scene[^"]*" id="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(ids(html), ['s-count', 's-lost', 's-split', 's-rest', 's-last', 's-look', 's-end']);
+  assert.deepEqual(ids(html), ['s-count', 's-lost', 's-maker', 's-first', 's-look', 's-end']);
   const raw = (id) => html.split(`id="${id}"`)[1].split('</section>')[0], text = (id) => raw(id).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  assert.ok(text('s-rest').includes("The rest can't be pulled. Most are sold down anyway."), text('s-rest'));
-  assert.ok(text('s-rest').includes('Of the 1,163 that are a day old, 905 had lost their money by then. 153 were still trading: about 1 in 8. Of the launches one wallet could empty, 9 of 3,758 were.'), text('s-rest'));
-  // of the 100 dots, 13 are still trading, 78 lost their money, and the other 9 are neither
-  assert.deepEqual(['kept', 'lost', 'rest'].map((c) => raw('s-rest').split(`class="${c}"`).length - 1), [13, 78, 9]);
+  // none of 3,990 is the headline, and it is said as a count, never as "0%"
+  assert.ok(text('s-maker').includes('3,990 launches came from a wallet that had pulled before. None was trading a day later.'), text('s-maker'));
+  assert.ok(text('s-maker').includes('A wallet that had taken money out of an earlier pool None 0 of 3,990'), text('s-maker'));
   // a share under 1% is never printed as 0%, each line carries its count, and the bars are on one honest scale
-  assert.ok(text('s-last').includes('Had lost more than half by then Under 1% 3 of 546') && text('s-last').includes('Still had half its money at the second look 24% 150 of 617'), text('s-last'));
-  assert.ok(raw('s-last').includes('style="--w:24.3%"') && raw('s-last').includes('style="--w:40.2%"'));
-  assert.ok(text('s-last').includes('Not a buy signal.'));
-  // nothing on the page calls these launches safe, or says nobody could empty them
-  assert.ok(!/nobody could empty|can't be emptied by|had in common/i.test(html));
+  assert.ok(text('s-maker').includes('A wallet with no earlier pool on record Under 1% 27 of 3,892') && text('s-maker').includes('A launchpad, once its sale ended 13% 431 of 3,199'), text('s-maker'));
+  assert.ok(raw('s-maker').includes('style="--w:0.0%"') && raw('s-maker').includes('style="--w:13.5%"') && raw('s-maker').includes('style="--w:2.7%"'));
+  assert.ok(text('s-first').includes('The first buyers are mostly regulars.') && text('s-first').includes('In 10,673 of 14,568 launches, regulars were half or more of the biggest first-minute buyers.'), text('s-first'));
+  assert.ok(text('s-first').includes('None of them regulars 28% 29 of 104') && text('s-first').includes('Half or more 3% 325 of 10,673'), text('s-first'));
+  // with one of them still trading the headline is a plain one
+  const some = landingPage({ ...args, claims: { ...claims, structure: { ...structure, maker_pulled: g(1, 3990) } } });
+  assert.ok(some.includes('<h2>Who made the pool.</h2>') && !some.includes('None was trading'));
   // a line with under 30 launches behind it is left out; with too few lines there is no such card
-  const thin = landingPage({ ...args, claims: { ...claims, day: { ...day, other_held: g(0, 9), never_flagged: g(3, 20) } } });
-  assert.ok(!thin.includes('id="s-last"') && thin.includes('id="s-rest"'));
-  // and without a day of outcomes the earlier cards are back
-  assert.deepEqual(ids(landingPage({ ...args, claims: { ...claims, day: undefined } })), ['s-count', 's-lost', 's-how', 's-fast', 's-split', 's-look', 's-end']);
+  const thin = landingPage({ ...args, claims: { ...claims, structure: { ...structure, maker_clean: g(0, 9), pad: g(1, 12), serial_none: g(3, 20) } } });
+  assert.ok(!thin.includes('id="s-maker"') && !thin.includes('id="s-first"'));
+  // who can pull the pool is one flag among the others now: its split, and the cards about pulls, are the report card's
+  assert.ok(!/id="s-(split|rest|last|how|fast|warn)"/.test(html) && !/burned or locked|buy signal|nobody could empty/i.test(html));
+  assert.deepEqual(ids(landingPage({ ...args, claims: { ...claims, structure: undefined } })), ['s-count', 's-lost', 's-look', 's-end']);
+});
+
+// Two more cards: what each flag has meant, as the report card counts it, and Claude's grades with how they stood at
+// day seven. The plain rule's score is said beside Claude's, and before ten grades have a day-seven reading no score
+// is shown at all.
+test('the landing says what each flag has meant and how Claude\'s grades stood, with the plain rule beside them', async () => {
+  const { landingPage } = await import('../site/pages.mjs');
+  const st = (k, n) => ({ k, n, rate: k / n });
+  const card = { horizons: {
+    h1: { horizon: 'h1', all: { graded: 500 }, by_result: { flagged: { standing: st(40, 450) }, passed: { standing: st(20, 50) } }, checks: {} },
+    h6: { horizon: 'h6', all: { graded: 420 }, by_result: { flagged: { standing: st(12, 380) }, passed: { standing: st(14, 40) } },
+      checks: { liquidity_pullable: { fail: { standing: st(3, 300) } }, copy: { fail: { standing: st(10, 200) } }, early_buyers: { fail: { standing: st(8, 100) } }, linked_buyers: { fail: { standing: st(5, 20) } } } } } };
+  const kinds = (a, b, c) => ({ weak: a, unclear: b, holding_up: c }), t = (n, graded, standing) => ({ n, graded, standing });
+  const judge = { n: 165, standing: 165, models: ['claude-sonnet-5-5'], judge: kinds(t(19, 13, 1), t(46, 25, 9), t(100, 47, 21)), rule: kinds(t(40, 22, 3), t(35, 20, 9), t(90, 43, 19)) };
+  const args = { board: { checked: 8 }, claims: {}, card, ctx: { api: null, record_since: '2026-12-03T00:00:00Z' } };
+  const html = landingPage({ ...args, judge }), ids = (h) => [...h.matchAll(/<section class="scene[^"]*" id="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(ids(html), ['s-count', 's-flags', 's-judge', 's-look', 's-end']);
+  const raw = (id, h = html) => h.split(`id="${id}"`)[1].split('</section>')[0], text = (id, h = html) => raw(id, h).replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
+  // the six-hour reading, as on the report card; the worst flag first; a flag with under 30 launches is left out
+  assert.ok(text('s-flags').includes('Share of launches that had died within 6 hours, by the flag they got at the first look. With no flag at all it was 65%.'), text('s-flags'));
+  assert.ok(text('s-flags').includes('Money can be pulled out 99% 297 of 300 Copies an earlier name 95% 190 of 200 Early buyers hold too much 92% 92 of 100 No flag at all 65% 26 of 40'), text('s-flags'));
+  assert.ok(!text('s-flags').includes('First buyers are one group'));
+  assert.ok(text('s-flags').includes('These lines were picked after looking at the record, so they describe it.'));
+  // Claude's grades, as counts standing at day seven, with the plain rule's beside them
+  assert.ok(text('s-judge').includes("Still standing at day 3? Claude grades it. Claude Sonnet 5.5 reads the launch's record: who made it, who bought first, the flags, and three days of money and trades. It grades the launch Weak, Unclear or Holding up. At day 7 the launch is graded again by fixed rules, and the call is checked against it."), text('s-judge'));
+  assert.ok(text('s-judge').includes('Weak 1 of 13 Unclear 9 of 25 Holding up 21 of 47'), text('s-judge'));
+  assert.ok(text('s-judge').includes('A plain rule on money alone, on the same launches: Weak 3 of 22, Unclear 9 of 20, Holding up 19 of 43.'), text('s-judge'));
+  assert.ok(raw('s-judge').includes('style="--w:7.7%"') && raw('s-judge').includes('style="--w:44.7%"'));
+  // the end of the page offers the grades by name
+  assert.ok(html.includes('<a class="way" href="judge.html"><b>Claude\'s grades</b>'));
+  // before ten grades have a day-seven reading the bars are the grades given, and there is no score to show
+  const early = landingPage({ ...args, judge: { ...judge, judge: kinds(t(19, 2, 0), t(46, 3, 1), t(100, 4, 2)) } });
+  assert.ok(text('s-judge', early).includes('Weak 19 Unclear 46 Holding up 100') && !raw('s-judge', early).includes('class="jnote"'));
+  // with no card and no judge there is neither
+  assert.deepEqual(ids(landingPage({ ...args, card: null })), ['s-count', 's-look', 's-end']);
 });

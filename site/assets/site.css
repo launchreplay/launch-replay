@@ -650,10 +650,30 @@ a.jrow:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; borde
 .lr .nm { font-weight: 600; font-size: 15.5px; }
 .lr .meta { font-size: 13.5px; color: var(--muted); }
 .lr .lr-f { display: block; font-size: 13px; line-height: 1.3; margin-top: 3px; color: var(--ink-2); } .lr .lr-f.flag { color: var(--s-pool); }
+/* the screener: the chips and the flag picker over the list, and the two lines a row says about how it was launched */
+.screen { display: grid; gap: 12px; margin: 16px 0 12px; }
+.screen .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.screen-flag { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; color: var(--ink-2); }
+.screen-flag select { font: inherit; font-size: 14px; color: var(--ink); background: var(--surface); border: 1.5px solid var(--hair); border-radius: 10px; padding: 7px 10px; max-width: 100%; }
+.screen-n { font-size: 13.5px; color: var(--muted); margin: 0 0 8px; font-variant-numeric: tabular-nums; }
+.lr .lr-s { display: block; font-size: 13px; line-height: 1.3; margin-top: 3px; color: var(--ink-2); }
+.lr .lr-s.bad { color: var(--stop); font-weight: 600; }
+#screen-rows .lr { align-items: flex-start; } #screen-rows .lr-o { padding-top: 2px; } #screen-rows .lr .tok { align-items: flex-start; }
+#screen-more { margin-top: 14px; }
+/* the landing's flags card has eight bars: on a phone they sit closer, so the card stays one screen tall */
+#s-flags .fg-list { max-width: 508px; }
+@media (max-width: 700px) { #s-flags .fg-list { gap: 7px; } #s-flags .fg { gap: 3px 14px; } #s-flags .fg-bar { height: 7px; } #s-flags .fg-name { font-size: 14px; } #s-flags .fg-v b { font-size: 16px; } #s-flags .fg.ok { padding-top: 8px; } }
+.jbars.scored .jbr { grid-template-columns: 6.5em minmax(0, 1fr) 5.2em; } .jbars.scored .jbr b { font-size: 17px; white-space: nowrap; }
 @media (max-width: 700px) { .lr:has(.lr-f) .lr-o { max-width: 40%; font-size: 13.5px; } }
 .lr-o { text-align: right; font-weight: 600; font-size: 14.5px; flex: none; max-width: 48%; }
 .lr-o small { display: block; font-weight: 400; font-size: 12.5px; color: var(--muted); }
 .lr-o.alive { color: var(--s-price); } .lr-o.dead { color: var(--stop); } .lr-o.quiet, .lr-o.wait { color: var(--ink-2); }
+@media (max-width: 700px) {
+  #screen-rows .lr { flex-direction: column; gap: 4px; }
+  #screen-rows .lr .lr-o { max-width: none; text-align: left; padding: 0 0 0 56px; font-size: 14px; }
+  #screen-rows .lr .lr-o small { display: inline; margin-left: 6px; }
+}
+@media (max-width: 420px) { #screen-rows .lr .lr-o { padding-left: 44px; } }
 .lr:hover .nm { text-decoration: underline; text-underline-offset: 3px; }
 .more-rows { margin-top: 12px; }
 .more-rows > summary { list-style: none; cursor: pointer; width: fit-content; font-size: 14px; font-weight: 600; color: var(--ink-2); border: 1px solid var(--hair); border-radius: 999px; padding: 5px 16px; margin-bottom: 12px; }

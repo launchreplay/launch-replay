@@ -1,4 +1,4 @@
-// Launch Replay, in the browser: the theme switch, the board's filters, the address search, and one launch's page.
+// Launch Replay, in the browser: the theme switch, the screener's filters, the address search, and one launch's page.
 // Every figure comes from the files the build wrote, or from the site's own server for a late read.
 // Nothing here calls CoinGecko or Solana.
 (() => {
@@ -134,19 +134,28 @@
     new IntersectionObserver(([e]) => { if (!e.isIntersecting) bar.classList.remove('show'); }, { threshold: 0 }).observe(deck);
   }
 
-  // ---- the board's filters
-  const filters = $('#filters');
-  if (filters) {
-    const rows = [...document.querySelectorAll('#rows .lrow')], empty = $('#empty'), note = $('#boardnote');
-    const EMPTY = { through: 'Nothing from the last 24 hours is listed as not flagged.', wait: 'Nothing is waiting on its second look.', gone: 'Nothing here.', unjudged: 'Nothing here.', flagged: 'Nothing was flagged in the last 24 hours.' };
-    const show = (f) => {
-      let shown = 0;
-      for (const r of rows) { const on = r.dataset.s === f; r.hidden = !on; if (on) shown++; }
-      if (empty) { empty.hidden = shown > 0; if (!shown) empty.textContent = EMPTY[f] ?? 'Nothing here.'; }
-      if (note) note.hidden = !(f === 'flagged' && Number(note.dataset.flagged) > Number(note.dataset.shown));
-      for (const b of filters.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(b.dataset.f === f));
+  // ---- the screener: narrow the Launches list by a chip and by a flag, 25 rows at a time. Each row carries what it
+  // can be narrowed by in data-t, as words: clean, half, alive, and f-<check> for every check it failed.
+  const screen = $('#screen');
+  if (screen) {
+    const rows = [...document.querySelectorAll('#screen-rows .lr')], more = $('#screen-more'), count = $('#screen-n'), flag = $('#screen-flag'), STEP = 25;
+    let chip = 'all', limit = STEP;
+    const draw = () => {
+      const f = flag ? flag.value : '';
+      let hit = 0;
+      for (const r of rows) {
+        const t = ` ${r.dataset.t ?? ''} `, on = (chip === 'all' || t.includes(` ${chip} `)) && (!f || t.includes(` ${f} `));
+        r.hidden = !(on && hit < limit);
+        if (on) hit++;
+      }
+      if (more) { more.hidden = hit <= limit; more.textContent = `Show ${Math.min(STEP, Math.max(0, hit - limit))} more`; }
+      if (count) { count.hidden = false; count.textContent = hit ? `Showing ${Math.min(hit, limit).toLocaleString('en')} of ${hit.toLocaleString('en')}.` : 'No launch from the last 24 hours fits that.'; }
+      for (const b of screen.querySelectorAll('.chip')) b.setAttribute('aria-pressed', String(b.dataset.f === chip));
     };
-    filters.addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (b) show(b.dataset.f); });
+    screen.addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (b) { chip = b.dataset.f; limit = STEP; draw(); } });
+    if (flag) flag.addEventListener('change', () => { limit = STEP; draw(); });
+    if (more) more.addEventListener('click', () => { limit += STEP; draw(); });
+    draw();
   }
 
   // ---- one launch
@@ -380,7 +389,7 @@
     if (d.status === 'flagged') return `Flagged at minute ${minute(d.flagged_min)}${d.why ? `: ${esc(tidy(d.why)).replace(/^./, (c) => c.toLowerCase())}` : ''}.`;
     const last = looks[looks.length - 1];
     const unread = Object.values(last.checks).filter((c) => c && c.state === 'unread').length;
-    if (d.status === 'passed' && !unread) return `No red flags at ${looks.length > 1 ? 'either look' : 'the first look'}. That's not a buy signal.`;
+    if (d.status === 'passed' && !unread) return `No red flags at ${looks.length > 1 ? 'either look' : 'the first look'}.`;
     return `No check failed, but ${unread || 'some'} of the 9 couldn't be read.`;
   }
 
@@ -503,7 +512,7 @@
     const reads = (Array.isArray(j.reads) ? j.reads : []).map((c) => (JUDGE_WORDS[c] ?? '').toLowerCase()).filter(Boolean);
     const d7 = (d.outcomes ?? []).find((o) => o.horizon === 'd7' && o.class !== 'missed' && o.class !== 'unknown') ?? null;
     const why = (Array.isArray(j.reasons) ? j.reasons : []).slice(0, 3);
-    return `<section class="card judge"><h3>The judge's read at day three</h3>
+    return `<section class="card judge"><h3>Claude's grade at day three</h3>
       <p class="lk-lead">How it's likely to stand at day seven, from what was read at day three.</p>
       <p class="jcall">${JUDGE_WORDS[j.call]}</p>
       ${why.length ? `<ul class="jreasons">${why.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : '<p class="lk-lead">The three reads didn\'t agree, so there are no reasons to show.</p>'}

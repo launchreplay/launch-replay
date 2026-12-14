@@ -69,7 +69,7 @@ export function layout({ page, title, body, ctx, single = null }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1${single ? '' : ', viewport-fit=cover'}">
 <title>${esc(title)}</title>
-<meta name="description" content="Launch Replay checks new Solana tokens minutes after their pool opens, then follows each one to see how it ended.">
+<meta name="description" content="Launch Replay reads how a new Solana token was launched, minutes after its pool opens: who made it, who bought first, and what it was flagged for. Then it follows each one for a week.">
 <link rel="icon" type="image/png" href="assets/img/favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..700&family=Inter:wght@400;500;600;700&display=swap">
@@ -161,7 +161,7 @@ export function tailFigure(tail, cfg) {
     : other ? 'Not checked, for a reason other than size.'
       : `Under ${usd(cfg.floorUsd)} in the pool.`;
   const groups = [
-    ['ok', passed, CALLS.passed, 'All nine checks clean so far. A launch under an hour old has had one look. Not a buy signal.'],
+    ['ok', passed, CALLS.passed, 'All nine checks clean so far. A launch under an hour old has had one look.'],
     ['unk', unknown, CALLS.unknown, 'Nothing failed, but some checks couldn\'t be read.'],
     ['gone', gone, 'Lost its money', 'No check failed, but under half the money was left at the second look.'],
     ['stop', flagged, CALLS.flagged, failed],
@@ -211,7 +211,7 @@ const callKey = () => `<div class="callkey">
         <p><span class="pill flag">${CALLS.flagged}</span> Failed a check.</p>
       </div>
       ${CAVEAT}`;
-const CAVEAT = '<p class="caveat">Not a buy signal. Most new tokens lose their money, flagged or not.</p>';
+const CAVEAT = '<p class="caveat">Most new tokens lose their money, flagged or not.</p>';
 
 // What the whole record shows, as a few counted statements. A statement is only made on 30 launches or more, and
 // each one carries its count. Misses are said beside the hits.
@@ -298,24 +298,39 @@ const scene = (id, head, sub, vis, tag = 'h2') => `<section class="scene" id="${
     </section>`;
 // With a server behind the site (ctx.api), the same box takes a wallet too: the server tells which it was given.
 const pasteBox = (id, api = null) => `<form class="lookup" id="${id}"><input id="${id}input" type="text" aria-label="${api ? 'Token, pool or wallet address' : 'Token or pool address'}" autocomplete="off" spellcheck="false" placeholder="${api ? 'Paste a token or wallet address' : 'Paste a token address'}"><button class="btn" type="submit">Look it up</button></form>
-        <p class="lookup-note" id="${id}-note" role="status">Not a buy signal. Most new tokens lose their money, flagged or not.</p>`;
-export function landingPage({ board, hero = null, claims = null, gap = null, judge = null, ctx }) {
+        <p class="lookup-note" id="${id}-note" role="status">Most new tokens lose their money, flagged or not.</p>`;
+// Each flag, with how many of the launches that got it had died by the reading the report card speaks of. The same
+// choice of reading as the report card: six hours once both sides have 30 graded there, else the first reading.
+export function flagDeaths(card) {
+  if (!card?.horizons) return null;
+  const firm = (g) => g?.n >= 30, hs = Object.keys(card.horizons), graded = hs.filter((h) => card.horizons[h].all.graded);
+  const main = card.horizons.h1?.all.graded ? card.horizons.h1 : card.horizons[graded[0] ?? hs[0]];
+  if (!main) return null;
+  const fl6 = card.horizons.h6?.by_result?.flagged?.standing, ps6 = card.horizons.h6?.by_result?.passed?.standing;
+  const H = firm(fl6) && firm(ps6) ? 'h6' : main.horizon, hc = card.horizons[H];
+  const died = (g) => ({ k: g.n - g.k, n: g.n, rate: 1 - g.rate });
+  const rows = Object.entries(CHECK_SHORT).map(([key, title]) => ({ title, g: hc.checks?.[key]?.fail?.standing })).filter((r) => firm(r.g)).map((r) => ({ title: r.title, d: died(r.g) })).sort((x, y) => y.d.rate - x.d.rate);
+  const ps = hc.by_result?.passed?.standing;
+  return { within: { h1: 'within an hour', h6: 'within 6 hours', h24: 'within a day', d3: 'within 3 days', d7: 'within 7 days' }[H], rows, none: ps?.n ? died(ps) : null };
+}
+// The landing page: what a first read finds about how a launch was put together, what that has meant so far, and
+// Claude's grade for the launches that last. Who can pull the pool is one flag among the others here; the full split
+// is on the report card. Every scene is shown only when the counts behind it are there.
+export function landingPage({ board, hero = null, claims = null, gap = null, judge = null, card = null, ctx }) {
   const c = claims ?? {};
   const scenes = [];
   const mins = (m) => `${m} minute${m === 1 ? '' : 's'}`;
   const look = gap?.look_median != null ? Math.max(1, Math.round(gap.look_median)) : null;
-  // With a day of outcomes on both sides, the story turns to the launches nobody can empty: what a person might still
-  // care about. Then the two cards about how and how fast the money is pulled make way for them.
-  const dayOn = c.day && c.day.can.n >= 30 && c.day.cant.n >= 30 && c.day.cant.k > 0 ? c.day : null;
-  // 1. the hook: what the product is, in one line, then how much it has done today. "Checked" counts the launches with
+  const share = (g) => g.k / g.n, few = (g) => (g.k === 0 ? 'None' : share(g) < 0.01 ? 'Under 1%' : pct(share(g)));
+  // 1. the hook: what the product is, in one line, then how much it has done today. "Read" counts the launches with
   // real money in their pool, not every token that opened one, and the copy says so. Minutes count from the pool
   // opening, which for a token that came off a bonding curve is later than its launch.
   const outcomes = c.six_n >= 30;
   scenes.push(`<section class="scene hook" id="s-count">
-      <div class="sc-text"><h1>Checks on new Solana tokens, minutes after their pool opens.</h1>
-        <p class="sc-sub">Launches with real money in the pool get nine checks, ${look ? `about ${mins(look)}` : 'a few minutes'} in. A launch that fails one is flagged. Then each one checked, flagged or not, is followed to see how it ended.</p></div>
-      <p class="hook-stat"><b class="count" data-count="${board.checked}">${n(board.checked)}</b> launches checked in the last 24 hours</p>
-      <p class="hook-more" aria-hidden="true">${outcomes ? 'Scroll to see how they end' : 'Scroll'}</p>
+      <div class="sc-text"><h1>See how a new Solana token was launched.</h1>
+        <p class="sc-sub">Launches with real money in the pool are read ${look ? `about ${mins(look)}` : 'a few minutes'} in: who made the pool, who bought first, and which of nine checks failed. Each one is followed for a week${judge?.n ? ', and Claude grades the ones still standing at day 3' : ''}.</p></div>
+      <p class="hook-stat"><b class="count" data-count="${board.checked}">${n(board.checked)}</b> launches read in the last 24 hours</p>
+      <p class="hook-more" aria-hidden="true">${outcomes ? 'Scroll to see what the reads show' : 'Scroll'}</p>
     </section>`);
   // 2. how many had their money gone by six hours
   if (outcomes) {
@@ -324,79 +339,56 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
     scenes.push(scene('s-lost', `${lead}, the money was gone within six hours.`, `${n(c.six_gone)} of the ${n(c.six_n)} launches old enough to grade since ${day(ctx.record_since)}.`,
       `<div class="dots" role="img" aria-label="In ${red} of every 100, the money was gone within six hours">${Array.from({ length: 100 }, (_, i) => `<i class="${i < red ? 'lost' : 'kept'}" style="--i:${i}"></i>`).join('')}</div>`));
   }
-  // 3. how it went. Each sentence is said only when the counts carry it.
-  if (!dayOn && c.six_gone >= 30) {
-    const other = Math.max(0, c.six_gone - c.six_taken - c.six_sold), taken = c.six_taken / c.six_gone;
-    const part = (k, cls) => (k ? `<span class="hb ${cls}" style="--w:${((k / c.six_gone) * 100).toFixed(2)}%">${k / c.six_gone >= 0.12 ? `<b>${pct(k / c.six_gone)}</b>` : ''}</span>` : '');
-    const key = (k, cls, label) => (k ? `<span><i class="${cls}"></i>${label} <b>${n(k)}</b></span>` : '');
-    scenes.push(scene('s-how', taken >= 0.5 ? 'Usually, someone took it out.' : 'How the money went.', `In ${pct(taken)} of them the money was pulled out of the pool.${c.six_sold > other ? ' Most of the rest were sold down to nothing.' : ''}`,
-      `<div class="hbar" role="img" aria-label="Pulled out: ${n(c.six_taken)}. Sold down: ${n(c.six_sold)}.${other ? ` Can't tell: ${n(other)}.` : ''}">${part(c.six_taken, 'out')}${part(c.six_sold, 'sold')}${part(other, 'unk')}</div>
-        <div class="hkey" aria-hidden="true">${key(c.six_taken, 'out', 'Pulled out')}${key(c.six_sold, 'sold', 'Sold down')}${key(other, 'unk', "Can't tell")}</div>`));
-  }
-  // 4. how fast
-  if (!dayOn && gap && gap.in_first_hour >= 30 && gap.start_median !== null) {
-    const per = gap.per_minute, max = Math.max(...per, 1), half = Math.max(1, Math.ceil(gap.start_median));
-    scenes.push(scene('s-fast', 'It happens fast.', `Half of all pulls started within ${mins(half)} of the pool opening.`,
-      `<div class="mins" role="img" aria-label="Pulls by the minute the money started to leave, over the first hour. Half started within ${mins(half)}.">
-          <div class="mbars">${per.map((v, m) => `<i class="${m < half ? 'early' : ''}" style="--h:${((v / max) * 100).toFixed(1)}%;--i:${m}"></i>`).join('')}</div>
-          <div class="maxis" aria-hidden="true"><span>pool opens</span><span>30 min</span><span>60 min</span></div>
-        </div>`));
-  }
-  // 5. which ones. Nearly every launch is flagged for something, so "the flag came first" would say little. What the
-  // record can show is the one check a pull depends on, with both of its sides: where one wallet could take the money
-  // out, and where none could. Shown only when both sides have 30 launches old enough to grade.
-  const sp = c.split && c.split.can_n >= 30 && c.split.cant_n >= 30 ? c.split : null;
-  if (sp) {
-    // "Nobody can" is zero by construction, and the card says why instead of presenting it as a finding. The launches
-    // where the check couldn't be read are shown too: most of them were pulled.
-    const row = (cls, label, k, of, note = '') => `<div class="sp-row ${cls}"><span class="sp-lab">${label}</span><b>${n(k)} of ${n(of)}${note ? ` <small>${note}</small>` : ''}</b><span class="sp-t"><i style="--w:${((k / of) * 100).toFixed(1)}%"></i></span></div>`;
-    const most = sp.n && sp.can_n / sp.n >= 0.5;
-    scenes.push(scene('s-split', most ? 'Most can be emptied by one wallet, and are.' : 'Where one wallet can take the money out, it does.', `One wallet could take the money out of ${n(sp.can_n)} of ${sp.n ? `those ${n(sp.n)}` : 'these'} launches, and in ${n(sp.can_pulled)} of them it was taken out. In ${n(sp.cant_n)} the pool's liquidity was burned or locked, so nobody could.${sp.unread_n ? ` In ${n(sp.unread_n)} it couldn't be read.` : ''}`,
-      `<div class="sp" role="img" aria-label="Money taken out: ${n(sp.can_pulled)} of ${n(sp.can_n)} launches where one wallet could, ${n(sp.cant_pulled)} of ${n(sp.cant_n)} where the liquidity was burned or locked${sp.unread_n ? `, ${n(sp.unread_pulled)} of ${n(sp.unread_n)} where it couldn't be read` : ''}.">
-          <p class="sp-h">Launches where the money was taken out</p>
-          ${row('can', 'One wallet could', sp.can_pulled, sp.can_n)}
-          ${row('cant', 'Liquidity burned or locked: nobody can', sp.cant_pulled, sp.cant_n)}
-          ${sp.unread_n >= 30 ? row('unread', 'Couldn\'t be read', sp.unread_pulled, sp.unread_n) : ''}
-        </div>`));
-  } else if (c.flagged_first >= 30 && c.timed && c.lead_median !== null) {
-    const lead = Math.max(1, Math.round(c.lead_median)), first = c.flagged_first / c.timed >= 0.5;
-    scenes.push(scene('s-warn', first ? 'The warning comes first.' : 'When the warning comes.', `A launch is flagged when one of its checks fails. The flag came first in ${n(c.flagged_first)} of the ${n(c.timed)} pulls that started after a first look made in the first ${mins(LATE_LOOK_MIN)}. The median gap was about ${mins(lead)}.`,
-      `<div class="tl" role="img" aria-label="Flagged, then about ${mins(lead)} later at the median, the money leaves.">
-          <span class="tl-line"></span>
-          <span class="tl-pt flag" style="--x:12%"><b>Flagged</b><small>median</small></span>
-          <span class="tl-gap" style="--x:50%">about ${mins(lead)}</span>
-          <span class="tl-pt gone" style="--x:88%"><b>Money leaves</b><small>median</small></span>
-        </div>`));
-  }
-  // 5b. the rest, a day on, and what the ones still trading had in common. Each row is one fact from the first look or
-  // the 30-minute look, shown only with 30 launches behind it. The bars share one scale, so they can be compared.
-  if (dayOn) {
-    const share = (g) => g.k / g.n, few = (g) => (share(g) < 0.01 && g.k > 0 ? 'Under 1%' : pct(share(g)));
-    const oneIn = Math.round(dayOn.cant.n / dayOn.cant.k), green = Math.round(share(dayOn.cant) * 100), red = Math.min(100 - green, Math.round((dayOn.cant_gone / dayOn.cant.n) * 100));
-    // Nobody can pull these, which is not the same as safe: most are sold down by their own holders, and the card leads with that.
-    scenes.push(scene('s-rest', 'The rest can\'t be pulled. Most are sold down anyway.', `Of the ${n(dayOn.cant.n)} that are a day old, ${n(dayOn.cant_gone)} had lost their money by then. ${n(dayOn.cant.k)} were still trading${oneIn >= 2 && oneIn <= 20 ? `: about 1 in ${oneIn}` : ''}. Of the launches one wallet could empty, ${n(dayOn.can.k)} of ${n(dayOn.can.n)} ${dayOn.can.k === 1 ? 'was' : 'were'}.`,
-      `<div class="dots" role="img" aria-label="Of every 100 launches nobody could pull, ${green} were still trading a day later and ${red} had lost their money">${Array.from({ length: 100 }, (_, i) => `<i class="${i < green ? 'kept' : i < green + red ? 'lost' : 'rest'}" style="--i:${i}"></i>`).join('')}</div>`));
-    const rows = [[dayOn.kept, 'Still had half its money at the second look'], [dayOn.lost, 'Had lost more than half by then'], [dayOn.other_held, 'One wallet, not the creator, left the launchpad sale with a big share'],
-      [dayOn.never_flagged, 'Not flagged at either look, and still had half its money']].filter(([g]) => g && g.n >= 30);
-    if (rows.length >= 3) {
-      scenes.push(scene('s-last', 'The first half hour says a lot.', `Share still trading a day later, among the launches nobody can pull. ${pct(share(dayOn.cant))} of all of them were. The second look comes about half an hour in. Not a buy signal.`,
-        `<div class="sp keep" role="img" aria-label="${rows.map(([g, label]) => `${label}: ${few(g)}, ${n(g.k)} of ${n(g.n)}`).join('. ')}.">
+  // The bars of one scene share a scale, so they can be compared. A line needs 30 launches behind it.
+  const bars = (rows) => `<div class="sp keep" role="img" aria-label="${rows.map(([g, label]) => `${label}: ${few(g)}, ${n(g.k)} of ${n(g.n)}`).join('. ')}.">
           ${rows.map(([g, label]) => `<div class="sp-row"><span class="sp-lab">${label}</span><b>${few(g)} <small>${n(g.k)} of ${n(g.n)}</small></b><span class="sp-t"><i style="--w:${(share(g) * 100).toFixed(1)}%"></i></span></div>`).join('\n          ')}
-        </div>`));
+        </div>`;
+  const st = c.structure ?? null;
+  // 3. who made the pool, and how those launches stood a day later
+  if (st) {
+    const rows = [[st.maker_pulled, 'A wallet that had taken money out of an earlier pool'], [st.maker_first, 'A wallet with no earlier pool on record'],
+      [st.maker_clean, 'A wallet with earlier pools and no pull on record'], [st.pad, 'A launchpad, once its sale ended']].filter(([g]) => g && g.n >= 30);
+    if (rows.length >= 3) {
+      const p = st.maker_pulled, none = p?.n >= 30 && p.k === 0;
+      scenes.push(scene('s-maker', none ? `${n(p.n)} launches came from a wallet that had pulled before. None was trading a day later.` : 'Who made the pool.',
+        `Share still trading a day later, by who opened the pool. Each launch's page names the wallet and counts its earlier pools.`, bars(rows)));
     }
   }
-  // 6. try it. The card's story comes wrapped in its own paragraph; here it is one sentence inside this one.
+  // 4. who bought first. A regular is a wallet that had been a first-minute buyer of five or more earlier launches.
+  if (st && st.serial_n >= 30 && st.serial_none?.n >= 30 && st.serial_most?.n >= 30) {
+    const most = st.serial_most.n / st.serial_n;
+    const rows = [[st.serial_none, 'None of them regulars'], [st.serial_some, 'Some, under half'], [st.serial_most, 'Half or more']].filter(([g]) => g && g.n >= 30);
+    scenes.push(scene('s-first', most >= 0.5 ? 'The first buyers are mostly regulars.' : 'Who bought first.',
+      `A regular is a wallet that had already been first into five or more earlier launches. In ${n(st.serial_most.n)} of ${n(st.serial_n)} launches, regulars were half or more of the biggest first-minute buyers. Share still trading a day later:`, bars(rows)));
+  }
+  // 5. each flag, and how the launches that got it ended. Said as it is on the report card, which has the counts both ways.
+  const fd = flagDeaths(card);
+  if (fd?.rows.length >= 3) {
+    const bar = (title, d, cls) => `<div class="fg ${cls}"><span class="fg-name">${title}</span><span class="fg-bar" aria-hidden="true"><i style="width:${(d.rate * 100).toFixed(1)}%"></i></span><span class="fg-v"><b>${pct(d.rate)}</b><span class="fg-n">${n(d.k)} of ${n(d.n)}</span></span></div>`;
+    scenes.push(scene('s-flags', 'What each flag has meant so far.', `Share of launches that had died ${fd.within}, by the flag they got at the first look.${fd.none ? ` With no flag at all it was ${pct(fd.none.rate)}.` : ''}`,
+      `<div class="fg-list">
+          ${fd.rows.map((r) => bar(r.title, r.d, 'stop')).join('\n          ')}
+          ${fd.none ? bar('No flag at all', fd.none, 'ok') : ''}
+        </div>
+        <p class="jnote">Died includes gone quiet and a price down 80%. These lines were picked after looking at the record, so they describe it.</p>`));
+  }
+  // 6. Claude's grade for the launches that last, and how its calls stood once day seven was in
+  if (judge?.n) {
+    const k = judge.judge, r = judge.rule, total = KINDS.reduce((sum, x) => sum + k[x].n, 0) || 1;
+    const graded = KINDS.reduce((sum, x) => sum + k[x].graded, 0);
+    const of = judge.standing > judge.n ? ` It has graded ${n(judge.n)} of the ${n(judge.standing)} so far.` : '';
+    const who = judge.models.map((m) => esc(MODEL_NAMES[m] ?? m)).join(' and ');
+    const vis = graded >= 10
+      ? `<div class="jbars scored" role="img" aria-label="${KINDS.map((x) => `${JUDGE_WORDS[x]}: ${k[x].graded ? `${n(k[x].standing)} of ${n(k[x].graded)} still standing at day 7` : 'none graded yet'}`).join('. ')}.">${KINDS.map((x) => `<span class="jbr ${x}"><span class="jbr-l">${JUDGE_WORDS[x]}</span><span class="jbr-t"><i style="--w:${(k[x].graded ? (k[x].standing / k[x].graded) * 100 : 0).toFixed(1)}%"></i></span><b>${k[x].graded ? `${n(k[x].standing)} of ${n(k[x].graded)}` : 'none yet'}</b></span>`).join('')}</div>
+        <p class="jnote">Still standing at day 7, by Claude's grade. A plain rule on money alone, on the same launches: ${KINDS.map((x) => `${JUDGE_WORDS[x]} ${r[x].graded ? `${n(r[x].standing)} of ${n(r[x].graded)}` : 'none yet'}`).join(', ')}.</p>`
+      : `<div class="jbars">${KINDS.map((x) => `<span class="jbr ${x}"><span class="jbr-l">${JUDGE_WORDS[x]}</span><span class="jbr-t"><i style="--w:${((k[x].n / total) * 100).toFixed(1)}%"></i></span><b>${n(k[x].n)}</b></span>`).join('')}</div>`;
+    scenes.push(scene('s-judge', 'Still standing at day 3? Claude grades it.', `${who} reads the launch's record: who made it, who bought first, the flags, and three days of money and trades. It grades the launch ${KINDS.map((x) => JUDGE_WORDS[x]).join(', ').replace(/, ([^,]*)$/, ' or $1')}.${of} At day 7 the launch is graded again by fixed rules, and the call is checked against it.`, vis));
+  }
+  // 7. try it. The card's story comes wrapped in its own paragraph; here it is one sentence inside this one.
   scenes.push(scene('s-look', ctx.api ? 'Look up any token, or a whole wallet.' : 'Look up any token.', ctx.api ? 'See who made a token, who bought first, and how it ended. Paste a wallet to see that for every token in it.' : 'See who made it, who bought first, and how it ended.',
     `${pasteBox('lookup', ctx.api)}${hero ? `<p class="eg">For example, <a href="launch.html?p=${esc(hero.pool)}"><bdi>${esc(hero.name)}</bdi></a>: ${esc(CARD.story(hero).replace(/<[^>]+>/g, ''))}</p>` : ''}`));
-  // 7. the judge
-  if (judge?.n) {
-    const k = judge.judge, total = KINDS.reduce((s, x) => s + k[x].n, 0) || 1;
-    const of = judge.standing > judge.n ? ` (${n(judge.n)} of the ${n(judge.standing)} so far)` : '';
-    scenes.push(scene('s-judge', 'The few that last are read again.', `${judge.models.map((m) => esc(MODEL_NAMES[m] ?? m)).join(' and ')} reads launches still standing at day 3${of} and says how each will stand at day 7. Each call is graded when its launch reaches day 7. Not a buy signal.`,
-      `<div class="jbars">${KINDS.map((x) => `<span class="jbr ${x}"><span class="jbr-l">${JUDGE_WORDS[x]}</span><span class="jbr-t"><i style="--w:${((k[x].n / total) * 100).toFixed(1)}%"></i></span><b>${n(k[x].n)}</b></span>`).join('')}</div>`));
-  }
-  const pages = [['launches.html', 'Launches', board.cant?.n ? 'Today\'s launches nobody can pull the money out of.' : 'Today\'s launches that weren\'t flagged.'], ['report-card.html', 'Report card', dayOn ? 'Which launches were still trading a day later.' : 'How often a flag meant the launch died.'],
-    ...(judge?.n ? [['judge.html', 'The judge', 'Its calls on launches that lasted, and how they turn out.']] : []), ['agents.html', 'For agents', 'Every call as a feed an agent can read.'],
+  const pages = [['launches.html', 'Launches', 'Today\'s launches: who made each one, who bought first, and its flags.'], ['report-card.html', 'Report card', 'How launches ended, flag by flag.'],
+    ...(judge?.n ? [['judge.html', 'Claude\'s grades', 'Its day-3 calls, and how they stood at day 7.']] : []), ['agents.html', 'For agents', 'Every call as a feed an agent can read.'],
     ...(ctx.api ? [['wallet.html', 'Check a wallet', 'Which of its tokens were flagged, and how they ended.']] : [])];
   // The deck: every scene is one screen, and the page snaps from one to the next (site.css). The bar of short lines is
   // the progress along the top, lit by app.js.
@@ -415,114 +407,97 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
 
 // The judge's own page: what it is, its calls so far, how they turned out once day 7 is in, and every call.
 export function judgePage({ judge, ctx }) {
-  if (!judge?.n) return `  <main class="view" id="judge-page"><div class="sec-head"><h2>The AI judge</h2><p class="what">No calls yet. The judge reads launches still standing at day 3.</p></div></main>`;
+  if (!judge?.n) return `  <main class="view" id="judge-page"><div class="sec-head"><h2>Claude's grades</h2><p class="what">No grades yet. Claude reads launches still standing at day 3.</p></div></main>`;
   const graded = KINDS.reduce((s, k) => s + judge.judge[k].graded, 0);
   const rows = Array.isArray(judge.rows) ? judge.rows : [];
   const FIRST = 12;
   const line = (g) => KINDS.map((k) => `<div class="std-row"><span>${JUDGE_WORDS[k]}</span><span class="r">${n(g[k].n)}</span><span class="r">${g[k].graded ? `${n(g[k].standing)} of ${n(g[k].graded)}` : 'none yet'}</span></div>`).join('');
   const total = KINDS.reduce((s, x) => s + judge.judge[x].n, 0) || 1;
-  const jrow = (r) => `        <a class="jrow" href="launch.html?p=${esc(r.p)}"><span class="tok">${avatar(r.n, r.i)}<span class="nm"><bdi>${esc(r.n)}</bdi></span></span><span><small class="lbl">The judge</small>${JUDGE_WORDS[r.call] ?? ''}</span><span><small class="lbl">Money alone</small>${JUDGE_WORDS[r.rule] ?? 'Not read'}</span><span><small class="lbl">At day 7</small>${r.d7 ? esc(outcomeWords(r.d7).text) : 'Not yet'}</span></a>`;
+  const jrow = (r) => `        <a class="jrow" href="launch.html?p=${esc(r.p)}"><span class="tok">${avatar(r.n, r.i)}<span class="nm"><bdi>${esc(r.n)}</bdi></span></span><span><small class="lbl">Claude</small>${JUDGE_WORDS[r.call] ?? ''}</span><span><small class="lbl">Money alone</small>${JUDGE_WORDS[r.rule] ?? 'Not read'}</span><span><small class="lbl">At day 7</small>${r.d7 ? esc(outcomeWords(r.d7).text) : 'Not yet'}</span></a>`;
   return `  <main class="view" id="judge-page">
     <div class="sec-head">
-      <h2>The AI judge</h2>
-      <p class="what">${judge.models.map((m) => esc(MODEL_NAMES[m] ?? m)).join(' and ')} reads launches still standing at day 3 and says how each will stand at day 7.${judge.standing > judge.n ? ` It has read ${n(judge.n)} of the ${n(judge.standing)} so far: a launch is read only once its day-3 look is in.` : ''}</p>
+      <h2>Claude's grades</h2>
+      <p class="what">${judge.models.map((m) => esc(MODEL_NAMES[m] ?? m)).join(' and ')} reads the record of each launch still standing at day 3: who made it, who bought first, the flags, and three days of money and trades. It grades the launch ${KINDS.map((x) => JUDGE_WORDS[x]).join(', ').replace(/, ([^,]*)$/, ' or $1')}. At day 7 the launch is graded again by fixed rules, and the call is checked against it.${judge.standing > judge.n ? ` It has read ${n(judge.n)} of the ${n(judge.standing)} so far: a launch is read only once its day-3 look is in.` : ''}</p>
       <p class="fresh"><span class="live">Updated ${when(ctx.exported_at)}</span></p>
     </div>
     <section class="figure" id="judge">
-      <h3>${n(judge.n)} calls so far</h3>
+      <h3>${n(judge.n)} grades so far</h3>
       <p class="fsub">${graded ? `${n(graded)} ${graded === 1 ? 'has' : 'have'} reached day 7.` : `None has reached day 7 yet${judge.due ? (Date.parse(judge.due) > Date.parse(ctx.exported_at) ? `. The first gets there ${day(judge.due)}` : '. The first day-7 readings are due') : ''}.`}</p>
       <div class="jbars">${KINDS.map((x) => `<span class="jbr ${x}"><span class="jbr-l">${JUDGE_WORDS[x]}</span><span class="jbr-t"><i style="--w:${((judge.judge[x].n / total) * 100).toFixed(1)}%"></i></span><b>${n(judge.judge[x].n)}</b></span>`).join('')}</div>
       ${graded ? `<div class="std-grid two">
-        <div class="std"><h4>The judge</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${line(judge.judge)}</div>
+        <div class="std"><h4>Claude</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${line(judge.judge)}</div>
         <div class="std"><h4>Money alone</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${line(judge.rule)}</div>
       </div>` : ''}
     </section>
     ${rows.length ? `<section class="figure" id="calls">
-      <h3>Every call</h3>
-      <p class="fsub">Newest first. "Money alone" is a plain rule the judge has to beat.</p>
+      <h3>Every grade</h3>
+      <p class="fsub">Newest first. "Money alone" is a plain rule Claude has to beat. Open a launch to read Claude's reasons.</p>
       <div class="jlist">
-        <div class="jrow hd"><span>Launch</span><span>The judge</span><span>Money alone</span><span>At day 7</span></div>
+        <div class="jrow hd"><span>Launch</span><span>Claude</span><span>Money alone</span><span>At day 7</span></div>
 ${rows.slice(0, FIRST).map(jrow).join('\n')}
       </div>
       ${rows.length > FIRST ? `<details class="more-rows"><summary>Show ${n(rows.length - FIRST)} more</summary><div class="jlist">
 ${rows.slice(FIRST).map(jrow).join('\n')}
       </div></details>` : ''}
     </section>` : ''}
-    ${fold('How the judge works', `      <p>It reads the full record of a launch still standing at day 3, three separate times, and is shown numbers only: never a token's name or anything its maker wrote. "Holding up" needs two of the three reads and no "weak". Each call is graded at day 7 by the same rules as every other reading. "Money alone" calls a launch holding up when the pool holds at least what it held at the first look, and weak when it holds under half. The judge has to beat that rule to be worth anything. It counts launches from every version of the checks. Not financial advice.</p>`, 'judge-how', 'Read')}
+    ${fold('How Claude grades', `      <p>It reads the full record of a launch still standing at day 3, three separate times, and is shown numbers only: never a token's name or anything its maker wrote. "Holding up" needs two of the three reads and no "weak". Each call is graded at day 7 by the same rules as every other reading. "Money alone" calls a launch holding up when the pool holds at least what it held at the first look, and weak when it holds under half. Claude has to beat that rule to be worth anything. It counts launches from every version of the checks. Not financial advice.</p>`, 'judge-how', 'Read')}
   </main>`;
 }
 
-// Launches: the last 24 hours, only the launches no check flagged. Flagged ones are a count: there are hundreds a day,
-// and their own pages and the report card say what happened to them.
+// Launches, as a screener: every launch read in the last 24 hours, newest first, one row each. A row says who made the
+// pool, how many of its biggest first buyers were regulars, which checks it failed, and where it stands now. The chips
+// and the flag picker narrow the list (app.js); with no script the whole list shows.
 const ago = (iso, nowIso) => { const m = (Date.parse(nowIso) - Date.parse(iso)) / 60_000; return !Number.isFinite(m) ? '' : m < 90 ? `${Math.max(1, Math.round(m))} min ago` : `${Math.round(m / 60)} h ago`; };
 const STATUS = { through: null, wait: 'Second look soon', gone: 'Lost its money by minute 30', unjudged: 'Second look missed' };
-const shortRow = (r, nowIso) => {
-  const o = r.o ? outcomeWords(r.o) : null;
-  const say = o ? o.text : STATUS[r.g] ?? 'Too new to tell';
-  const cls = o ? o.cls : r.g === 'gone' ? 'dead' : 'wait';
-  return `<a class="lr" href="launch.html?p=${esc(r.p)}"><span class="tok">${avatar(r.n, r.i)}<span><span class="nm"><bdi>${esc(r.n)}</bdi></span><br><span class="meta">${ago(r.c, nowIso)}, pool ${usd(r.m)}</span></span></span><span class="lr-o ${cls}">${esc(say)}${o?.small ? `<small>${esc(o.small.split(' · ')[0])}</small>` : ''}</span></a>`;
-};
-function boardPageFlags({ board, rows }) {
-  const FIRST = 12;
-  const list = rows.filter((r) => r.g !== 'flagged');
-  const later = board.later?.n >= 30 ? `Before today, ${n(board.later.standing)} of ${n(board.later.n)} launches listed here were still trading six hours in.` : '';
-  return `  <main class="view" id="board-page">
-    <section id="board">
-      <div class="sec-head">
-        <h2>Launches</h2>
-        <p class="what">${list.length ? `<b>${n(list.length)}</b> of the ${n(board.checked)} launches checked in the last 24 hours ${list.length === 1 ? "wasn't" : "weren't"} flagged. ${list.length === 1 ? 'Here it is.' : 'Here they are, newest first.'}` : `Every one of the ${n(board.checked)} launches checked in the last 24 hours was flagged.`}</p>
-        <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span></p>
-      </div>
-      ${list.length ? `<div class="lrs">
-${list.slice(0, FIRST).map((r) => `        ${shortRow(r, board.exported_at)}`).join('\n')}
-      </div>
-      ${list.length > FIRST ? `<details class="more-rows"><summary>Show ${n(list.length - FIRST)} more</summary><div class="lrs">
-${list.slice(FIRST).map((r) => `        ${shortRow(r, board.exported_at)}`).join('\n')}
-      </div></details>` : ''}` : '<p class="empty">No launch in the last 24 hours got through without a flag.</p>'}
-      <p class="caveat">Not flagged isn't a pass. ${later || 'Most new tokens lose their money, flagged or not.'}</p>
-      <p class="boardnote">${board.flagged ? `${n(board.flagged)} flagged launch${board.flagged === 1 ? " isn't" : "es aren't"} listed. ` : ''}Paste any token at the top to look one up. Pool data: ${CG}.</p>
-    </section>
-  </main>`;
-}
-
-// The Launches page. With launches nobody can empty in the day, it lists those: the ones that still had half their money
-// at minute 30 or are too new to say, newest first, and the ones that had lost more than half folded under them. Each
-// row says what the first look found. Launches one wallet can empty are nearly all gone within the day, so they are a
-// count. With none to list, the page is the earlier one: the launches no check flagged.
-export function boardPage({ board, rows, cant = [], ctx }) {
-  if (!cant.length) return boardPageFlags({ board, rows, ctx });
-  const FIRST = 12, keep = board.keep ?? 0.5;
-  const lost = cant.filter((r) => r.k !== null && r.k !== undefined && r.k < keep), list = cant.filter((r) => !lost.includes(r));
-  const tag = (r) => (!r.f?.length ? (r.s === 'unknown' ? 'Not everything could be read' : 'Passed every check') : `Flag: ${(CHECK_SHORT[r.f[0]] ?? r.f[0]).replace(/^./, (ch) => ch.toLowerCase())}${r.f.length > 1 ? `, and ${r.f.length - 1} more` : ''}`);
-  const line = (r) => {
-    const o = r.o ? outcomeWords(r.o) : null, k = r.k, hasK = k !== null && k !== undefined;
-    // No later reading yet: what the 30-minute look found, or that it hasn't come. A flagged launch has no place of its
-    // own for that, so its age says whether the second look is still due.
+const plural = (k, word) => `${n(k)} ${word}${k === 1 ? '' : 's'}`;
+// Who made the pool, from the first look: [earlier pools, pools it is on record taking money out of], or a launchpad.
+const makerLine = (r) => (Array.isArray(r.mk) ? (r.mk[1] > 0 ? ['bad', `Maker has taken money out of ${plural(r.mk[1], 'earlier pool')}`] : r.mk[0] > 0 ? ['', `Maker has ${plural(r.mk[0], 'earlier pool')}, no pull on record`] : ['', 'Maker\'s first pool on record'])
+  : r.pd ? ['', 'Pool made by a launchpad, after its sale'] : null);
+// How many of the biggest first-minute buyers checked were regulars: first into five or more earlier launches.
+const buyersLine = (r) => (Array.isArray(r.by) && r.by[1] > 0 ? (r.by[0] === 0 ? `None of the ${plural(r.by[1], 'first buyer')} checked is a regular` : `${n(r.by[0])} of ${plural(r.by[1], 'first buyer')} checked ${r.by[0] === 1 ? 'is a regular' : 'are regulars'}`) : null);
+const SCREEN_STEP = 25;
+export function boardPage({ board, rows = [], ctx }) {
+  const keep = board.keep ?? 0.5, has = (v) => v !== null && v !== undefined;
+  const lower = (c) => (CHECK_SHORT[c] ?? c).replace(/^./, (ch) => ch.toLowerCase());
+  const clean = (r) => !r.f?.length && r.s === 'passed';
+  const flagsOf = (r) => (r.f?.length ? `Flagged: ${r.f.map(lower).join(', ')}` : r.s === 'flagged' ? 'Flagged' : r.s === 'unknown' ? 'Not everything could be read' : 'Passed every check');
+  // What a row can be narrowed by: no flag at either look, half its money kept at the second look, trading at its
+  // latest reading, and each check it failed.
+  const tags = (r) => [...(clean(r) ? ['clean'] : []), ...(has(r.k) && r.k >= keep ? ['half'] : []), ...(r.o?.[1] === 'standing' ? ['alive'] : []), ...(r.f ?? []).map((c) => `f-${c}`)];
+  const line = (r, i) => {
+    const o = r.o ? outcomeWords(r.o) : null, k = r.k, hasK = has(k);
+    // No later reading yet: what the 30-minute look found, or that it hasn't come. A launch with no second look and
+    // no place of its own says by its age whether that look is still due.
     const due = (Date.parse(board.exported_at) - Date.parse(r.c)) / 60_000 <= 65;
-    const say = o ? o.text : hasK ? (k < keep ? STATUS.gone : k >= 1.05 ? `${k.toFixed(1)}x the money it started with` : `${Math.round(Math.min(1, k) * 100)}% of its money left`) : STATUS[r.g] ?? (due ? STATUS.wait : STATUS.unjudged);
-    const small = o?.small ? o.small.split(' · ')[0] : !o && hasK && k >= keep ? 'at minute 30' : '';
-    const cls = o ? o.cls : hasK && k < keep ? 'dead' : 'wait';
-    return `<a class="lr" href="launch.html?p=${esc(r.p)}"><span class="tok">${avatar(r.n, r.i)}<span><span class="nm"><bdi>${esc(r.n)}</bdi></span><br><span class="meta">${ago(r.c, board.exported_at)}, pool ${usd(r.m)}</span><span class="lr-f${r.f?.length ? ' flag' : ''}">${esc(tag(r))}</span></span></span><span class="lr-o ${cls}">${esc(say)}${small ? `<small>${esc(small)}</small>` : ''}</span></a>`;
+    const say = o ? o.text : r.wg ? (r.wh ? 'Half the money taken out' : 'Money taken out') : hasK ? (k < keep ? STATUS.gone : k >= 1.05 ? `${k.toFixed(1)}x the money it started with` : `${Math.round(Math.min(1, k) * 100)}% of its money left`) : STATUS[r.g] ?? (due ? STATUS.wait : STATUS.unjudged);
+    const small = o?.small ? o.small.split(' · ')[0] : !o && r.wg ? `by minute ${r.wg}` : !o && hasK && k >= keep ? 'at minute 30' : '';
+    const cls = o ? o.cls : r.wg || (hasK && k < keep) ? 'dead' : 'wait';
+    const mk = makerLine(r), by = buyersLine(r);
+    return `<a class="lr" href="launch.html?p=${esc(r.p)}" data-t="${tags(r).join(' ')}"${i >= SCREEN_STEP ? ' hidden' : ''}><span class="tok">${avatar(r.n, r.i)}<span><span class="nm"><bdi>${esc(r.n)}</bdi></span><br><span class="meta">${ago(r.c, board.exported_at)}, pool ${usd(r.m)}</span>${mk ? `<span class="lr-s${mk[0] ? ` ${mk[0]}` : ''}">${mk[1]}</span>` : ''}${by ? `<span class="lr-s">${by}</span>` : ''}<span class="lr-f${r.f?.length || r.s === 'flagged' ? ' flag' : ''}">${esc(flagsOf(r))}</span></span></span><span class="lr-o ${cls}">${esc(say)}${small ? `<small>${esc(small)}</small>` : ''}</span></a>`;
   };
-  const rest = board.checked - cant.length, later = board.cant_later?.n >= 30 ? board.cant_later : null;
+  const count = (t) => rows.filter((r) => tags(r).includes(t)).length;
+  const chips = [['all', 'All', rows.length], ['clean', 'Passed every check', count('clean')], ['half', 'Kept half its money at minute 30', count('half')], ['alive', 'Still trading', count('alive')]];
+  const flagged = Object.keys(CHECK_SHORT).map((c) => [c, count(`f-${c}`)]).filter(([, k]) => k > 0).sort((x, y) => y[1] - x[1]);
+  const later = board.passed_later?.n >= 30 ? board.passed_later : null;
   return `  <main class="view" id="board-page">
     <section id="board">
       <div class="sec-head">
         <h2>Launches</h2>
-        <p class="what"><b>${n(cant.length)}</b> of the ${n(board.checked)} launches checked in the last 24 hours are pools nobody can pull the money out of. ${list.length ? `${list.length === cant.length ? (list.length === 1 ? 'Here it is.' : 'Here they are, newest first.') : `${n(list.length)} still had at least half their money at the second look, or haven't had one. Here ${list.length === 1 ? 'it is' : 'they are, newest first'}.`}` : 'Every one of them had lost more than half its money by the second look.'}</p>
+        <p class="what">${rows.length ? `<b>${n(board.checked)}</b> ${board.checked === 1 ? 'launch' : 'launches'} read in the last 24 hours, newest first. Each row says who made the pool, who bought first and what it was flagged for.` : 'No launch has been read in the last 24 hours.'}</p>
         <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span></p>
       </div>
-      ${list.length ? `<div class="lrs">
-${list.slice(0, FIRST).map((r) => `        ${line(r)}`).join('\n')}
+      ${rows.length ? `<div class="screen" id="screen">
+        <div class="chips" role="group" aria-label="Narrow the list">${chips.map(([f, label, k], i) => `<button type="button" class="chip" data-f="${f}" aria-pressed="${i === 0}">${label}<span>${n(k)}</span></button>`).join('')}</div>
+        ${flagged.length ? `<label class="screen-flag">Flagged for <select id="screen-flag"><option value="">anything or nothing</option>${flagged.map(([c, k]) => `<option value="f-${c}">${lower(c)} (${n(k)})</option>`).join('')}</select></label>` : ''}
       </div>
-      ${list.length > FIRST ? `<details class="more-rows"><summary>Show ${n(list.length - FIRST)} more</summary><div class="lrs">
-${list.slice(FIRST).map((r) => `        ${line(r)}`).join('\n')}
-      </div></details>` : ''}` : ''}
-      ${lost.length ? `<details class="more-rows"><summary>Show ${n(lost.length)} that had lost more than half by the second look</summary><div class="lrs">
-${lost.map((r) => `        ${line(r)}`).join('\n')}
-      </div></details>` : ''}
-      <p class="caveat">Not a buy signal. Nobody can pull these pools, but most are sold down all the same. ${later ? `Before today, ${n(later.k)} of the ${n(later.n)} that still had half their money at the second look were trading a day later.` : 'Most new tokens lose their money, flagged or not.'}</p>
-      <p class="boardnote">${rest > 0 ? `The other ${n(rest)} ${rest === 1 ? 'launch isn\'t' : 'launches aren\'t'} listed: one wallet could empty ${rest === 1 ? 'it' : 'them'}, or that couldn't be read. ` : ''}Paste any token at the top to look one up. Pool data: ${CG}.</p>
+      <p class="screen-n" id="screen-n" role="status" hidden></p>
+      <div class="lrs" id="screen-rows">
+${rows.map((r, i) => `        ${line(r, i)}`).join('\n')}
+      </div>
+      <button type="button" class="btn quiet" id="screen-more"${rows.length > SCREEN_STEP ? '' : ' hidden'}>Show ${n(Math.min(SCREEN_STEP, rows.length - SCREEN_STEP))} more</button>
+      <noscript><style>#screen-rows .lr[hidden] { display: flex !important; } #screen, #screen-more { display: none; }</style></noscript>` : ''}
+      <p class="caveat">A regular is a wallet that had already been a first-minute buyer of five or more earlier launches. Passing every check isn't a pass: ${later ? `before today, ${n(later.k)} of the ${n(later.n)} launches that passed every check at the first look were still trading a day later.` : 'most new tokens lose their money, flagged or not.'}</p>
+      <p class="boardnote">Paste any token at the top to look one up. Pool data: ${CG}.</p>
     </section>
   </main>`;
 }
@@ -689,7 +664,7 @@ export function reportPage({ card, newest, others, recent, ctx, judge = null, cl
       <h3>Launches nobody could pull, a day later</h3>
       <p class="fsub">How many of each kind were still trading a day after the pool opened. ${few(dayOn.cant)} of all of them were.</p>
       <div class="fg-list">${lastRows.map(([g, label]) => `<div class="fg ok"><span class="fg-name">${label}</span><span class="fg-bar" aria-hidden="true"><i style="width:${(share(g) * 100).toFixed(1)}%"></i></span><span class="fg-v"><b>${few(g)}</b><span class="fg-n">${n(g.k)} of ${n(g.n)}</span></span></div>`).join('')}</div>
-      <p class="fignote">Nobody can pull these pools, because their liquidity is burned or locked for good. They can still be sold down, and most are. Each line is something read at the first look or the second look, about half an hour in; a launch can be on several lines. Losing half the money that early mostly is the ending, seen early. The lines were picked after looking at this record, so they describe it. Not a buy signal.</p>
+      <p class="fignote">Nobody can pull these pools, because their liquidity is burned or locked for good. They can still be sold down, and most are. Each line is something read at the first look or the second look, about half an hour in; a launch can be on several lines. Losing half the money that early mostly is the ending, seen early. The lines were picked after looking at this record, so they describe it.</p>
     </section>` : '';
   const oldTiles = [
     fl?.n ? tile(`Flagged launches that died ${within}`, pct(died(fl).rate), `${n(died(fl).k)} of ${n(fl.n)}`, 'stop', squares(died(fl).rate)) : '',
@@ -720,16 +695,16 @@ ${rows.map((r) => `        ${bar(r.title, r.d, 'stop')}`).join('\n')}
   const jRows = Array.isArray(judge?.rows) ? judge.rows : [];
   const jLine = (g) => KINDS.map((k) => `<div class="std-row"><span>${JUDGE_WORDS[k]}</span><span class="r">${n(g[k].n)}</span><span class="r">${g[k].graded ? `${n(g[k].standing)} of ${n(g[k].graded)}` : 'none yet'}</span></div>`).join('');
   const jTables = judge ? `<div class="std-grid two">
-        <div class="std"><h4>The judge</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${jLine(judge.judge)}</div>
+        <div class="std"><h4>Claude</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${jLine(judge.judge)}</div>
         <div class="std"><h4>Money alone</h4><div class="std-row hd"><span></span><span class="r">Calls</span><span class="r">Standing at day 7</span></div>${jLine(judge.rule)}</div>
       </div>` : '';
   const jList = jRows.length ? `<details class="sub-fold"><summary>${jRows.length < judge.n ? `The latest ${n(jRows.length)} calls` : `Every call so far (${n(jRows.length)})`}</summary>
       <div class="jlist">
-        <div class="jrow hd"><span>Launch</span><span>The judge</span><span>Money alone</span><span>At day 7</span></div>
-${jRows.map((r) => `        <a class="jrow" href="launch.html?p=${esc(r.p)}"><span class="tok">${avatar(r.n, r.i)}<span class="nm"><bdi>${esc(r.n)}</bdi></span></span><span><small class="lbl">The judge</small>${JUDGE_WORDS[r.call] ?? ''}</span><span><small class="lbl">Money alone</small>${JUDGE_WORDS[r.rule] ?? 'Not read'}</span><span><small class="lbl">At day 7</small>${r.d7 ? esc(outcomeWords(r.d7).text) : 'Not yet'}</span></a>`).join('\n')}
+        <div class="jrow hd"><span>Launch</span><span>Claude</span><span>Money alone</span><span>At day 7</span></div>
+${jRows.map((r) => `        <a class="jrow" href="launch.html?p=${esc(r.p)}"><span class="tok">${avatar(r.n, r.i)}<span class="nm"><bdi>${esc(r.n)}</bdi></span></span><span><small class="lbl">Claude</small>${JUDGE_WORDS[r.call] ?? ''}</span><span><small class="lbl">Money alone</small>${JUDGE_WORDS[r.rule] ?? 'Not read'}</span><span><small class="lbl">At day 7</small>${r.d7 ? esc(outcomeWords(r.d7).text) : 'Not yet'}</span></a>`).join('\n')}
       </div></details>` : '';
   const judgeCard = judge ? `<section class="figure" id="judge">
-      <h3>The AI judge</h3>
+      <h3>Claude's grades</h3>
       <p class="fsub">${judge.models.map((m) => esc(MODEL_NAMES[m] ?? m)).join(' and ')} read ${n(judge.n)} launches that lasted 3 days and said how each will stand at day 7. ${jGraded ? `${n(jGraded)} ${jGraded === 1 ? "has" : "have"} reached day 7.` : 'None has reached day 7 yet.'}</p>
       ${jGraded ? jTables : `<div class="jcount">${KINDS.map((k) => `<span><b>${n(judge.judge[k].n)}</b> ${JUDGE_WORDS[k].toLowerCase()}</span>`).join('')}</div>`}
       ${jList}

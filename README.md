@@ -1,10 +1,10 @@
 # Launch Replay
 
-Checks on new Solana tokens, minutes after their pool opens, and a record of how each one ended.
+A launch screener for new Solana tokens: who made each one, who bought first, what it was flagged for, and how it ended.
 
 **Live: [launch-replay.pages.dev](https://launch-replay.pages.dev)**
 
-Launch Replay watches the new Solana pools CoinGecko lists. About three minutes after a pool opens it runs nine checks and flags the launch if one fails. Then it follows every launch it checked, flagged or not, and grades how it ended an hour, six hours, a day, three days and a week later. Dead launches stay in every count. Paste any token or wallet address and it's set against that record.
+Launch Replay watches the new Solana pools CoinGecko lists. About three minutes after a pool opens it reads how the launch was put together: the wallet that made the pool and what that wallet did before, the biggest first-minute buyers and how many of them are regulars, and nine checks that flag the launch if one fails. Then it follows every launch it read, flagged or not, and grades how it ended an hour, six hours, a day, three days and a week later. A launch still standing at day three gets a grade from Claude, and that grade is checked at day seven. Dead launches stay in every count. Paste any token or wallet address and it's set against that record.
 
 Built from 1 December 2026 for the CoinGecko × Superteam "Long Tail" hackathon. Nothing here is financial advice.
 
@@ -13,18 +13,19 @@ Built from 1 December 2026 for the CoinGecko × Superteam "Long Tail" hackathon.
 Counted from the launches checked between 3 and 14 December 2026. The site recounts every figure each time it's built.
 
 - **Most are gone fast.** 14,240 of the 15,891 launches old enough to grade had lost their money within six hours.
-- **One check splits them.** One wallet could take the money out of 12,092 of those launches, and in 11,434 it was taken out. In 3,449 the liquidity was burned or locked, so nobody could pull it; none of those was pulled, which is what the check means.
-- **Not pullable isn't safe.** Of the launches nobody could pull that are a day old, 425 of 3,178 were still trading. Most of the rest were sold down.
-- **The first half hour says a lot.** Among those, 412 of the 1,632 that still had half their money at the second look were trading a day later. Of the 1,546 that had lost more than half by then, 13 were.
-- **Nearly everything gets flagged**, so a flag by itself says little. Each launch's page gives the reason, and the report card sets every check against what happened.
+- **Who made the pool says a lot.** Of the launches a day old, 3,990 came from a wallet that had already taken money out of an earlier pool. None was still trading a day later. Of the 3,199 whose pool a launchpad made once its sale ended, 431 were.
+- **The first buyers are mostly regulars.** A regular is a wallet that had already been a first-minute buyer of five or more earlier launches. In 10,673 of 14,568 launches, regulars were half or more of the biggest first-minute buyers. Where none of them were, 29 of 104 launches were still trading a day later. Everywhere else it was about 3%.
+- **Every flag has meant trouble, and no flag isn't a pass.** Six flags were each followed by 92% to 99% of their launches dying within six hours. A seventh, first buyers who are one group, by 78% (63 of 81). With no flag at all it was 67% (147 of 220).
+- **The first half hour says a lot.** Among the launches nobody could pull, 412 of the 1,632 that still had half their money at the second look were trading a day later. Of the 1,546 that had lost more than half by then, 13 were.
+- **Claude's grade is early.** By 14 December, 85 of its day-three grades had reached day seven. Of the launches it graded Weak, 1 of 13 was still standing. Of those it graded Holding up, 21 of 47 were. A plain rule on money alone got 3 of 22 and 19 of 43, which is too close to say Claude beats it.
 
-The half-hour lines were picked after looking at this record, so they describe it. They aren't a forecast.
+These lines were picked after looking at this record, so they describe it. They aren't a forecast.
 
 ## What it looks like
 
-![The landing page: launches where the money was taken out, split by whether one wallet could take it](docs/img/landing-split.png)
+![The landing page: how launches stood a day later, by who made the pool](docs/img/landing-who-made.png)
 
-![The landing page: which launches nobody can pull were still trading a day later, by what the first half hour showed](docs/img/landing-half-hour.png)
+![Launches: the last day's launches, each with who made it, who bought first and what it was flagged for](docs/img/screener.png)
 
 ![One launch's page: flagged at minute 3, the money pulled within the hour, who made it and who bought first](docs/img/launch-page.png)
 
@@ -33,12 +34,12 @@ The half-hour lines were picked after looking at this record, so they describe i
 ## How it works
 
 1. **Find.** Every two minutes, new pools on six Solana venues from CoinGecko's on-chain API.
-2. **Check.** Nine checks about three minutes in, and a second look at about half an hour. A check that can't be read never counts as clean.
+2. **Read.** About three minutes in: who made the pool and that wallet's earlier pools, who bought in the first minute and how many of them are regulars, and nine checks. A second look comes at about half an hour. A check that can't be read never counts as clean.
 3. **Watch.** A pool one wallet can empty is re-read on Solana on every pass for six hours, so the minute the money left is known.
 4. **Grade.** Each launch is graded at one hour, six hours, a day, three days and a week, by rules written before anything was graded ([OUTCOMES.md](OUTCOMES.md)).
-5. **Publish.** A static site built from the store: a report card, a page for each launch that replays its first hour, and a feed of the last day's calls that an agent can read.
+5. **Publish.** A static site built from the store: a screener of the last day's launches, a report card, a page for each launch that replays its first hour, and a feed of the last day's calls that an agent can read.
 6. **Look up.** A small live server answers a pasted token or wallet. A token that was never checked gets the same nine checks, made now.
-7. **Judge.** Claude Sonnet 5.5 reads each launch still standing at day three and says how it will stand at day seven. Every call sits beside a plain rule it has to beat and is graded at day seven. By 14 December 85 calls had been graded. Of the launches it called Holding up, 21 of 47 were still standing at day seven, and the plain rule got 19 of 43. That's too close to say it beats the rule.
+7. **Grade with Claude.** Claude Sonnet 5.5 reads the record of each launch still standing at day three (who made it, who bought first, the flags, three days of money and trades) and grades it Weak, Unclear or Holding up, with its reasons. At day seven the launch is graded again by the fixed rules and the grade is checked against it. Every grade sits beside a plain rule it has to beat.
 
 The nine checks one by one, how launches are graded, late reads, wallet reads and every known limit are in [docs/how-it-works.md](docs/how-it-works.md).
 
@@ -124,7 +125,7 @@ What a visitor can cost is bounded on the server, where the count is exact:
 - Who can take the money out can't be read on every venue. Where it can't, the check is "couldn't be read", never a pass.
 - "Still trading" means over a tenth of the money is left, the price is above a fifth of the start, and there were at least five trades in the last hour. A launch that goes quiet can come back, and the report card says how often.
 - The record starts on 3 December 2026. Nothing here has been tested across a different market.
-- The judge is unproven. Its calls are published before the outcome so that they can be graded.
+- Claude's grades are unproven. They're published before the outcome so that they can be checked.
 
 The full list is in [docs/how-it-works.md](docs/how-it-works.md#known-limits).
 
