@@ -109,7 +109,7 @@ These are read-only calls to the public endpoint (or `SOLANA_RPC_URL`), at most 
 
 The pages are plain files on Cloudflare Pages. The two live questions, a pasted token and a pasted wallet, need the store and the CoinGecko key, so they're answered by `src/serve.mjs` on the same small server that runs the collector. That server accepts no connections from outside. It keeps one tunnel open to Cloudflare, and a Worker with no public address is the only thing that can send a request down it ([`deploy/cloudflare/`](deploy/cloudflare/), [`deploy/box-serve.sh`](deploy/box-serve.sh), [`deploy/stack.yaml`](deploy/stack.yaml)).
 
-The pages are rebuilt twice a day by [`deploy/refresh.mjs`](deploy/refresh.mjs), on a separate machine because the collector's server is too small to build them. Each run downloads the newest backup of the store, has the judge read the launches that reached day three under its dollar caps, builds the site, checks the build and publishes it. A run that fails leaves the published pages as they were.
+The pages don't rebuild themselves. [`deploy/refresh.mjs`](deploy/refresh.mjs) does it in one command, run by hand on a separate machine because the collector's server is too small to build them. Each run downloads the newest backup of the store, has the judge read the launches that reached day three under its dollar caps, builds the site, checks the build and publishes it. A run that fails leaves the published pages as they were.
 
 What a visitor can cost is bounded on the server, where the count is exact:
 
