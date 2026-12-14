@@ -4,6 +4,8 @@ A launch screener for new Solana tokens: who made each one, who bought first, wh
 
 **Live: [launch-replay.pages.dev](https://launch-replay.pages.dev)**
 
+**Demo video (2 minutes): [x.com/launchreplay/status/2132359476271571187](https://x.com/launchreplay/status/2132359476271571187)**
+
 Launch Replay watches the new Solana pools CoinGecko lists. About three minutes after a pool opens it reads how the launch was put together: the wallet that made the pool and what that wallet did before, the biggest first-minute buyers and how many of them are regulars, and nine checks that flag the launch if one fails. Then it follows every launch it read, flagged or not, and grades how it ended an hour, six hours, a day, three days and a week later. A launch still standing at day three gets a grade from Claude, and that grade is checked at day seven. Dead launches stay in every count. Paste any token or wallet address and it's set against that record.
 
 Built from 1 December 2026 for the CoinGecko × Superteam "Long Tail" hackathon. Nothing here is financial advice.
