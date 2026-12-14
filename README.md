@@ -2,18 +2,20 @@
 
 Checks on new Solana tokens, minutes after their pool opens, and a record of how each one ended.
 
+**Live: [launch-replay.pages.dev](https://launch-replay.pages.dev)**
+
 Launch Replay watches the new Solana pools CoinGecko lists. About three minutes after a pool opens it runs nine checks and flags the launch if one fails. Then it follows every launch it checked, flagged or not, and grades how it ended an hour, six hours, a day, three days and a week later. Dead launches stay in every count. Paste any token or wallet address and it's set against that record.
 
 Built from 1 December 2026 for the CoinGecko × Superteam "Long Tail" hackathon. Nothing here is financial advice.
 
 ## What the record shows
 
-Counted from the launches checked between 3 and 11 December 2026. The site recounts every figure each time it's built.
+Counted from the launches checked between 3 and 14 December 2026. The site recounts every figure each time it's built.
 
-- **Most are gone fast.** 10,136 of the 11,314 launches old enough to grade had lost their money within six hours.
-- **One check splits them.** One wallet could take the money out of 8,596 of those launches, and in 8,067 it was taken out. In 2,384 the liquidity was burned or locked, so nobody could pull it; none of those was pulled, which is what the check means.
-- **Not pullable isn't safe.** Of the launches nobody could pull that are a day old, 289 of 2,163 were still trading. Most of the rest were sold down by their own holders.
-- **The first half hour says a lot.** Among those, 281 of the 1,134 that still had half their money at the second look were trading a day later. Of the 1,029 that had lost more than half by then, 8 were.
+- **Most are gone fast.** 14,240 of the 15,891 launches old enough to grade had lost their money within six hours.
+- **One check splits them.** One wallet could take the money out of 12,092 of those launches, and in 11,434 it was taken out. In 3,449 the liquidity was burned or locked, so nobody could pull it; none of those was pulled, which is what the check means.
+- **Not pullable isn't safe.** Of the launches nobody could pull that are a day old, 425 of 3,178 were still trading. Most of the rest were sold down by their own holders.
+- **The first half hour says a lot.** Among those, 412 of the 1,632 that still had half their money at the second look were trading a day later. Of the 1,546 that had lost more than half by then, 13 were.
 - **Nearly everything gets flagged**, so a flag by itself says little. Each launch's page gives the reason, and the report card sets every check against what happened.
 
 The half-hour lines were picked after looking at this record, so they describe it. They aren't a forecast.
@@ -36,7 +38,7 @@ The half-hour lines were picked after looking at this record, so they describe i
 4. **Grade.** Each launch is graded at one hour, six hours, a day, three days and a week, by rules written before anything was graded ([OUTCOMES.md](OUTCOMES.md)).
 5. **Publish.** A static site built from the store: a report card, a page for each launch that replays its first hour, and a feed of every call an agent can read.
 6. **Look up.** A small live server answers a pasted token or wallet. A token that was never checked gets the same nine checks, made now.
-7. **Judge.** Claude Sonnet 5.5 reads each launch still standing at day three and says how it will stand at day seven. Every call sits beside a plain rule it has to beat and is graded at day seven. Seven calls have been graded so far, which is too few to say whether it beats the rule.
+7. **Judge.** Claude Sonnet 5.5 reads each launch still standing at day three and says how it will stand at day seven. Every call sits beside a plain rule it has to beat and is graded at day seven. By 14 December 85 calls had been graded. Of the launches it called Holding up, 21 of 47 were still standing at day seven, and the plain rule got 19 of 43. That's too close to say it beats the rule.
 
 The nine checks one by one, how launches are graded, late reads, wallet reads and every known limit are in [docs/how-it-works.md](docs/how-it-works.md).
 
@@ -107,6 +109,8 @@ These are read-only calls to the public endpoint (or `SOLANA_RPC_URL`), at most 
 
 The pages are plain files on Cloudflare Pages. The two live questions, a pasted token and a pasted wallet, need the store and the CoinGecko key, so they're answered by `src/serve.mjs` on the same small server that runs the collector. That server accepts no connections from outside. It keeps one tunnel open to Cloudflare, and a Worker with no public address is the only thing that can send a request down it ([`deploy/cloudflare/`](deploy/cloudflare/), [`deploy/box-serve.sh`](deploy/box-serve.sh), [`deploy/stack.yaml`](deploy/stack.yaml)).
 
+The pages are rebuilt twice a day by [`deploy/refresh.mjs`](deploy/refresh.mjs), on a separate machine because the collector's server is too small to build them. Each run downloads the newest backup of the store, has the judge read the launches that reached day three under its dollar caps, builds the site, checks the build and publishes it. A run that fails leaves the published pages as they were.
+
 What a visitor can cost is bounded on the server, where the count is exact:
 
 - 120 asks a minute from one visitor, and a daily share of reads for each visitor.
@@ -126,7 +130,7 @@ The full list is in [docs/how-it-works.md](docs/how-it-works.md#known-limits).
 
 ## Tests
 
-`npm test` runs about 280 offline tests with made-up data and no network.
+`npm test` runs about 290 offline tests with made-up data and no network.
 
 ## Data
 
