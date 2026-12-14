@@ -13,7 +13,7 @@ Built from 1 December 2026 for the CoinGecko × Superteam "Long Tail" hackathon.
 Counted from the launches checked between 3 and 14 December 2026. The site recounts every figure each time it's built.
 
 - **Most are gone fast.** 14,240 of the 15,891 launches old enough to grade had lost their money within six hours.
-- **Who made the pool says a lot.** Of the launches a day old, 3,990 came from a wallet that had already taken money out of an earlier pool. None was still trading a day later. Of the 3,199 whose pool a launchpad made once its sale ended, 431 were.
+- **Who made the pool says a lot.** Of the launches a day old, 3,990 came from 235 wallets that had already taken money out of an earlier pool. None was still trading a day later. Of the 3,199 whose pool a launchpad made once its sale ended, 431 were.
 - **The first buyers are mostly regulars.** A regular is a wallet that had already been a first-minute buyer of five or more earlier launches. In 10,673 of 14,568 launches, regulars were half or more of the biggest first-minute buyers. Where none of them were, 29 of 104 launches were still trading a day later. Everywhere else it was about 3%.
 - **Every flag has meant trouble, and no flag isn't a pass.** Six flags were each followed by 92% to 99% of their launches dying within six hours. A seventh, first buyers who are one group, by 78% (63 of 81). With no flag at all it was 67% (147 of 220).
 - **The first half hour says a lot.** Among the launches nobody could pull, 412 of the 1,632 that still had half their money at the second look were trading a day later. Of the 1,546 that had lost more than half by then, 13 were.

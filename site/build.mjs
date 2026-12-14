@@ -298,20 +298,18 @@ const SERIAL_RECORD_MIN = 50;
 const structureOf = (s) => {
   const f = s.first.facts, m = makerView(f), b = buyersView(f);
   const by = b && b.checked > 0 && b.pools_in_record >= SERIAL_RECORD_MIN && b.seen_5 !== null ? [b.seen_5, b.checked] : null;
-  return { mk: m && m.pools_before !== null ? [m.pools_before, m.pulls_before ?? 0] : null, pad: !m && f?.born?.route === 'curve', by, serial: by ? by[0] / by[1] : null };
+  return { mk: m && m.pools_before !== null ? [m.pools_before, m.pulls_before ?? 0] : null, who: m?.w ?? null, pad: !m && f?.born?.route === 'curve', by, serial: by ? by[0] / by[1] : null };
 };
 const boardRow = (s) => { const st = structureOf(s); return { ...row(s), s: s.board_status, u: s.board_unread, g: s.place, k: s.kept, t: s.had_t30,
   // e: what the first look read on who can empty the pool. f: the checks that failed, at the look that said the most.
   e: s.first.checks?.liquidity_pullable?.state ?? null, f: CHECK_ORDER.filter((c) => s.said.checks?.[c]?.state === 'fail'),
   // mk, pd, by: who made the pool and how many of the first buyers checked were regulars (see structureOf)
   ...(st.mk ? { mk: st.mk } : {}), ...(st.pad ? { pd: 1 } : {}), ...(st.by ? { by: st.by } : {}) }; };
-const SHOWN_FLAGGED = SINGLE ? 120 : 300;
 // Launches lists only what no check flagged: flagged launches are a count there.
 const boardRows = day.filter((s) => s.place !== 'flagged').map(boardRow);
 // What the Launches page lists when there are any: the day's launches nobody can empty, flagged for something else or
 // not. Launches one wallet can empty are nearly all gone within the day, so they are a count there.
 const cantRows = day.filter((s) => s.first.checks?.liquidity_pullable?.state === 'pass').map(boardRow);
-board.cant = { n: cantRows.length, lost: cantRows.filter((r) => r.k !== null && r.k < BOARD_KEEP).length };
 // The screener lists every launch read in the day, newest first. The one-page preview carries only the launches it
 // has a file for, so it lists those.
 const screenRows = SINGLE ? (() => { const has = new Set([...boardRows, ...cantRows].map((r) => r.p)); return day.filter((s) => has.has(s.pool)).map(boardRow); })() : day.map(boardRow);
@@ -408,7 +406,7 @@ const record = all.map((s) => {
     day: (() => { const o = outs.find((x) => x.horizon === 'h24'); return o && !['missed', 'unknown'].includes(o.class) ? o.class : null; })(),
     kept: s.kept, status: s.first.status, sale: s.first.checks?.curve_holders?.state === 'fail' ? s.first.checks.curve_holders.reason : null,
     // who made the pool and who bought first, as the first look read them: for the counts by launch structure (claims.structure)
-    maker: structureOf(s).mk, pad: structureOf(s).pad, serial: structureOf(s).serial };
+    maker: structureOf(s).mk, maker_w: structureOf(s).who, pad: structureOf(s).pad, serial: structureOf(s).serial };
 });
 const graded6 = record.filter((r) => r.six), gone6 = graded6.filter((r) => GONE.has(r.six.class));
 const taken6 = (r) => r.six.cause === 'pulled' || r.six.class === 'pulled';
@@ -462,12 +460,15 @@ const claims = {
   const ser = D.filter((r) => r.serial !== null);
   claims.structure = { n: D.length,
     maker_pulled: grp(D.filter((r) => r.maker && r.maker[1] > 0)), maker_clean: grp(D.filter((r) => r.maker && r.maker[0] > 0 && r.maker[1] === 0)),
-    maker_first: grp(D.filter((r) => r.maker && r.maker[0] === 0)), pad: grp(D.filter((r) => r.pad)),
+    // a wallet with a pull on record is counted once, as one that had pulled, whether or not it had a pool of its own before
+    maker_first: grp(D.filter((r) => r.maker && r.maker[0] === 0 && r.maker[1] === 0)), pad: grp(D.filter((r) => r.pad)),
+    // the launches from wallets that had pulled before are many launches from far fewer wallets, and the page says how many
+    maker_pulled_wallets: new Set(D.filter((r) => r.maker && r.maker[1] > 0).map((r) => r.maker_w)).size,
+    // every launch that passed every check at the first look, whoever could pull its pool
+    passed: grp(D.filter((r) => r.status === 'passed')),
     serial_most: grp(ser.filter((r) => r.serial >= 0.5)), serial_some: grp(ser.filter((r) => r.serial > 0 && r.serial < 0.5)), serial_none: grp(ser.filter((r) => r.serial === 0)), serial_n: ser.length };
-  // for the Launches page: how launches that still had half their money at the second look went on, a day later
-  board.cant_later = claims.day.kept;
   // and how launches that passed every check at the first look went on
-  board.passed_later = claims.day.passed;
+  board.passed_later = claims.structure.passed;
   // "Quiet" (under five trades in the hour) counts as no longer standing at the reading it is graded at. It is not
   // always the end, and the report card says how often it wasn't.
   const quiet = record.filter((r) => r.six?.class === 'quiet' && r.day);

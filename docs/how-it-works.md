@@ -57,7 +57,7 @@ Every number on it is a count of launches, a share of such a count with a 95% in
 
 ## The judge: one more read at day three
 
-Most launches are gone within hours. A launch still standing at its day-three reading gets one more full look: holders, the first buyers' balances now, who can take the money out, and its price by the hour since it opened. A language model then reads that record and says how the launch is likely to stand at day seven: **Weak**, **Unclear** or **Holding up**, with up to three reasons.
+Most launches are gone within hours. A launch still standing at its day-three reading gets one more full look: holders, the first buyers' balances now, who can take the money out, and its price by the hour since it opened. A language model then reads that record, together with what the first look found (the maker's earlier pools, how many first buyers were regulars, the checks that failed), and says how the launch is likely to stand at day seven: **Weak**, **Unclear** or **Holding up**, with up to three reasons.
 
 ```
 node src/cli.mjs judge --dry              # what would be read, and a plain rule's call on each. Sends nothing.

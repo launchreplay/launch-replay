@@ -55,7 +55,8 @@
     if (m) {
       const who = `<span class="addr">${esc(m.w.slice(0, 4))}…${esc(m.w.slice(-4))}</span>`;
       if (m.pools_before === null || m.pools_before === undefined) return row('unk', '·', q, `A wallet, ${who}`);
-      if (m.pools_before === 0) return row('unk', '·', q, `A wallet, ${who}. Its first pool on record.`);
+      if (m.pools_before === 0 && !(m.pulls_before > 0)) return row('unk', '·', q, `A wallet, ${who}. Its first pool on record.`);
+      if (m.pools_before === 0) return row('bad', '!', q, `A wallet, ${who}. Its first pool on record, but it's on record taking money out of ${N(m.pulls_before)} pool${m.pulls_before === 1 ? '' : 's'}.`);
       // Two counts from the record: pools it made before this one, and pools it is on record taking money out of. The
       // second is not a part of the first (it can have taken money out of a pool someone else made), so the marks are
       // only drawn when it fits inside it.

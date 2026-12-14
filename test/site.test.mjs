@@ -765,7 +765,7 @@ test('a judge card shows on its launch and on the report card, with the model\'s
 test('the landing says how launches stood a day later by who made the pool and who bought first', async () => {
   const { landingPage } = await import('../site/pages.mjs');
   const g = (k, n) => ({ n, k });
-  const structure = { n: 14675, maker_pulled: g(0, 3990), maker_clean: g(14, 513), maker_first: g(27, 3892), pad: g(431, 3199), serial_most: g(325, 10673), serial_some: g(119, 3791), serial_none: g(29, 104), serial_n: 14568 };
+  const structure = { n: 14675, maker_pulled: g(0, 3990), maker_clean: g(14, 513), maker_first: g(27, 3892), pad: g(431, 3199), serial_most: g(325, 10673), serial_some: g(119, 3791), serial_none: g(29, 104), serial_n: 14568, maker_pulled_wallets: 250, passed: g(48, 228) };
   const day = { n: 5241, can: g(9, 3758), cant: g(153, 1163), cant_gone: 905, kept: g(150, 617), lost: g(3, 546), other_held: g(8, 188), passed: g(20, 96), flagged: g(114, 986), never_flagged: g(37, 92) };
   const claims = { six_n: 6366, six_gone: 5702, six_taken: 4593, six_sold: 1087, flagged_first: 40, timed: 41, lead_median: 9.6, split: { n: 6366, can_n: 4650, can_pulled: 4348, cant_n: 1395, cant_pulled: 0, unread_n: 321, unread_pulled: 258 }, day, structure };
   const gap = { in_first_hour: 4000, start_median: 12.4, per_minute: Array(61).fill(5), look_median: 3 };
@@ -776,8 +776,10 @@ test('the landing says how launches stood a day later by who made the pool and w
   // none of 3,990 is the headline, and it is said as a count, never as "0%"
   assert.ok(text('s-maker').includes('3,990 launches came from a wallet that had pulled before. None was trading a day later.'), text('s-maker'));
   assert.ok(text('s-maker').includes('A wallet that had taken money out of an earlier pool None 0 of 3,990'), text('s-maker'));
+  // many launches from far fewer wallets: the card says how many
+  assert.ok(text('s-maker').includes('Those launches came from 250 wallets. Share still trading a day later, by who opened the pool.'), text('s-maker'));
   // a share under 1% is never printed as 0%, each line carries its count, and the bars are on one honest scale
-  assert.ok(text('s-maker').includes('A wallet with no earlier pool on record Under 1% 27 of 3,892') && text('s-maker').includes('A launchpad, once its sale ended 13% 431 of 3,199'), text('s-maker'));
+  assert.ok(text('s-maker').includes('A wallet with no earlier pool or pull on record Under 1% 27 of 3,892') && text('s-maker').includes('A launchpad, once its sale ended 13% 431 of 3,199'), text('s-maker'));
   assert.ok(raw('s-maker').includes('style="--w:0.0%"') && raw('s-maker').includes('style="--w:13.5%"') && raw('s-maker').includes('style="--w:2.7%"'));
   assert.ok(text('s-first').includes('The first buyers are mostly regulars.') && text('s-first').includes('In 10,673 of 14,568 launches, regulars were half or more of the biggest first-minute buyers.'), text('s-first'));
   assert.ok(text('s-first').includes('None of them regulars 28% 29 of 104') && text('s-first').includes('Half or more 3% 325 of 10,673'), text('s-first'));
@@ -798,7 +800,7 @@ test('the landing says how launches stood a day later by who made the pool and w
 test('the landing says what each flag has meant and how Claude\'s grades stood, with the plain rule beside them', async () => {
   const { landingPage } = await import('../site/pages.mjs');
   const st = (k, n) => ({ k, n, rate: k / n });
-  const card = { horizons: {
+  const card = { version: 'v9.9', horizons: {
     h1: { horizon: 'h1', all: { graded: 500 }, by_result: { flagged: { standing: st(40, 450) }, passed: { standing: st(20, 50) } }, checks: {} },
     h6: { horizon: 'h6', all: { graded: 420 }, by_result: { flagged: { standing: st(12, 380) }, passed: { standing: st(14, 40) } },
       checks: { liquidity_pullable: { fail: { standing: st(3, 300) } }, copy: { fail: { standing: st(10, 200) } }, early_buyers: { fail: { standing: st(8, 100) } }, linked_buyers: { fail: { standing: st(5, 20) } } } } } };
@@ -809,7 +811,7 @@ test('the landing says what each flag has meant and how Claude\'s grades stood, 
   assert.deepEqual(ids(html), ['s-count', 's-flags', 's-judge', 's-look', 's-end']);
   const raw = (id, h = html) => h.split(`id="${id}"`)[1].split('</section>')[0], text = (id, h = html) => raw(id, h).replace(/<[^>]+>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ');
   // the six-hour reading, as on the report card; the worst flag first; a flag with under 30 launches is left out
-  assert.ok(text('s-flags').includes('Share of launches that had died within 6 hours, by the flag they got at the first look. With no flag at all it was 65%.'), text('s-flags'));
+  assert.ok(text('s-flags').includes('by the flag they got at the first look. With no flag at all it was 65%.') && text('s-flags').includes('Share of launches read under checks v9.9 that had died'), text('s-flags'));
   assert.ok(text('s-flags').includes('Money can be pulled out 99% 297 of 300 Copies an earlier name 95% 190 of 200 Early buyers hold too much 92% 92 of 100 No flag at all 65% 26 of 40'), text('s-flags'));
   assert.ok(!text('s-flags').includes('First buyers are one group'));
   assert.ok(text('s-flags').includes('These lines were picked after looking at the record, so they describe it.'));

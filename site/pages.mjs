@@ -346,12 +346,12 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
   const st = c.structure ?? null;
   // 3. who made the pool, and how those launches stood a day later
   if (st) {
-    const rows = [[st.maker_pulled, 'A wallet that had taken money out of an earlier pool'], [st.maker_first, 'A wallet with no earlier pool on record'],
+    const rows = [[st.maker_pulled, 'A wallet that had taken money out of an earlier pool'], [st.maker_first, 'A wallet with no earlier pool or pull on record'],
       [st.maker_clean, 'A wallet with earlier pools and no pull on record'], [st.pad, 'A launchpad, once its sale ended']].filter(([g]) => g && g.n >= 30);
     if (rows.length >= 3) {
       const p = st.maker_pulled, none = p?.n >= 30 && p.k === 0;
       scenes.push(scene('s-maker', none ? `${n(p.n)} launches came from a wallet that had pulled before. None was trading a day later.` : 'Who made the pool.',
-        `Share still trading a day later, by who opened the pool. Each launch's page names the wallet and counts its earlier pools.`, bars(rows)));
+        `${none && st.maker_pulled_wallets > 1 && st.maker_pulled_wallets < p.n ? `Those launches came from ${n(st.maker_pulled_wallets)} wallets. ` : ''}Share still trading a day later, by who opened the pool. Each launch's page names the wallet and counts its earlier pools.`, bars(rows)));
     }
   }
   // 4. who bought first. A regular is a wallet that had been a first-minute buyer of five or more earlier launches.
@@ -365,7 +365,7 @@ export function landingPage({ board, hero = null, claims = null, gap = null, jud
   const fd = flagDeaths(card);
   if (fd?.rows.length >= 3) {
     const bar = (title, d, cls) => `<div class="fg ${cls}"><span class="fg-name">${title}</span><span class="fg-bar" aria-hidden="true"><i style="width:${(d.rate * 100).toFixed(1)}%"></i></span><span class="fg-v"><b>${pct(d.rate)}</b><span class="fg-n">${n(d.k)} of ${n(d.n)}</span></span></div>`;
-    scenes.push(scene('s-flags', 'What each flag has meant so far.', `Share of launches that had died ${fd.within}, by the flag they got at the first look.${fd.none ? ` With no flag at all it was ${pct(fd.none.rate)}.` : ''}`,
+    scenes.push(scene('s-flags', 'What each flag has meant so far.', `Share of launches${card.version ? ` read under checks ${esc(card.version)}` : ''} that had died ${fd.within}, by the flag they got at the first look.${fd.none ? ` With no flag at all it was ${pct(fd.none.rate)}.` : ''}`,
       `<div class="fg-list">
           ${fd.rows.map((r) => bar(r.title, r.d, 'stop')).join('\n          ')}
           ${fd.none ? bar('No flag at all', fd.none, 'ok') : ''}
@@ -451,10 +451,10 @@ const ago = (iso, nowIso) => { const m = (Date.parse(nowIso) - Date.parse(iso)) 
 const STATUS = { through: null, wait: 'Second look soon', gone: 'Lost its money by minute 30', unjudged: 'Second look missed' };
 const plural = (k, word) => `${n(k)} ${word}${k === 1 ? '' : 's'}`;
 // Who made the pool, from the first look: [earlier pools, pools it is on record taking money out of], or a launchpad.
-const makerLine = (r) => (Array.isArray(r.mk) ? (r.mk[1] > 0 ? ['bad', `Maker has taken money out of ${plural(r.mk[1], 'earlier pool')}`] : r.mk[0] > 0 ? ['', `Maker has ${plural(r.mk[0], 'earlier pool')}, no pull on record`] : ['', 'Maker\'s first pool on record'])
+const makerLine = (r) => (Array.isArray(r.mk) ? (r.mk[1] > 0 ? ['bad', `Maker had taken money out of ${plural(r.mk[1], 'earlier pool')}`] : r.mk[0] > 0 ? ['', `Maker had ${plural(r.mk[0], 'earlier pool')}, no pull on record`] : ['', 'Maker\'s first pool on record'])
   : r.pd ? ['', 'Pool made by a launchpad, after its sale'] : null);
 // How many of the biggest first-minute buyers checked were regulars: first into five or more earlier launches.
-const buyersLine = (r) => (Array.isArray(r.by) && r.by[1] > 0 ? (r.by[0] === 0 ? `None of the ${plural(r.by[1], 'first buyer')} checked is a regular` : `${n(r.by[0])} of ${plural(r.by[1], 'first buyer')} checked ${r.by[0] === 1 ? 'is a regular' : 'are regulars'}`) : null);
+const buyersLine = (r) => (Array.isArray(r.by) && r.by[1] > 0 ? (r.by[0] === 0 ? `None of the ${plural(r.by[1], 'first buyer')} checked was a regular` : `${n(r.by[0])} of ${plural(r.by[1], 'first buyer')} checked ${r.by[0] === 1 ? 'was a regular' : 'were regulars'}`) : null);
 const SCREEN_STEP = 25;
 export function boardPage({ board, rows = [], ctx }) {
   const keep = board.keep ?? 0.5, has = (v) => v !== null && v !== undefined;
@@ -483,7 +483,7 @@ export function boardPage({ board, rows = [], ctx }) {
     <section id="board">
       <div class="sec-head">
         <h2>Launches</h2>
-        <p class="what">${rows.length ? `<b>${n(board.checked)}</b> ${board.checked === 1 ? 'launch' : 'launches'} read in the last 24 hours, newest first. Each row says who made the pool, who bought first and what it was flagged for.` : 'No launch has been read in the last 24 hours.'}</p>
+        <p class="what">${rows.length ? `${rows.length === board.checked ? `<b>${n(board.checked)}</b> ${board.checked === 1 ? 'launch' : 'launches'} read in the last 24 hours` : `<b>${n(rows.length)}</b> of the ${n(board.checked)} launches read in the last 24 hours`}, newest first. Each row says who made the pool, who bought first and what it was flagged for.` : 'No launch has been read in the last 24 hours.'}</p>
         <p class="fresh"><span class="live">Updated ${when(board.exported_at)}</span></p>
       </div>
       ${rows.length ? `<div class="screen" id="screen">
@@ -496,7 +496,7 @@ ${rows.map((r, i) => `        ${line(r, i)}`).join('\n')}
       </div>
       <button type="button" class="btn quiet" id="screen-more"${rows.length > SCREEN_STEP ? '' : ' hidden'}>Show ${n(Math.min(SCREEN_STEP, rows.length - SCREEN_STEP))} more</button>
       <noscript><style>#screen-rows .lr[hidden] { display: flex !important; } #screen, #screen-more { display: none; }</style></noscript>` : ''}
-      <p class="caveat">A regular is a wallet that had already been a first-minute buyer of five or more earlier launches. Passing every check isn't a pass: ${later ? `before today, ${n(later.k)} of the ${n(later.n)} launches that passed every check at the first look were still trading a day later.` : 'most new tokens lose their money, flagged or not.'}</p>
+      <p class="caveat">A regular is a wallet that had already been a first-minute buyer of five or more earlier launches. Each row's maker and first-buyer lines are as the first look read them. Passing every check isn't a pass: ${later ? `before today, ${n(later.k)} of the ${n(later.n)} launches that passed every check at the first look were still trading a day later.` : 'most new tokens lose their money, flagged or not.'}</p>
       <p class="boardnote">Paste any token at the top to look one up. Pool data: ${CG}.</p>
     </section>
   </main>`;
