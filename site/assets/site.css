@@ -766,7 +766,7 @@ a.jrow:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; borde
 .way b { font-family: var(--display); font-size: 20px; }
 .way span { font-size: 14.5px; color: var(--ink-2); line-height: 1.4; }
 .way:hover { border-color: var(--hair); } .way:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-#judge-page .jbars { margin-top: 14px; }
+#judge-page .jbars { margin-top: 14px; } #judge-page .jbars + .std-grid { margin-top: 22px; }
 @media (max-width: 860px) {
   .scene { grid-template-columns: minmax(0, 1fr); min-height: 72svh; padding: 6vh 0; }
   .scene .sc-sub { font-size: 17px; }
